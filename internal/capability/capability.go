@@ -1,0 +1,193 @@
+// Package capability says what an MLflow server has to be for each group of
+// objects the provider manages, and which MLflow releases and CLIs the
+// provider is tested against. It is the one place these facts live: the
+// checks in the provider, the skips of the acceptance tests and the
+// compatibility guide all read this table.
+package capability
+
+import (
+	"fmt"
+	"slices"
+)
+
+//go:generate go run ./guide ../../templates/guides/compatibility.md.tmpl
+
+// SQLStore is the store type a server reports when its backend store is a
+// database. The other value MLflow reports is "FileStore".
+const SQLStore = "SqlStore"
+
+// The oldest CLI releases the provider supports. hack/testacc.sh refuses to
+// run the acceptance tests with anything older, and a test holds the script,
+// the workflow matrix and the docs to these two values.
+const (
+	OldestTerraform = "1.17.1"
+	OldestOpenTofu  = "1.13.9"
+)
+
+// tested lists the MLflow releases the acceptance tests run against, oldest
+// first. The first one is the oldest release the provider accepts: the
+// images of earlier releases cannot start the basic-auth app, so nothing
+// older could be tested.
+var tested = []Version{
+	{Major: 3, Minor: 14, Patch: 0},
+	{Major: 3, Minor: 15, Patch: 2},
+	{Major: 3, Minor: 18, Patch: 1},
+}
+
+// Tested returns the MLflow releases the acceptance tests run against,
+// oldest first.
+func Tested() []Version {
+	return slices.Clone(tested)
+}
+
+// Oldest returns the oldest MLflow release the provider accepts.
+func Oldest() Version {
+	return tested[0]
+}
+
+// Newest returns the newest MLflow release the provider is tested against.
+func Newest() Version {
+	return tested[len(tested)-1]
+}
+
+// ServerInfo is what the provider found out about a server on first use.
+type ServerInfo struct {
+	// Version is zero when the server would not tell it.
+	Version Version
+	// StoreType is "SqlStore", "FileStore" or empty when the server reports
+	// neither.
+	StoreType         string
+	WorkspacesEnabled bool
+	GatewayEnabled    bool
+	// AuthEnabled says that the server runs MLflow's basic-auth app.
+	AuthEnabled bool
+	// CurrentUser and IsAdmin describe the provider's own user. They are
+	// empty and false without the auth app.
+	CurrentUser string
+	IsAdmin     bool
+}
+
+// Feature names a group of objects that share their requirements.
+type Feature string
+
+// The features of the table, in the order the guide prints them.
+const (
+	Tracking       Feature = "tracking"
+	Registry       Feature = "registry"
+	Webhooks       Feature = "webhooks"
+	Gateway        Feature = "gateway"
+	GatewayBudgets Feature = "gateway_budgets"
+	Workspaces     Feature = "workspaces"
+	Auth           Feature = "auth"
+)
+
+// Requirement is one row of the table: what a feature needs from the server.
+type Requirement struct {
+	Feature Feature
+	// Label names the feature in a sentence and in the guide.
+	Label string
+	// Since is the first MLflow release with the API. Zero means that the
+	// API is older than every release the provider accepts.
+	Since Version
+	// SQLStore: the backend store must be a database.
+	SQLStore bool
+	// GatewayEnabled: the server must not have switched the AI Gateway off.
+	GatewayEnabled bool
+	// WorkspacesEnabled: the server must run with workspaces.
+	WorkspacesEnabled bool
+	// AuthApp: the server must run the basic-auth app.
+	AuthApp bool
+	// Admin: where the auth app runs, the provider's user must be an
+	// administrator.
+	Admin bool
+}
+
+var table = []Requirement{
+	{Feature: Tracking, Label: "Experiments"},
+	{Feature: Registry, Label: "Registered models and aliases", Since: Version{Major: 2, Minor: 3}, SQLStore: true},
+	{Feature: Webhooks, Label: "Webhooks", Since: Version{Major: 3, Minor: 3}, SQLStore: true, Admin: true},
+	{
+		Feature: Gateway, Label: "AI Gateway secrets, model definitions and endpoints",
+		Since: Version{Major: 3, Minor: 8}, SQLStore: true, GatewayEnabled: true,
+	},
+	{
+		Feature: GatewayBudgets, Label: "AI Gateway budget policies",
+		Since: Version{Major: 3, Minor: 11, Patch: 1}, SQLStore: true, GatewayEnabled: true,
+	},
+	{Feature: Workspaces, Label: "Workspaces", Since: Version{Major: 3, Minor: 10}, WorkspacesEnabled: true},
+	{
+		Feature: Auth, Label: "Users, roles and permissions",
+		Since: Version{Major: 3, Minor: 13}, AuthApp: true, Admin: true,
+	},
+}
+
+// Table returns every row, in the order the guide prints them.
+func Table() []Requirement {
+	return slices.Clone(table)
+}
+
+// Lookup returns the row of a feature.
+func Lookup(feature Feature) (Requirement, bool) {
+	index := slices.IndexFunc(table, func(row Requirement) bool { return row.Feature == feature })
+	if index < 0 {
+		return Requirement{}, false
+	}
+	return table[index], true
+}
+
+// Check returns nil when the server has everything the feature needs, and
+// otherwise one sentence that names the first missing requirement and what
+// the server reported instead.
+func Check(info ServerInfo, feature Feature) error {
+	row, ok := Lookup(feature)
+	if !ok {
+		return fmt.Errorf("%q is not a feature this provider knows", feature)
+	}
+	for _, unmet := range []struct {
+		failed           bool
+		needed, reported string
+	}{
+		{
+			failed:   !info.Version.IsZero() && info.Version.Less(row.Since),
+			needed:   "MLflow " + row.Since.String() + " or newer is needed",
+			reported: info.Version.String(),
+		},
+		{
+			failed:   row.SQLStore && info.StoreType != SQLStore,
+			needed:   "a database as the backend store is needed",
+			reported: storeTypeText(info.StoreType),
+		},
+		{
+			failed:   row.GatewayEnabled && !info.GatewayEnabled,
+			needed:   "the AI Gateway must be enabled",
+			reported: "it disabled",
+		},
+		{
+			failed:   row.WorkspacesEnabled && !info.WorkspacesEnabled,
+			needed:   "the server must run with workspaces",
+			reported: "workspaces_enabled = false",
+		},
+		{
+			failed:   row.AuthApp && !info.AuthEnabled,
+			needed:   "the server must run the basic-auth app",
+			reported: "no auth app",
+		},
+		{
+			failed:   row.Admin && info.AuthEnabled && !info.IsAdmin,
+			needed:   "the provider's user must be an administrator",
+			reported: fmt.Sprintf("user %q without the admin flag", info.CurrentUser),
+		},
+	} {
+		if unmet.failed {
+			return fmt.Errorf("%s: %s; this server reports %s", row.Label, unmet.needed, unmet.reported)
+		}
+	}
+	return nil
+}
+
+func storeTypeText(storeType string) string {
+	if storeType == "" {
+		return "no store type"
+	}
+	return storeType
+}
