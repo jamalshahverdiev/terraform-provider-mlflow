@@ -5,8 +5,8 @@ experiments, registered models and their aliases, and webhooks as code, with
 import for everything it manages.
 
 > Work in progress. Nothing is published yet. What exists today is the
-> provider configuration and the `mlflow_server` data source; the resources
-> follow.
+> provider configuration, the `mlflow_experiment` resource and data source
+> and the `mlflow_server` data source; the other resources follow.
 
 This is an independent project. It is not affiliated with or endorsed by the
 MLflow project. MLflow is a trademark of LF Projects, LLC.
@@ -28,10 +28,12 @@ provider "mlflow" {
   password     = var.mlflow_password
 }
 
-data "mlflow_server" "this" {}
+resource "mlflow_experiment" "fraud" {
+  name = "fraud-detection"
 
-output "mlflow_version" {
-  value = data.mlflow_server.this.version
+  tags = {
+    team = "risk"
+  }
 }
 ```
 
@@ -47,7 +49,7 @@ every way to log in.
 The provider needs MLflow 3.14.0 or newer and refuses an older server. Every
 change is tested against real servers of MLflow 3.14.0, 3.15.2 and 3.18.1,
 each without authentication, with the basic-auth app, and with the basic-auth
-app and workspaces.
+app and workspaces, on SQLite and on PostgreSQL.
 
 | CLI | Oldest supported release |
 |---|---|
@@ -70,11 +72,12 @@ make docs         # regenerate docs/ after a change to a schema, template or exa
 
 The acceptance tests drive a real Terraform or OpenTofu against real MLflow
 servers in containers: one without authentication, one with the basic-auth
-app, one with the basic-auth app and workspaces behind a static prefix. Each
-start is an empty server.
+app, one with the basic-auth app and workspaces behind a static prefix, and
+one with the basic-auth app and workspaces on PostgreSQL. Each start is an
+empty server.
 
 ```shell
-make server-up                 # start the three servers and wait until they are healthy
+make server-up                 # start the four servers and wait until they are healthy
 make testacc                   # with Terraform
 make testacc TF_CLI=tofu       # with OpenTofu
 make server-down
