@@ -1,6 +1,7 @@
 package acctest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -190,6 +192,53 @@ func verify(ctx context.Context, server Server, address string) error {
 	if *info.WorkspacesEnabled != server.HasWorkspaces() {
 		return fmt.Errorf("%w: it reports workspaces_enabled = %t", errNotWhatItClaims, *info.WorkspacesEnabled)
 	}
+	if server.EnforcesLimits() {
+		return verifyLimits(ctx, server, address)
+	}
+	return nil
+}
+
+// tooLongName is one character more than the column of an experiment's
+// name holds. MLflow's own validation lets it pass.
+var tooLongName = strings.Repeat("n", 257)
+
+// verifyLimits asks a server whose name promises a strict database to
+// store a name that does not fit. No answer of the server says what
+// database it keeps its data in; this is where the databases differ, and
+// what the tests that run only against this server are about. On a server
+// that keeps the promise nothing is stored.
+func verifyLimits(ctx context.Context, server Server, address string) error {
+	body, err := json.Marshal(map[string]string{"name": tooLongName})
+	if err != nil {
+		return err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address+"/api/2.0/mlflow/experiments/create",
+		bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	if server.HasAuth() {
+		request.SetBasicAuth(AdminUsername, AdminPassword)
+	}
+	response, err := plainHTTP.Do(request)
+	if err != nil {
+		return fmt.Errorf("POST experiments/create: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	answer, err := io.ReadAll(response.Body)
+	if err != nil {
+		return fmt.Errorf("POST experiments/create: %w", err)
+	}
+	var refusal struct {
+		Code string `json:"error_code"`
+	}
+	if response.StatusCode != http.StatusBadRequest || json.Unmarshal(answer, &refusal) != nil ||
+		refusal.Code != "BAD_REQUEST" {
+		return fmt.Errorf("%w: an experiment name of %d characters is answered with %d %.200s, and a database "+
+			"that enforces the length of its columns refuses it with 400 BAD_REQUEST",
+			errNotWhatItClaims, len(tooLongName), response.StatusCode, answer)
+	}
 	return nil
 }
 
@@ -293,7 +342,7 @@ func (target Target) Recorded(t *testing.T) (Target, func() []string) {
 		mu    sync.Mutex
 		paths []string
 	)
-	proxied := target.proxied(t, func(r *httputil.ProxyRequest) {
+	proxied := target.proxied(t, nil, func(r *httputil.ProxyRequest) {
 		mu.Lock()
 		paths = append(paths, r.In.URL.EscapedPath())
 		mu.Unlock()
@@ -312,14 +361,26 @@ func (target Target) Recorded(t *testing.T) (Target, func() []string) {
 // this is how a test meets the server's check of the host name.
 func (target Target) AddressedAs(t *testing.T, host string) Target {
 	t.Helper()
-	return target.proxied(t, func(r *httputil.ProxyRequest) {
+	return target.proxied(t, nil, func(r *httputil.ProxyRequest) {
 		r.Out.Host = host
 	})
 }
 
+// StartedLater returns a target that reaches the same server through a
+// proxy in the test process which answers every request with 502, as a
+// proxy does whose server is not up, until the function it returns with
+// the target is called. A test uses it for a server that the apply itself
+// starts: one that is not there when the plan is made.
+func (target Target) StartedLater(t *testing.T) (Target, func()) {
+	t.Helper()
+	var started atomic.Bool
+	return target.proxied(t, started.Load, func(*httputil.ProxyRequest) {}), func() { started.Store(true) }
+}
+
 // proxied starts a proxy to the server for the life of the test. edit sees
 // every request after it was pointed at the server and before it is sent.
-func (target Target) proxied(t *testing.T, edit func(r *httputil.ProxyRequest)) Target {
+// While up, when there is one, says no, nothing is sent to the server.
+func (target Target) proxied(t *testing.T, up func() bool, edit func(r *httputil.ProxyRequest)) Target {
 	t.Helper()
 	upstream, err := url.Parse(target.URL)
 	if err != nil {
@@ -333,13 +394,20 @@ func (target Target) proxied(t *testing.T, edit func(r *httputil.ProxyRequest)) 
 	// A transport of its own: the shared one loses its idle connections
 	// whenever a test server elsewhere in the process stops.
 	transport := &http.Transport{}
-	proxy := httptest.NewServer(&httputil.ReverseProxy{
+	forward := &httputil.ReverseProxy{
 		Transport: transport,
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(upstream)
 			edit(r)
 		},
-	})
+	}
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if up != nil && !up() {
+			http.Error(w, "<html><head><title>502 Bad Gateway</title></head></html>", http.StatusBadGateway)
+			return
+		}
+		forward.ServeHTTP(w, r)
+	}))
 	t.Cleanup(func() {
 		proxy.Close()
 		transport.CloseIdleConnections()
@@ -407,4 +475,18 @@ func ErrorPattern(sentence string) *regexp.Regexp {
 		words[i] = regexp.QuoteMeta(word)
 	}
 	return regexp.MustCompile(strings.Join(words, `[\s│]+`))
+}
+
+// noStatement matches any text that does not hold "[S", the first two
+// characters of "[SQL:", which is how the error of a database announces the
+// statement that failed and its parameters.
+const noStatement = `(?s:[^\[]|\[[^S])*`
+
+// ErrorPatternWithoutSQL is ErrorPattern for an error that MLflow passes on
+// from its database. The whole output of the step has to match: the
+// sentence is in it, and the statement of the database is not. MLflow's
+// message for a name that is taken ends with the statement and its
+// parameters, and for a user those hold the password hash.
+func ErrorPatternWithoutSQL(sentence string) *regexp.Regexp {
+	return regexp.MustCompile(`^` + noStatement + ErrorPattern(sentence).String() + noStatement + `$`)
 }

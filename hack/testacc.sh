@@ -6,7 +6,7 @@
 #
 # The servers have to be running (hack/server.sh up). MLFLOW_VERSION has to
 # name their release and MLFLOW_ACC_SERVERS which of them this run has
-# (default: plain,auth,authws): the tests fail, and do not skip, when a
+# (default: plain,auth,authws,authws-pg): the tests fail, and do not skip, when a
 # server that was declared is missing or is not what its name says. `make
 # testacc` sets both.
 #
@@ -22,13 +22,13 @@ TOFU_FLOOR=1.13.9
 
 # Every test server. A run with all of them and without arguments for
 # `go test` is a run of the whole suite.
-ALL_SERVERS=plain,auth,authws
+ALL_SERVERS=plain,auth,authws,authws-pg
 
 # The number of acceptance tests, subtests included, that pass in a run of
 # the whole suite. `go test` is as content with tests that were skipped as
 # with tests that passed, so the run is counted: with another number, or
 # with a single skip, it fails. Change the number together with the tests.
-ACCEPTANCE_TESTS=39
+ACCEPTANCE_TESTS=143
 
 usage() {
   echo "usage: $0 <terraform|tofu> [go test arguments...]" >&2
@@ -79,6 +79,7 @@ export MLFLOW_ACC_PLAIN_URL="http://127.0.0.1:${PLAIN_PORT:-5001}"
 export MLFLOW_ACC_AUTH_URL="http://127.0.0.1:${AUTH_PORT:-5002}"
 # The static prefix test/server/compose.yaml starts this server with.
 export MLFLOW_ACC_AUTHWS_URL="http://127.0.0.1:${AUTHWS_PORT:-5003}/mlflow"
+export MLFLOW_ACC_AUTHWS_PG_URL="http://127.0.0.1:${AUTHWS_PG_PORT:-5004}"
 
 # The provider reads the variables of MLflow's own client. What a
 # developer's shell holds for another server must not leak into the tests.

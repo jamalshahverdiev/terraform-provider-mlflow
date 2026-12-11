@@ -2,11 +2,15 @@ package acctest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	tfjson "github.com/hashicorp/terraform-json"
@@ -30,8 +34,8 @@ func TestReadLane(t *testing.T) {
 		wantErr     string
 	}{
 		{
-			name: "all three", version: "3.18.1", servers: "plain,auth,authws",
-			wantVersion: "3.18.1", wantServers: []Server{Plain, Auth, AuthWS},
+			name: "all four", version: "3.18.1", servers: "plain,auth,authws,authws-pg",
+			wantVersion: "3.18.1", wantServers: []Server{Plain, Auth, AuthWS, AuthWSPG},
 		},
 		{name: "one", version: "3.14.0", servers: "auth", wantVersion: "3.14.0", wantServers: []Server{Auth}},
 		{
@@ -42,7 +46,7 @@ func TestReadLane(t *testing.T) {
 		{name: "a version that is none", version: "latest", servers: "plain", wantErr: `"latest" is not an MLflow version`},
 		{name: "no servers", version: "3.18.1", wantErr: "MLFLOW_ACC_SERVERS must list the test servers"},
 		{name: "only spaces", version: "3.18.1", servers: "  ", wantErr: "MLFLOW_ACC_SERVERS must list the test servers"},
-		{name: "an unknown server", version: "3.18.1", servers: "plain,authws-pg", wantErr: `names "authws-pg", which is not one of`},
+		{name: "an unknown server", version: "3.18.1", servers: "plain,authws-mysql", wantErr: `names "authws-mysql", which is not one of`},
 		{name: "an empty name", version: "3.18.1", servers: "plain,,auth", wantErr: `names "", which is not one of`},
 		{name: "a server twice", version: "3.18.1", servers: "plain,auth,plain", wantErr: `names "plain" twice`},
 	}
@@ -176,7 +180,7 @@ func TestUseFeature(t *testing.T) {
 
 func TestDeclared(t *testing.T) {
 	t.Parallel()
-	lane := Lane{Version: capability.Oldest(), Servers: servers()}
+	lane := Lane{Version: capability.Oldest(), Servers: Servers()}
 	tests := []struct {
 		server Server
 		want   capability.ServerInfo
@@ -190,6 +194,15 @@ func TestDeclared(t *testing.T) {
 			Version: capability.Oldest(), StoreType: "SqlStore", GatewayEnabled: true, WorkspacesEnabled: true,
 			AuthEnabled: true, CurrentUser: "admin", IsAdmin: true,
 		}},
+		// The same to the provider: no answer of a server says which
+		// database it uses.
+		{AuthWSPG, capability.ServerInfo{
+			Version: capability.Oldest(), StoreType: "SqlStore", GatewayEnabled: true, WorkspacesEnabled: true,
+			AuthEnabled: true, CurrentUser: "admin", IsAdmin: true,
+		}},
+	}
+	if len(tests) != len(Servers()) {
+		t.Errorf("the test knows %d servers and the package %d", len(tests), len(Servers()))
 	}
 	for _, tc := range tests {
 		if got := lane.declared(tc.server); got != tc.want {
@@ -202,9 +215,50 @@ func TestDeclared(t *testing.T) {
 // of the given kind does.
 func fakeServer(t *testing.T, authApp, workspaces, healthy bool) string {
 	t.Helper()
+	return fakeServerOn(t, authApp, workspaces, healthy, storesAnyName)
+}
+
+// database is what the database of a fake server does with a name too
+// long for its column.
+type database int
+
+const (
+	// storesAnyName is SQLite: the name is stored.
+	storesAnyName database = iota
+	// strict is PostgreSQL: the name is refused.
+	strict
+	// storedBefore is SQLite when it is asked a second time: the first
+	// question stored the name, and now the name is taken. That is a 400
+	// as well, and must not pass for the refusal of a strict database.
+	storedBefore
+)
+
+// fakeServerOn is fakeServer with a choice of database.
+func fakeServerOn(t *testing.T, authApp, workspaces, healthy bool, names database) string {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _, withCredentials := r.BasicAuth()
 		switch {
+		case r.URL.Path == "/api/2.0/mlflow/experiments/create" && (withCredentials || !authApp):
+			var sent struct {
+				Name string `json:"name"`
+			}
+			if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&sent) != nil || len(sent.Name) != 257 {
+				w.WriteHeader(http.StatusTeapot)
+				return
+			}
+			switch names {
+			case strict:
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = fmt.Fprint(w, `{"error_code": "BAD_REQUEST", "message": "(psycopg.errors.StringDataRightTruncation) `+
+					`value too long for type character varying(256)"}`)
+			case storedBefore:
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = fmt.Fprint(w, `{"error_code": "RESOURCE_ALREADY_EXISTS", "message": "Experiment(name=nnn) already `+
+					`exists. Error: (sqlite3.IntegrityError) UNIQUE constraint failed: experiments.workspace, experiments.name"}`)
+			default:
+				_, _ = fmt.Fprint(w, `{"experiment_id": "1"}`)
+			}
 		case r.URL.Path == "/health" && healthy:
 			_, _ = fmt.Fprint(w, "OK")
 		case r.URL.Path == "/health":
@@ -232,12 +286,46 @@ func TestVerify(t *testing.T) {
 		name                         string
 		server                       Server
 		authApp, workspaces, healthy bool
-		address                      string // overrides the fake server
-		wantErr                      string
+		// names is what the database does with a name that does not fit
+		// its column.
+		names   database
+		address string // overrides the fake server
+		wantErr string
 	}{
 		{name: "plain is plain", server: Plain, healthy: true},
 		{name: "auth is auth", server: Auth, authApp: true, healthy: true},
 		{name: "authws is authws", server: AuthWS, authApp: true, workspaces: true, healthy: true},
+		{name: "authws-pg is authws-pg", server: AuthWSPG, authApp: true, workspaces: true, healthy: true, names: strict},
+		{
+			// The tests that run only there are about limits SQLite does
+			// not have; on SQLite they would pass without proving it.
+			name: "authws-pg started on a database that stores a name too long for its column", server: AuthWSPG,
+			authApp: true, workspaces: true, healthy: true,
+			wantErr: "the server is not what its name promises: an experiment name of 257 characters is answered " +
+				`with 200 {"experiment_id": "1"}`,
+		},
+		{
+			// The question before stored the name. Every test after the
+			// first would otherwise take the server for a strict one.
+			name:   "authws-pg on such a database, asked again: the name is taken, which is no refusal of its length",
+			server: AuthWSPG, authApp: true, workspaces: true, healthy: true, names: storedBefore,
+			wantErr: "the server is not what its name promises: an experiment name of 257 characters is answered " +
+				`with 400 {"error_code": "RESOURCE_ALREADY_EXISTS"`,
+		},
+		{
+			name: "authws-pg started without workspaces", server: AuthWSPG, authApp: true, healthy: true, names: strict,
+			wantErr: "the server is not what its name promises: it reports workspaces_enabled = false",
+		},
+		{
+			name: "authws-pg started without its auth app", server: AuthWSPG, workspaces: true, healthy: true, names: strict,
+			wantErr: "the server is not what its name promises: GET /version without credentials is answered with 200, want 401",
+		},
+		{
+			// The other servers are not asked: on SQLite the question
+			// would leave an experiment behind.
+			name: "authws on a strict database is not asked about it", server: AuthWS, authApp: true, workspaces: true,
+			healthy: true, names: strict,
+		},
 		{
 			name: "auth started without its auth app", server: Auth, healthy: true,
 			wantErr: "the server is not what its name promises: GET /version without credentials is answered with 200, want 401",
@@ -270,7 +358,7 @@ func TestVerify(t *testing.T) {
 			t.Parallel()
 			address := tc.address
 			if address == "" {
-				address = fakeServer(t, tc.authApp, tc.workspaces, tc.healthy)
+				address = fakeServerOn(t, tc.authApp, tc.workspaces, tc.healthy, tc.names)
 			}
 			err := verify(t.Context(), tc.server, address)
 			if tc.wantErr == "" {
@@ -543,6 +631,34 @@ func TestRecorded(t *testing.T) {
 	}
 }
 
+// A server that is started later answers nothing of its own until then:
+// what arrives before is answered by the proxy and never reaches it.
+func TestStartedLater(t *testing.T) {
+	t.Parallel()
+	var reached atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Add(1)
+		_, _ = fmt.Fprint(w, r.URL.Path)
+	}))
+	t.Cleanup(upstream.Close)
+
+	target, start := Target{Server: AuthWS, URL: upstream.URL + "/mlflow"}.StartedLater(t)
+	if !strings.HasSuffix(target.URL, "/mlflow") || strings.HasPrefix(target.URL, upstream.URL) || target.Server != AuthWS {
+		t.Fatalf("StartedLater() = %+v, want another address with the same prefix", target)
+	}
+	status, _, err := get(t.Context(), target.URL+"/version", false)
+	if err != nil || status != http.StatusBadGateway || reached.Load() != 0 {
+		t.Fatalf("before the start: status %d, %v, and the server was reached %d times; want 502 and never",
+			status, err, reached.Load())
+	}
+	start()
+	status, body, err := get(t.Context(), target.URL+"/version", false)
+	if err != nil || status != http.StatusOK || string(body) != "/mlflow/version" || reached.Load() != 1 {
+		t.Fatalf("after the start: status %d, %q, %v, and the server was reached %d times; want its answer",
+			status, body, err, reached.Load())
+	}
+}
+
 func TestCheckResults(t *testing.T) {
 	t.Parallel()
 	block := func(name string, status tfjson.CheckStatus) tfjson.CheckResultStatic {
@@ -635,5 +751,77 @@ func TestRandomName(t *testing.T) {
 	first, second := RandomName("user"), RandomName("user")
 	if first == second || !strings.HasPrefix(first, "tfacc-user-") || len(first) != len("tfacc-user-")+10 {
 		t.Errorf("RandomName() = %q, then %q", first, second)
+	}
+}
+
+// What each name promises, and the variable its address comes in. The
+// second is what hack/testacc.sh has to set; a name with a dash in it
+// cannot be part of a variable's as it is.
+func TestServers(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		server                     Server
+		auth, workspaces, strictDB bool
+		// everyLogin is an auth app that checks every request.
+		everyLogin bool
+		variable   string
+	}{
+		{server: Plain, variable: "MLFLOW_ACC_PLAIN_URL"},
+		{server: Auth, auth: true, variable: "MLFLOW_ACC_AUTH_URL"},
+		{server: AuthWS, auth: true, workspaces: true, variable: "MLFLOW_ACC_AUTHWS_URL"},
+		{
+			server: AuthWSPG, auth: true, workspaces: true, strictDB: true, everyLogin: true,
+			variable: "MLFLOW_ACC_AUTHWS_PG_URL",
+		},
+	}
+	if len(tests) != len(Servers()) {
+		t.Errorf("the test knows %d servers and the package %d", len(tests), len(Servers()))
+	}
+	for _, tc := range tests {
+		if tc.server.HasAuth() != tc.auth || tc.server.HasWorkspaces() != tc.workspaces ||
+			tc.server.EnforcesLimits() != tc.strictDB {
+			t.Errorf("%s promises auth: %t, workspaces: %t, a strict database: %t; want %t, %t, %t", tc.server,
+				tc.server.HasAuth(), tc.server.HasWorkspaces(), tc.server.EnforcesLimits(), tc.auth, tc.workspaces, tc.strictDB)
+		}
+		if got := tc.server.ChecksEveryLogin(); got != tc.everyLogin {
+			t.Errorf("%s promises an auth app that checks every request: %t, want %t", tc.server, got, tc.everyLogin)
+		}
+		if got := tc.server.urlVariable(); got != tc.variable {
+			t.Errorf("the address of %s comes in %s, want %s", tc.server, got, tc.variable)
+		}
+	}
+}
+
+func TestRepositoryRoot(t *testing.T) {
+	t.Parallel()
+	root := repositoryRoot(t)
+	for _, file := range []string{"go.mod", "hack/server.sh"} {
+		if _, err := os.Stat(filepath.Join(root, file)); err != nil {
+			t.Errorf("repositoryRoot() = %s, which has no %s: %v", root, file, err)
+		}
+	}
+}
+
+func TestErrorPatternWithoutSQL(t *testing.T) {
+	t.Parallel()
+	pattern := ErrorPatternWithoutSQL("The name is in use")
+	const statement = "\n[SQL: UPDATE experiments SET name=? WHERE experiments.experiment_id = ?]\n[parameters: ('x', 1)]"
+	tests := []struct {
+		name   string
+		output string
+		want   bool
+	}{
+		{name: "the sentence", output: "Error: The name is in use", want: true},
+		{name: "the sentence, wrapped and framed", output: "│ Error: The name\n│ is  in use\n│\n│ [detail] and more", want: true},
+		{name: "another sentence", output: "Error: The name is free"},
+		{name: "the statement after the sentence", output: "Error: The name is in use" + statement},
+		{name: "the statement before the sentence", output: "(sqlite3.IntegrityError)" + statement + "\nError: The name is in use"},
+		{name: "the statement right after the sentence", output: "Error: The name is in use[SQL: x]"},
+		{name: "only the statement", output: statement},
+	}
+	for _, tc := range tests {
+		if got := pattern.MatchString(tc.output); got != tc.want {
+			t.Errorf("%s: the pattern matches: %t, want %t", tc.name, got, tc.want)
+		}
 	}
 }
