@@ -1,0 +1,133 @@
+# MLflow servers for the acceptance tests. Started by hack/server.sh.
+#
+# Every credential in this file is a fixed test value. The servers keep their
+# data on a tmpfs, so each start is an empty server.
+#
+#   plain    no authentication
+#   auth     the basic-auth app
+#   authws   the basic-auth app with workspaces, served under the static
+#            prefix /mlflow, as behind a proxy that shares its host name
+#   authws-pg  as authws without the prefix, on PostgreSQL (profile "pg")
+
+x-healthcheck: &healthcheck
+  interval: 2s
+  timeout: 3s
+  retries: 60
+
+x-mlflow: &mlflow
+  image: ghcr.io/mlflow/mlflow:v${MLFLOW_VERSION:?set MLFLOW_VERSION, for example 3.18.1}-full
+  tmpfs:
+    - /data
+  healthcheck:
+    <<: *healthcheck
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=2)"]
+
+x-environment: &environment
+  MLFLOW_FLASK_SERVER_SECRET_KEY: test-flask-secret-key
+  MLFLOW_CRYPTO_KEK_PASSPHRASE: test-kek-passphrase
+  MLFLOW_WEBHOOK_SECRET_ENCRYPTION_KEY: dGVycmFmb3JtLXByb3ZpZGVyLW1sZmxvdy10ZXN0cyE=
+  MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS: "true"
+  # The job runner starts eight consumer processes of about 250 MB each.
+  # Nothing the provider manages needs it.
+  MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+
+x-auth-environment: &auth-environment
+  <<: *environment
+  MLFLOW_AUTH_CONFIG_PATH: /etc/mlflow/basic_auth.ini
+  MLFLOW_AUTH_ADMIN_PASSWORD: admin-password-1234
+
+services:
+  plain:
+    <<: *mlflow
+    environment: *environment
+    ports:
+      - "127.0.0.1:${PLAIN_PORT:-5001}:5000"
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      - --workers=1
+      - --backend-store-uri=sqlite:////data/mlflow.db
+      - --artifacts-destination=/data/artifacts
+
+  auth:
+    <<: *mlflow
+    environment: *auth-environment
+    volumes:
+      - ./basic_auth.ini:/etc/mlflow/basic_auth.ini:ro
+    ports:
+      - "127.0.0.1:${AUTH_PORT:-5002}:5000"
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      - --workers=1
+      - --backend-store-uri=sqlite:////data/mlflow.db
+      - --artifacts-destination=/data/artifacts
+      - --app-name=basic-auth
+
+  authws:
+    <<: *mlflow
+    environment: *auth-environment
+    volumes:
+      - ./basic_auth.ini:/etc/mlflow/basic_auth.ini:ro
+    ports:
+      - "127.0.0.1:${AUTHWS_PORT:-5003}:5000"
+    # With a static prefix the server has nothing at its root, the health
+    # route included. hack/testacc.sh gives the tests the address with the
+    # prefix.
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/mlflow/health', timeout=2)"]
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      - --workers=1
+      - --backend-store-uri=sqlite:////data/mlflow.db
+      - --artifacts-destination=/data/artifacts
+      - --app-name=basic-auth
+      - --enable-workspaces
+      - --static-prefix=/mlflow
+
+  postgres:
+    profiles: ["pg"]
+    image: postgres:18
+    environment:
+      POSTGRES_USER: mlflow
+      POSTGRES_PASSWORD: mlflow-test
+      POSTGRES_DB: mlflow
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "mlflow", "-d", "mlflow"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  authws-pg:
+    <<: *mlflow
+    profiles: ["pg"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *auth-environment
+      MLFLOW_AUTH_CONFIG_PATH: /etc/mlflow/basic_auth_pg.ini
+    volumes:
+      - ./basic_auth_pg.ini:/etc/mlflow/basic_auth_pg.ini:ro
+    ports:
+      - "127.0.0.1:${AUTHWS_PG_PORT:-5004}:5000"
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      - --workers=1
+      - --backend-store-uri=postgresql://mlflow:mlflow-test@postgres:5432/mlflow
+      - --artifacts-destination=/data/artifacts
+      - --app-name=basic-auth
+      - --enable-workspaces
