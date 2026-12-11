@@ -1,0 +1,1 @@
+{"error_code": "TEMPORARILY_UNAVAILABLE", "message": "(sqlite3.OperationalError) database is locked\n[SQL: INSERT INTO roles (name, workspace, description) VALUES (?, ?, ?)]\n[parameters: ('__user_1__', 'default', None)]\n(Background on this error at: https://sqlalche.me/e/21/e3q8)", "sqlstate": "XXM00", "error_class": "CLIENT_INTERNAL_ERROR"}

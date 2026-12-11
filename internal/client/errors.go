@@ -1,0 +1,320 @@
+package client
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+)
+
+// MLflow's error codes the provider tells apart. The HTTP status is no
+// guide to them: RESOURCE_ALREADY_EXISTS arrives as 400, and INVALID_STATE
+// and FEATURE_DISABLED as 500.
+const (
+	codeNotFound               = "RESOURCE_DOES_NOT_EXIST"
+	codeAlreadyExists          = "RESOURCE_ALREADY_EXISTS"
+	codeInvalidState           = "INVALID_STATE"
+	codePermissionDenied       = "PERMISSION_DENIED"
+	codeFeatureDisabled        = "FEATURE_DISABLED"
+	codeTemporarilyUnavailable = "TEMPORARILY_UNAVAILABLE"
+)
+
+// APIError is an answer of the server that is not a success.
+type APIError struct {
+	Method string
+	Path   string
+	Status int
+	// Code is MLflow's error_code. It is empty when the body was not an
+	// MLflow error: plain text from the auth app, or an HTML page from the
+	// web framework or from a proxy.
+	Code string
+	// Message is MLflow's message, or the readable start of another body.
+	Message string
+	// Location is where a redirect that was not followed points to.
+	Location string
+	// MissingWorkspace is set when the answer is not about the object the
+	// call asked for: the request went to this workspace and the server
+	// does not have it. See IsWorkspaceMissing.
+	MissingWorkspace string
+}
+
+func (e *APIError) Error() string {
+	prefix := fmt.Sprintf("%s %s: HTTP %d", e.Method, e.Path, e.Status)
+	var text string
+	switch {
+	case e.Code != "":
+		text = fmt.Sprintf("%s %s: %s", prefix, e.Code, e.Message)
+	case e.isRedirect():
+		text = fmt.Sprintf("%s, a redirect to %s that was not followed", prefix, e.Location)
+	case e.Message == "":
+		text = prefix + " with an empty body"
+	default:
+		text = fmt.Sprintf("%s, and the body is not an MLflow error: %s", prefix, e.Message)
+	}
+	switch {
+	case e.MissingWorkspace != "":
+		text += fmt.Sprintf("; the request was sent to the workspace %q, which the server does not have, "+
+			"so this says nothing about the object itself", e.MissingWorkspace)
+	case e.isRedirect() && e.Method != http.MethodGet:
+		text += "; the provider does not send a write on to another address: if the server has moved, " +
+			"for example from http to https, set tracking_uri to the new address"
+	case e.mayBeApplied():
+		text += appliedAllTheSame
+	}
+	return text
+}
+
+// appliedAllTheSame ends the error of a write whose fate is not known. The
+// provider does not send such a write twice on its own, because the first
+// one may have arrived.
+const appliedAllTheSame = "; the server may have applied the request all the same"
+
+func (e *APIError) isRedirect() bool {
+	return e.Status >= 300 && e.Status < 400
+}
+
+// mayBeApplied reports an answer to a write that does not say whether the
+// write happened: a proxy lost MLflow's answer (502, 504), or MLflow or the
+// proxy was unavailable at some point of handling it (503).
+func (e *APIError) mayBeApplied() bool {
+	if e.Method == http.MethodGet || e.workspacesOff() {
+		return false
+	}
+	switch e.Status {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+// namesMissingWorkspace reports whether the answer is MLflow's refusal of
+// the workspace a request was sent to. The server resolves the workspace
+// before it looks at the call, and answers every call to a workspace it
+// does not have with this message and the code of an object not found.
+func (e *APIError) namesMissingWorkspace(workspace string) bool {
+	return e.Code == codeNotFound && e.Message == fmt.Sprintf("Workspace '%s' not found", workspace)
+}
+
+// workspacesOff reports the answer of a route about workspaces on a server
+// that runs without them: a 503 in plain text, sent before the route does
+// anything. Unlike the other 503s it is final, and it says for certain that
+// nothing was applied.
+func (e *APIError) workspacesOff() bool {
+	return e.Status == http.StatusServiceUnavailable && e.Code == "" &&
+		strings.Contains(e.Message, "disabled because the server is running without workspaces support")
+}
+
+// hostRefused reports the answer of MLflow's host check, which runs before
+// authentication on everything but the health and the version routes: a
+// 403 in plain text for a request whose Host header is not on the server's
+// list.
+func (e *APIError) hostRefused() bool {
+	return e.Status == http.StatusForbidden && e.Code == "" && strings.HasPrefix(e.Message, "Invalid Host header")
+}
+
+// newAPIError reads the body as MLflow's {"error_code", "message"}. A body
+// of any other shape keeps an empty Code, which is a class of its own.
+func newAPIError(method, path string, answer *response) *APIError {
+	apiErr := &APIError{
+		Method:   method,
+		Path:     path,
+		Status:   answer.status,
+		Location: answer.header.Get("Location"),
+	}
+	var body struct {
+		Code    string `json:"error_code"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(answer.body, &body); err == nil && body.Code != "" {
+		apiErr.Code = body.Code
+		apiErr.Message = withoutStatement(body.Message)
+		return apiErr
+	}
+	apiErr.Message = readable(answer.body)
+	return apiErr
+}
+
+// withoutStatement cuts a message where SQLAlchemy starts to print the
+// failed statement and its parameters. MLflow passes that dump on, and for
+// a duplicate user the parameters are the password hash.
+func withoutStatement(message string) string {
+	before, _, _ := strings.Cut(message, "\n[SQL:")
+	return strings.TrimSpace(before)
+}
+
+const maxMessageLength = 300
+
+var (
+	htmlTitle  = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+	whitespace = regexp.MustCompile(`\s+`)
+)
+
+// readable turns a body that is not an MLflow error into one line for an
+// error message: the title of an HTML page, or the start of the text.
+func readable(body []byte) string {
+	if isHTML(body) {
+		if title := htmlTitle.FindSubmatch(body); title != nil {
+			return fmt.Sprintf("an HTML page titled %q", oneLine(string(title[1])))
+		}
+		return "an HTML page"
+	}
+	return oneLine(string(body))
+}
+
+func oneLine(text string) string {
+	line := strings.TrimSpace(whitespace.ReplaceAllString(text, " "))
+	if len(line) > maxMessageLength {
+		return line[:maxMessageLength] + "..."
+	}
+	return line
+}
+
+// isHTML sniffs the body. The Content-Type header cannot tell: MLflow
+// labels its own plain-text answers, the version among them, as text/html.
+func isHTML(body []byte) bool {
+	return strings.HasPrefix(strings.TrimSpace(string(body[:min(len(body), 512)])), "<")
+}
+
+func hasCode(err error, code string) bool {
+	apiErr, ok := errors.AsType[*APIError](err)
+	return ok && apiErr.Code == code
+}
+
+// IsNotFound reports that the server says the object does not exist. A 404
+// without MLflow's error code is not this: see IsRouteMissing. Neither is
+// the answer to a request that went to a workspace the server does not
+// have: see IsWorkspaceMissing.
+func IsNotFound(err error) bool {
+	return hasCode(err, codeNotFound) && !IsWorkspaceMissing(err)
+}
+
+// IsWorkspaceMissing reports that the request was sent to a workspace the
+// server does not have: one that is misspelt, was deleted, or belongs to
+// another server. MLflow answers that with the code of an object that does
+// not exist, for every call. It must never be read as "the object is gone":
+// with a wrong workspace every object would read as gone at once.
+//
+// The class is about the workspace of the request, the one InWorkspace or
+// the configuration selected. Calls about workspaces themselves are sent
+// without one.
+func IsWorkspaceMissing(err error) bool {
+	apiErr, ok := errors.AsType[*APIError](err)
+	return ok && apiErr.MissingWorkspace != ""
+}
+
+// IsAlreadyExists reports that an object of that name already exists.
+func IsAlreadyExists(err error) bool {
+	return hasCode(err, codeAlreadyExists)
+}
+
+// IsInvalidState reports that the server refuses the change in the object's
+// present state, for example a delete of something still in use. It arrives
+// as HTTP 500 and is final.
+func IsInvalidState(err error) bool {
+	return hasCode(err, codeInvalidState)
+}
+
+// IsFeatureDisabled reports that the server runs without the feature the
+// call belongs to. MLflow says so with its own error code, and for the
+// routes about workspaces with a 503 in plain text.
+func IsFeatureDisabled(err error) bool {
+	if hasCode(err, codeFeatureDisabled) {
+		return true
+	}
+	apiErr, ok := errors.AsType[*APIError](err)
+	return ok && apiErr.workspacesOff()
+}
+
+// IsUnauthenticated reports that the server wants credentials or rejected
+// the ones it got.
+func IsUnauthenticated(err error) bool {
+	apiErr, ok := errors.AsType[*APIError](err)
+	return ok && apiErr.Status == http.StatusUnauthorized
+}
+
+// IsPermissionDenied reports that the server knows the user and refuses the
+// call. The auth app says so in plain text.
+func IsPermissionDenied(err error) bool {
+	apiErr, ok := errors.AsType[*APIError](err)
+	return ok && !apiErr.hostRefused() &&
+		(apiErr.Code == codePermissionDenied || apiErr.Status == http.StatusForbidden)
+}
+
+// IsHostRefused reports that the server turned the request away because of
+// the host name it was addressed to, before it looked at the user or the
+// call. MLflow accepts localhost and private addresses unless it is started
+// with a list of its own. It says nothing about the user's permissions.
+func IsHostRefused(err error) bool {
+	apiErr, ok := errors.AsType[*APIError](err)
+	return ok && apiErr.hostRefused()
+}
+
+// IsRedirect reports a redirect the client did not follow: to another host,
+// from https to http, or one that would have turned a write into a read.
+func IsRedirect(err error) bool {
+	apiErr, ok := errors.AsType[*APIError](err)
+	return ok && apiErr.isRedirect()
+}
+
+// IsAmbiguousWrite reports that a write may or may not have been applied:
+// no answer arrived, or the answer does not say (502, 503, 504; see
+// retryable for why MLflow's own 503 is among them). The client does not
+// send such a write again. Before the caller reports the failure it has to
+// ask the server what it holds: after a create, look the object up by its
+// name, or the next run is told that the object the provider made itself
+// already exists.
+func IsAmbiguousWrite(err error) bool {
+	if requestErr, ok := errors.AsType[*RequestError](err); ok {
+		return requestErr.Method != http.MethodGet
+	}
+	apiErr, ok := errors.AsType[*APIError](err)
+	return ok && apiErr.mayBeApplied()
+}
+
+// IsNotMLflow reports an error answer whose body is not an MLflow error and
+// which is none of the plain-text answers MLflow gives itself (the auth
+// app's 401 and 403, the host check, workspaces switched off): a route
+// the server does not have, a wrong prefix in the tracking URI, or a proxy
+// in front of the server speaking for itself.
+func IsNotMLflow(err error) bool {
+	apiErr, ok := errors.AsType[*APIError](err)
+	if !ok || apiErr.Code != "" || apiErr.isRedirect() {
+		return false
+	}
+	if apiErr.workspacesOff() {
+		return false
+	}
+	return apiErr.Status != http.StatusUnauthorized && apiErr.Status != http.StatusForbidden
+}
+
+// IsRouteMissing reports a 404 that does not come from MLflow's handlers:
+// the server has no such route. It must never be read as "the object is
+// gone".
+func IsRouteMissing(err error) bool {
+	apiErr, ok := errors.AsType[*APIError](err)
+	return ok && IsNotMLflow(err) && apiErr.Status == http.StatusNotFound
+}
+
+// RequestError says that no answer arrived: the connection failed, the
+// request timed out or the answer could not be read.
+type RequestError struct {
+	Method string
+	Path   string
+	Err    error
+	// final marks a failure that another attempt would only repeat.
+	final bool
+}
+
+func (e *RequestError) Error() string {
+	text := fmt.Sprintf("%s %s: no answer from the MLflow server: %v", e.Method, e.Path, e.Err)
+	if e.Method != http.MethodGet {
+		text += appliedAllTheSame
+	}
+	return text
+}
+
+func (e *RequestError) Unwrap() error {
+	return e.Err
+}

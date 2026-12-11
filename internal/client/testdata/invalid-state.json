@@ -1,0 +1,1 @@
+{"error_code": "INVALID_STATE", "message": "Cannot delete workspace 'probe-ws': table 'experiments' still contains 1 resource(s). Remove or reassign them before deleting the workspace.", "sqlstate": "XXM00", "error_class": "CLIENT_INTERNAL_ERROR"}

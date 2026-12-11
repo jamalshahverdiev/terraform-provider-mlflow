@@ -1,0 +1,639 @@
+package acctest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	tfjson "github.com/hashicorp/terraform-json"
+
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/capability"
+)
+
+// inEnvironment is an environment that holds the given variables.
+func inEnvironment(values map[string]string) environment {
+	return func(name string) string { return values[name] }
+}
+
+func TestReadLane(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		version     string
+		servers     string
+		wantVersion string
+		wantServers []Server
+		wantErr     string
+	}{
+		{
+			name: "all three", version: "3.18.1", servers: "plain,auth,authws",
+			wantVersion: "3.18.1", wantServers: []Server{Plain, Auth, AuthWS},
+		},
+		{name: "one", version: "3.14.0", servers: "auth", wantVersion: "3.14.0", wantServers: []Server{Auth}},
+		{
+			name: "spaces around the names", version: "3.15.2", servers: " plain , authws ",
+			wantVersion: "3.15.2", wantServers: []Server{Plain, AuthWS},
+		},
+		{name: "no version", servers: "plain", wantErr: "MLFLOW_VERSION must be the MLflow release of the test servers"},
+		{name: "a version that is none", version: "latest", servers: "plain", wantErr: `"latest" is not an MLflow version`},
+		{name: "no servers", version: "3.18.1", wantErr: "MLFLOW_ACC_SERVERS must list the test servers"},
+		{name: "only spaces", version: "3.18.1", servers: "  ", wantErr: "MLFLOW_ACC_SERVERS must list the test servers"},
+		{name: "an unknown server", version: "3.18.1", servers: "plain,authws-pg", wantErr: `names "authws-pg", which is not one of`},
+		{name: "an empty name", version: "3.18.1", servers: "plain,,auth", wantErr: `names "", which is not one of`},
+		{name: "a server twice", version: "3.18.1", servers: "plain,auth,plain", wantErr: `names "plain" twice`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			lane, err := readLane(inEnvironment(map[string]string{envVersion: tc.version, envServers: tc.servers}))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("readLane() error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("readLane() = %v", err)
+			}
+			if lane.Version.String() != tc.wantVersion || fmt.Sprint(lane.Servers) != fmt.Sprint(tc.wantServers) {
+				t.Errorf("readLane() = %s %v, want %s %v", lane.Version, lane.Servers, tc.wantVersion, tc.wantServers)
+			}
+		})
+	}
+}
+
+func TestUseServer(t *testing.T) {
+	t.Parallel()
+	all := Lane{Version: capability.Newest(), Servers: []Server{Plain, Auth, AuthWS}}
+	plainOnly := Lane{Version: capability.Newest(), Servers: []Server{Plain}}
+	undeclared := errors.New("MLFLOW_ACC_SERVERS must list the test servers")
+	tests := []struct {
+		name       string
+		enabled    bool
+		lane       Lane
+		laneErr    error
+		server     Server
+		want       verdict
+		wantReason string
+	}{
+		{name: "not an acceptance run", lane: all, server: Auth, want: skip, wantReason: "TF_ACC=1"},
+		{
+			name: "not an acceptance run, and nothing declared either", laneErr: undeclared, server: Auth,
+			want: skip, wantReason: "TF_ACC=1",
+		},
+		{name: "declared", enabled: true, lane: all, server: AuthWS, want: run},
+		{
+			name: "the lane has other servers", enabled: true, lane: plainOnly, server: Auth,
+			want: skip, wantReason: `this lane does not have the server "auth"`,
+		},
+		{
+			// The case the rule exists for: an acceptance run that declares
+			// nothing must not turn every test into a skip.
+			name: "an acceptance run that declares nothing", enabled: true, laneErr: undeclared, server: Plain,
+			want: fail, wantReason: "MLFLOW_ACC_SERVERS must list the test servers",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, reason := useServer(tc.enabled, tc.lane, tc.laneErr, tc.server)
+			if got != tc.want || !strings.Contains(reason, tc.wantReason) {
+				t.Errorf("useServer() = %d, %q; want %d and a reason with %q", got, reason, tc.want, tc.wantReason)
+			}
+			if got != run && reason == "" {
+				t.Error("a test that does not run must say why")
+			}
+		})
+	}
+}
+
+func TestUseFeature(t *testing.T) {
+	t.Parallel()
+	at := func(version string) Lane {
+		parsed, err := capability.ParseVersion(version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Lane{Version: parsed, Servers: []Server{Plain, Auth, AuthWS}}
+	}
+	tests := []struct {
+		name       string
+		lane       Lane
+		server     Server
+		feature    capability.Feature
+		want       verdict
+		wantReason string
+	}{
+		{name: "tracking everywhere", lane: at("3.14.0"), server: Plain, feature: capability.Tracking, want: run},
+		{name: "webhooks without the auth app", lane: at("3.14.0"), server: Plain, feature: capability.Webhooks, want: run},
+		{name: "webhooks as the administrator", lane: at("3.14.0"), server: Auth, feature: capability.Webhooks, want: run},
+		{name: "access management on auth", lane: at("3.18.1"), server: Auth, feature: capability.Auth, want: run},
+		{name: "workspaces on authws", lane: at("3.18.1"), server: AuthWS, feature: capability.Workspaces, want: run},
+		{name: "gateway on every server", lane: at("3.15.2"), server: Plain, feature: capability.Gateway, want: run},
+		{
+			name: "a release older than the feature skips", lane: at("3.11.0"), server: Auth,
+			feature: capability.GatewayBudgets, want: skip,
+			wantReason: "AI Gateway budget policies: in MLflow since 3.11.1, and this lane runs 3.11.0",
+		},
+		{
+			name: "the first release with the feature runs", lane: at("3.11.1"), server: Auth,
+			feature: capability.GatewayBudgets, want: run,
+		},
+		{
+			name: "an old release skips even where the server could never have the feature",
+			lane: at("3.9.0"), server: Plain, feature: capability.Workspaces, want: skip,
+			wantReason: "Workspaces: in MLflow since 3.10.0, and this lane runs 3.9.0",
+		},
+		{
+			name: "workspaces on a server without them is a mistake in the test", lane: at("3.18.1"), server: Auth,
+			feature: capability.Workspaces, want: fail,
+			wantReason: `the test asks for a feature the server "auth" cannot have: Workspaces: the server must run with workspaces`,
+		},
+		{
+			name: "access management without the auth app is a mistake in the test", lane: at("3.18.1"), server: Plain,
+			feature: capability.Auth, want: fail,
+			wantReason: `the test asks for a feature the server "plain" cannot have: Users, roles and permissions`,
+		},
+		{
+			name: "a feature that is not in the table", lane: at("3.18.1"), server: Plain,
+			feature: capability.Feature("prompts"), want: fail, wantReason: `"prompts" is not in the capability table`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, reason := useFeature(tc.lane, tc.server, tc.feature)
+			if got != tc.want || !strings.Contains(reason, tc.wantReason) {
+				t.Errorf("useFeature() = %d, %q; want %d and a reason with %q", got, reason, tc.want, tc.wantReason)
+			}
+		})
+	}
+}
+
+func TestDeclared(t *testing.T) {
+	t.Parallel()
+	lane := Lane{Version: capability.Oldest(), Servers: servers()}
+	tests := []struct {
+		server Server
+		want   capability.ServerInfo
+	}{
+		{Plain, capability.ServerInfo{Version: capability.Oldest(), StoreType: "SqlStore", GatewayEnabled: true}},
+		{Auth, capability.ServerInfo{
+			Version: capability.Oldest(), StoreType: "SqlStore", GatewayEnabled: true,
+			AuthEnabled: true, CurrentUser: "admin", IsAdmin: true,
+		}},
+		{AuthWS, capability.ServerInfo{
+			Version: capability.Oldest(), StoreType: "SqlStore", GatewayEnabled: true, WorkspacesEnabled: true,
+			AuthEnabled: true, CurrentUser: "admin", IsAdmin: true,
+		}},
+	}
+	for _, tc := range tests {
+		if got := lane.declared(tc.server); got != tc.want {
+			t.Errorf("declared(%s) =\n  %+v\nwant\n  %+v", tc.server, got, tc.want)
+		}
+	}
+}
+
+// fakeServer answers the three questions of verify the way a test server
+// of the given kind does.
+func fakeServer(t *testing.T, authApp, workspaces, healthy bool) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _, withCredentials := r.BasicAuth()
+		switch {
+		case r.URL.Path == "/health" && healthy:
+			_, _ = fmt.Fprint(w, "OK")
+		case r.URL.Path == "/health":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case authApp && !withCredentials:
+			w.WriteHeader(http.StatusUnauthorized)
+		case r.URL.Path == "/version":
+			_, _ = fmt.Fprint(w, "3.18.1")
+		case r.URL.Path == "/api/3.0/mlflow/server-info":
+			_, _ = fmt.Fprintf(w, `{"store_type":"SqlStore","workspaces_enabled":%t}`, workspaces)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+// TestVerify is the rule against silent skips at work: a declared server
+// that is something else than its name says is an error, whichever way it
+// differs.
+func TestVerify(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name                         string
+		server                       Server
+		authApp, workspaces, healthy bool
+		address                      string // overrides the fake server
+		wantErr                      string
+	}{
+		{name: "plain is plain", server: Plain, healthy: true},
+		{name: "auth is auth", server: Auth, authApp: true, healthy: true},
+		{name: "authws is authws", server: AuthWS, authApp: true, workspaces: true, healthy: true},
+		{
+			name: "auth started without its auth app", server: Auth, healthy: true,
+			wantErr: "the server is not what its name promises: GET /version without credentials is answered with 200, want 401",
+		},
+		{
+			name: "authws started without its auth app", server: AuthWS, workspaces: true, healthy: true,
+			wantErr: "the server is not what its name promises: GET /version without credentials is answered with 200, want 401",
+		},
+		{
+			name: "authws started without workspaces", server: AuthWS, authApp: true, healthy: true,
+			wantErr: "the server is not what its name promises: it reports workspaces_enabled = false",
+		},
+		{
+			name: "plain with an auth app", server: Plain, authApp: true, healthy: true,
+			wantErr: "the server is not what its name promises: GET /version without credentials is answered with 401, want 200",
+		},
+		{
+			name: "plain with workspaces", server: Plain, workspaces: true, healthy: true,
+			wantErr: "the server is not what its name promises: it reports workspaces_enabled = true",
+		},
+		{
+			name: "auth with workspaces", server: Auth, authApp: true, workspaces: true, healthy: true,
+			wantErr: "the server is not what its name promises: it reports workspaces_enabled = true",
+		},
+		{name: "not healthy", server: Plain, wantErr: "GET /health: status 503"},
+		{name: "nothing listens", server: Plain, address: nothingListens, wantErr: "is the server running?"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			address := tc.address
+			if address == "" {
+				address = fakeServer(t, tc.authApp, tc.workspaces, tc.healthy)
+			}
+			err := verify(t.Context(), tc.server, address)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("verify() = %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("verify() = %v, want an error with %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// nothingListens is an address that refuses every connection: a port only
+// root can bind. The port of a test server that was closed will not do,
+// because the next server a parallel test starts may get it.
+const nothingListens = "http://127.0.0.1:1"
+
+// stopped is what the stand-in for a test panics with where a real test
+// would stop.
+type stopped struct{}
+
+// standInT records what the rules did to a test. Like a *testing.T it does
+// not return from Skip and Fatal.
+type standInT struct {
+	ctx     context.Context
+	skipped string
+	failed  string
+}
+
+func (s *standInT) Helper()                  {}
+func (s *standInT) Context() context.Context { return s.ctx }
+
+func (s *standInT) Skip(args ...any) {
+	s.skipped = fmt.Sprint(args...)
+	panic(stopped{})
+}
+
+func (s *standInT) Fatal(args ...any) {
+	s.failed = fmt.Sprint(args...)
+	panic(stopped{})
+}
+
+// outcome runs a rule against a stand-in for a test and reports what
+// became of that test.
+func outcome(t *testing.T, rule func(t tb)) (decision verdict, reason string) {
+	t.Helper()
+	standIn := &standInT{ctx: t.Context()}
+	func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				if _, ok := recovered.(stopped); !ok {
+					panic(recovered)
+				}
+			}
+		}()
+		rule(standIn)
+	}()
+	switch {
+	case standIn.failed != "" && standIn.skipped != "":
+		t.Fatalf("the test was both failed (%s) and skipped (%s)", standIn.failed, standIn.skipped)
+	case standIn.failed != "":
+		return fail, standIn.failed
+	case standIn.skipped != "":
+		return skip, standIn.skipped
+	}
+	return run, ""
+}
+
+// TestUse is the last step of the rule against silent skips: what Use does
+// to the test, not only what it decides. In a lane that declares a server,
+// nothing about that server may end in a skip.
+func TestUse(t *testing.T) {
+	t.Parallel()
+	const version = "3.18.1"
+	running := fakeServer(t, true, false, true)
+	withoutAuthApp := fakeServer(t, false, false, true)
+	unhealthy := fakeServer(t, true, false, false)
+
+	tests := []struct {
+		name string
+		env  map[string]string
+		want verdict
+		// wantReason is part of what the test is told.
+		wantReason string
+		// wantAsked is whether the server must have been asked what it is.
+		wantAsked bool
+	}{
+		{
+			name: "not an acceptance run",
+			env:  map[string]string{envVersion: version, envServers: "auth", "MLFLOW_ACC_AUTH_URL": running},
+			want: skip, wantReason: "TF_ACC=1",
+		},
+		{
+			name: "an acceptance run that declares nothing",
+			env:  map[string]string{envEnabled: "1", "MLFLOW_ACC_AUTH_URL": running},
+			want: fail, wantReason: "MLFLOW_VERSION must be the MLflow release of the test servers",
+		},
+		{
+			name: "an acceptance run that declares no servers",
+			env:  map[string]string{envEnabled: "1", envVersion: version, "MLFLOW_ACC_AUTH_URL": running},
+			want: fail, wantReason: "MLFLOW_ACC_SERVERS must list the test servers",
+		},
+		{
+			name: "the lane has other servers",
+			env:  map[string]string{envEnabled: "1", envVersion: version, envServers: "plain", "MLFLOW_ACC_AUTH_URL": running},
+			want: skip, wantReason: `this lane does not have the server "auth"`,
+		},
+		{
+			name: "declared, and its address is not set",
+			env:  map[string]string{envEnabled: "1", envVersion: version, envServers: "plain,auth"},
+			want: fail, wantReason: `the lane declares the server "auth", but MLFLOW_ACC_AUTH_URL is not set`,
+		},
+		{
+			name: "declared, and its address is only a slash",
+			env:  map[string]string{envEnabled: "1", envVersion: version, envServers: "auth", "MLFLOW_ACC_AUTH_URL": "/"},
+			want: fail, wantReason: "MLFLOW_ACC_AUTH_URL is not set",
+		},
+		{
+			name: "declared, and it is not running",
+			env:  map[string]string{envEnabled: "1", envVersion: version, envServers: "auth", "MLFLOW_ACC_AUTH_URL": nothingListens},
+			want: fail, wantReason: `the lane declares the server "auth" at ` + nothingListens + ": GET /health",
+			wantAsked: true,
+		},
+		{
+			name: "declared, and it is not healthy",
+			env:  map[string]string{envEnabled: "1", envVersion: version, envServers: "auth", "MLFLOW_ACC_AUTH_URL": unhealthy},
+			want: fail, wantReason: "GET /health: status 503; is the server running?", wantAsked: true,
+		},
+		{
+			name: "declared, and it started without its auth app",
+			env:  map[string]string{envEnabled: "1", envVersion: version, envServers: "auth", "MLFLOW_ACC_AUTH_URL": withoutAuthApp},
+			want: fail, wantReason: "the server is not what its name promises", wantAsked: true,
+		},
+		{
+			name: "declared and what it claims",
+			env:  map[string]string{envEnabled: "1", envVersion: version, envServers: "plain,auth", "MLFLOW_ACC_AUTH_URL": running + "/"},
+			want: run, wantAsked: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			asked := 0
+			check := func(ctx context.Context, server Server, address string) error {
+				asked++
+				return verify(ctx, server, address)
+			}
+			var target Target
+			got, reason := outcome(t, func(t tb) { target = use(t, inEnvironment(tc.env), check, Auth) })
+			if got != tc.want || !strings.Contains(reason, tc.wantReason) {
+				t.Fatalf("the test: verdict %d, %q; want verdict %d and a reason with %q", got, reason, tc.want, tc.wantReason)
+			}
+			if (asked == 1) != tc.wantAsked || asked > 1 {
+				t.Errorf("the server was asked what it is %d times, want asked: %t", asked, tc.wantAsked)
+			}
+			if tc.want != run {
+				return
+			}
+			want := Target{Server: Auth, URL: running, Declared: capability.ServerInfo{
+				Version: capability.Newest(), StoreType: "SqlStore", GatewayEnabled: true,
+				AuthEnabled: true, CurrentUser: "admin", IsAdmin: true,
+			}}
+			if target != want {
+				t.Errorf("Use() =\n  %+v\nwant\n  %+v", target, want)
+			}
+		})
+	}
+}
+
+func TestRequires(t *testing.T) {
+	t.Parallel()
+	lane := func(version string) map[string]string {
+		return map[string]string{envEnabled: "1", envVersion: version, envServers: "plain,auth,authws"}
+	}
+	tests := []struct {
+		name       string
+		env        map[string]string
+		server     Server
+		features   []capability.Feature
+		want       verdict
+		wantReason string
+	}{
+		{name: "the server has the feature", env: lane("3.18.1"), server: AuthWS, features: []capability.Feature{capability.Workspaces}, want: run},
+		{name: "no feature asked for", env: lane("3.18.1"), server: Plain, want: run},
+		{
+			name: "a release older than the feature", env: lane("3.11.0"), server: Auth,
+			features: []capability.Feature{capability.Tracking, capability.GatewayBudgets},
+			want:     skip, wantReason: "in MLflow since 3.11.1, and this lane runs 3.11.0",
+		},
+		{
+			name: "a feature the server cannot have", env: lane("3.18.1"), server: Auth,
+			features: []capability.Feature{capability.Tracking, capability.Workspaces},
+			want:     fail, wantReason: `the test asks for a feature the server "auth" cannot have`,
+		},
+		{
+			// The release is looked at first: on a lane that old the test
+			// has nothing to run against, whatever else is wrong with it.
+			name: "a release older than a feature the server could not have either", env: lane("3.11.0"), server: Plain,
+			features: []capability.Feature{capability.Auth, capability.GatewayBudgets},
+			want:     skip, wantReason: "Users, roles and permissions: in MLflow since 3.13.0",
+		},
+		{
+			name: "a run that declares nothing", env: map[string]string{envEnabled: "1"}, server: Plain,
+			features: []capability.Feature{capability.Tracking},
+			want:     fail, wantReason: "the lane is not declared: MLFLOW_VERSION must be",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, reason := outcome(t, func(t tb) { requires(t, inEnvironment(tc.env), Target{Server: tc.server}, tc.features...) })
+			if got != tc.want || !strings.Contains(reason, tc.wantReason) {
+				t.Errorf("the test: verdict %d, %q; want verdict %d and a reason with %q", got, reason, tc.want, tc.wantReason)
+			}
+		})
+	}
+}
+
+func TestDeclaredLane(t *testing.T) {
+	t.Parallel()
+	var lane Lane
+	got, reason := outcome(t, func(t tb) {
+		lane = declaredLane(t, inEnvironment(map[string]string{envVersion: "3.15.2", envServers: "plain,authws"}))
+	})
+	if got != run || lane.Version.String() != "3.15.2" || fmt.Sprint(lane.Servers) != "[plain authws]" {
+		t.Errorf("declaredLane() = %+v, verdict %d %q", lane, got, reason)
+	}
+	// Never a skip: a run that declares nothing would skip everything.
+	got, reason = outcome(t, func(t tb) { declaredLane(t, inEnvironment(map[string]string{envVersion: "3.15.2"})) })
+	if got != fail || !strings.Contains(reason, "the lane is not declared: MLFLOW_ACC_SERVERS must list the test servers") {
+		t.Errorf("without a declaration: verdict %d, %q; want a failure", got, reason)
+	}
+}
+
+func TestEnabled(t *testing.T) {
+	t.Parallel()
+	if !enabled(inEnvironment(map[string]string{envEnabled: "1"})) {
+		t.Error("enabled() = false with TF_ACC=1: every acceptance test would skip")
+	}
+	if enabled(inEnvironment(nil)) {
+		t.Error("enabled() = true without TF_ACC: the unit tests would look for the test servers")
+	}
+}
+
+func TestRecorded(t *testing.T) {
+	t.Parallel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, r.URL.Path)
+	}))
+	t.Cleanup(upstream.Close)
+
+	target, paths := Target{Server: AuthWS, URL: upstream.URL + "/mlflow"}.Recorded(t)
+	if !strings.HasSuffix(target.URL, "/mlflow") || strings.HasPrefix(target.URL, upstream.URL) || target.Server != AuthWS {
+		t.Fatalf("Recorded() = %+v, want another address with the same prefix", target)
+	}
+	for _, path := range []string{"/mlflow/version", "/mlflow//api/2.0/mlflow/x"} {
+		_, body, err := get(t.Context(), strings.TrimSuffix(target.URL, "/mlflow")+path, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(body) != path {
+			t.Errorf("the server behind the proxy saw %q, want %q", body, path)
+		}
+	}
+	if got := paths(); fmt.Sprint(got) != "[/mlflow/version /mlflow//api/2.0/mlflow/x]" {
+		t.Errorf("recorded paths = %v", got)
+	}
+}
+
+func TestCheckResults(t *testing.T) {
+	t.Parallel()
+	block := func(name string, status tfjson.CheckStatus) tfjson.CheckResultStatic {
+		return tfjson.CheckResultStatic{
+			Address: tfjson.CheckStaticAddress{Kind: tfjson.CheckKindCheckBlock, Name: name}, Status: status,
+		}
+	}
+	tests := []struct {
+		name    string
+		state   *tfjson.State
+		names   []string
+		wantErr string
+	}{
+		{name: "passes", state: &tfjson.State{Checks: []tfjson.CheckResultStatic{block("is_admin", "pass")}}, names: []string{"is_admin"}},
+		{
+			name:  "fails",
+			state: &tfjson.State{Checks: []tfjson.CheckResultStatic{block("is_admin", "fail")}}, names: []string{"is_admin"},
+			wantErr: `the check block "is_admin" has the status "fail", want "pass"`,
+		},
+		{
+			name:  "another check block fails",
+			state: &tfjson.State{Checks: []tfjson.CheckResultStatic{block("is_admin", "pass"), block("other", "unknown")}},
+			names: []string{"is_admin"}, wantErr: `the check block "other" has the status "unknown"`,
+		},
+		{
+			name:  "the named check block is not there",
+			state: &tfjson.State{Checks: []tfjson.CheckResultStatic{block("other", "pass")}}, names: []string{"is_admin"},
+			wantErr: `the state has no result for the check block "is_admin"; it has results for [other]`,
+		},
+		{
+			// A failed condition of a resource is an error of the run already.
+			name: "results that are not check blocks are not counted",
+			state: &tfjson.State{Checks: []tfjson.CheckResultStatic{{
+				Address: tfjson.CheckStaticAddress{Kind: tfjson.CheckKindResource, Name: "is_admin"}, Status: "pass",
+			}}},
+			names: []string{"is_admin"}, wantErr: `no result for the check block "is_admin"`,
+		},
+		{name: "no results at all", state: &tfjson.State{}, names: []string{"is_admin"}, wantErr: "no result for the check block"},
+		{name: "no state", names: []string{"is_admin"}, wantErr: "there is no state"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := checkResults(tc.state, tc.names)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("checkResults() = %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("checkResults() = %v, want an error with %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestProviderBlock(t *testing.T) {
+	t.Parallel()
+	plain := Target{Server: Plain, URL: "http://127.0.0.1:5001"}
+	if got, want := plain.ProviderConfig(), "provider \"mlflow\" {\n  tracking_uri = \"http://127.0.0.1:5001\"\n}\n"; got != want {
+		t.Errorf("ProviderConfig() of plain =\n%s\nwant\n%s", got, want)
+	}
+	auth := Target{Server: Auth, URL: "http://127.0.0.1:5002"}
+	want := "provider \"mlflow\" {\n  tracking_uri = \"http://127.0.0.1:5002\"\n" +
+		"  username = \"admin\"\n  password = \"admin-password-1234\"\n}\n"
+	if got := auth.ProviderConfig(); got != want {
+		t.Errorf("ProviderConfig() of auth =\n%s\nwant\n%s", got, want)
+	}
+	if got := auth.ProviderConfigAs("bob", `pass"word`); !strings.Contains(got, `username = "bob"`) ||
+		!strings.Contains(got, `password = "pass\"word"`) {
+		t.Errorf("ProviderConfigAs() = %s", got)
+	}
+}
+
+func TestErrorPattern(t *testing.T) {
+	t.Parallel()
+	pattern := ErrorPattern(`rejected the password of user "admin" (really)`)
+	wrapped := "│ the MLflow server rejected the\n│ password   of user\n│ \"admin\" (really): GET"
+	if !pattern.MatchString(wrapped) {
+		t.Errorf("the pattern %s does not match the wrapped sentence", pattern)
+	}
+	if pattern.MatchString(`rejected the password of user "adminX (really)`) {
+		t.Error("the pattern matches another sentence")
+	}
+}
+
+func TestRandomName(t *testing.T) {
+	t.Parallel()
+	first, second := RandomName("user"), RandomName("user")
+	if first == second || !strings.HasPrefix(first, "tfacc-user-") || len(first) != len("tfacc-user-")+10 {
+		t.Errorf("RandomName() = %q, then %q", first, second)
+	}
+}

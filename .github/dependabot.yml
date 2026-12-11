@@ -1,0 +1,37 @@
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    # Indirect modules are included: the provider links them (grpc, x/net,
+    # protobuf through the plugin libraries) and their fixes would otherwise
+    # never arrive.
+    allow:
+      - dependency-type: all
+    groups:
+      # The plugin libraries are released together and built against one
+      # version of the plugin protocol.
+      terraform-plugin:
+        patterns:
+          - "github.com/hashicorp/terraform-plugin-*"
+      # Everything else, mostly indirect modules, in one pull request a week.
+      # A dependency lands in the first group that matches it.
+      other:
+        patterns:
+          - "*"
+
+  # The module that only pins the documentation generator.
+  - package-ecosystem: gomod
+    directory: /tools
+    schedule:
+      interval: weekly
+    groups:
+      tools:
+        patterns:
+          - "*"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
