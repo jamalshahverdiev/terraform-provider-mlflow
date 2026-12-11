@@ -1,0 +1,42 @@
+---
+page_title: "MLflow Provider"
+description: |-
+  Manages the configuration of a self-hosted MLflow server.
+---
+
+# MLflow Provider
+
+Manages the configuration of an [MLflow](https://mlflow.org) server that you
+run yourself, from Terraform or OpenTofu.
+
+This is an independent project. It is not affiliated with or endorsed by the
+MLflow project. MLflow is a trademark of LF Projects, LLC.
+
+The provider talks to the server's REST API. It does not install MLflow and
+does not manage its database or its artifact store. Managed MLflow on
+Databricks is covered by the Databricks provider, not by this one.
+
+Two guides go with this page: **Compatibility** lists the supported MLflow,
+Terraform and OpenTofu releases and what each group of objects needs from the
+server, and **Authentication** shows every way to log in.
+
+## Example Usage
+
+{{ tffile "examples/provider/provider.tf" }}
+
+## Configuration from the environment
+
+The provider reads the environment variables of MLflow's own client. In a
+shell where the `mlflow` command already works, an empty provider block is
+enough:
+
+```terraform
+provider "mlflow" {}
+```
+
+An attribute in the provider block wins over its environment variable.
+Configuring the provider does not contact the server, so `terraform validate`
+works offline. The server is asked what it is when the first data source or
+resource is read.
+
+{{ .SchemaMarkdown | trimspace }}
