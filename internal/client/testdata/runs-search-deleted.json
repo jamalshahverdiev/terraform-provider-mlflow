@@ -1,0 +1,27 @@
+{
+  "runs": [
+    {
+      "info": {
+        "run_uuid": "d95348dd89094f299e154356aa93175b",
+        "experiment_id": "23",
+        "run_name": "agreeable-kit-430",
+        "user_id": "",
+        "status": "RUNNING",
+        "start_time": 0,
+        "artifact_uri": "s3://probe-bucket/experiments/d95348dd89094f299e154356aa93175b/artifacts",
+        "lifecycle_stage": "deleted",
+        "run_id": "d95348dd89094f299e154356aa93175b"
+      },
+      "data": {
+        "tags": [
+          {
+            "key": "mlflow.runName",
+            "value": "agreeable-kit-430"
+          }
+        ]
+      },
+      "inputs": {},
+      "outputs": {}
+    }
+  ]
+}

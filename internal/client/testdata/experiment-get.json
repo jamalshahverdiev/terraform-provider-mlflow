@@ -1,0 +1,21 @@
+{
+  "experiment": {
+    "experiment_id": "23",
+    "name": "probe-experiment",
+    "artifact_location": "s3://probe-bucket/experiments",
+    "lifecycle_stage": "active",
+    "last_update_time": 1797019493085,
+    "creation_time": 1797019493085,
+    "tags": [
+      {
+        "key": "empty",
+        "value": ""
+      },
+      {
+        "key": "team",
+        "value": "a"
+      }
+    ],
+    "workspace": "default"
+  }
+}

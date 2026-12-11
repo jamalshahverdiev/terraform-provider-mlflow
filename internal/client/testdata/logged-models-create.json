@@ -1,0 +1,16 @@
+{
+  "model": {
+    "info": {
+      "model_id": "m-2a287037605b4f7197a697f457071e67",
+      "experiment_id": "23",
+      "name": "salty-fly-160",
+      "creation_timestamp_ms": 1797029871507,
+      "last_updated_timestamp_ms": 1797029871507,
+      "artifact_uri": "s3://probe-bucket/experiments/models/m-2a287037605b4f7197a697f457071e67/artifacts",
+      "status": "LOGGED_MODEL_PENDING",
+      "model_type": "",
+      "source_run_id": ""
+    },
+    "data": {}
+  }
+}

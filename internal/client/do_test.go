@@ -838,6 +838,32 @@ func TestRedirects(t *testing.T) {
 	})
 }
 
+// A search is a POST as well, and a redirect would lose its body in the
+// same way, so it is not followed either. But it is no write, and its error
+// does not speak of one.
+func TestARedirectedSearchIsNoWrite(t *testing.T) {
+	t.Parallel()
+	server := newFakeFunc(t, func(r *http.Request) reply {
+		if r.URL.Path == "/old/search" {
+			return reply{status: 302, header: map[string]string{"Location": "/api/search"}}
+		}
+		return reply{status: 200, body: `{}`}
+	})
+	c, _ := newTestClient(t, server.URL)
+	_, err := c.do(t.Context(), request{
+		method: "POST", path: "/old/search", body: map[string]int{"max_results": 1}, reads: true,
+	})
+	if !IsRedirect(err) || IsAmbiguousWrite(err) {
+		t.Fatalf("do() = %v, want the redirect as the error, and no write whose fate is open", err)
+	}
+	if want := "POST /old/search: HTTP 302, a redirect to /api/search that was not followed"; err.Error() != want {
+		t.Errorf("Error() = %q\nwant %q", err.Error(), want)
+	}
+	if requests := server.seenRequests(); len(requests) != 1 || requests[0].method != "POST" {
+		t.Errorf("the server saw %+v, want the POST alone", requests)
+	}
+}
+
 func TestCheckRedirect(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
