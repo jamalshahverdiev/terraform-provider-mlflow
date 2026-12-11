@@ -1,0 +1,81 @@
+name: Acceptance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The provider against real MLflow servers, driven by a real Terraform or
+  # OpenTofu: every resource is created, read, changed, imported and
+  # destroyed on the server, and the server is asked what it holds.
+  acceptance:
+    name: MLflow ${{ matrix.mlflow }}, ${{ matrix.cli }} ${{ matrix.cli-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each supported MLflow release line end and each supported CLI
+        # appears at least once: the oldest and the newest MLflow, one in
+        # between, and for both CLIs the oldest supported and the newest
+        # release. The full cross product would multiply the minutes without
+        # exercising other code: the CLI and the MLflow release meet only
+        # through the provider.
+        include:
+          - mlflow: 3.18.1
+            cli: terraform
+            cli-version: 1.17.3
+          - mlflow: 3.15.2
+            cli: tofu
+            cli-version: 1.13.11
+          - mlflow: 3.14.0
+            cli: terraform
+            cli-version: 1.17.1
+          - mlflow: 3.18.1
+            cli: tofu
+            cli-version: 1.13.9
+    env:
+      MLFLOW_VERSION: ${{ matrix.mlflow }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - if: matrix.cli == 'terraform'
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ matrix.cli-version }}
+          terraform_wrapper: false
+
+      - if: matrix.cli == 'tofu'
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ matrix.cli-version }}
+          tofu_wrapper: false
+
+      - name: Start the MLflow servers
+        run: make server-up
+
+      # The script refuses to start when the CLI on the PATH is not the
+      # release this lane is named after, and fails when a test was skipped
+      # or the number of tests that passed is not the one it expects.
+      - name: Run the acceptance tests
+        run: make testacc TF_CLI=${{ matrix.cli }} TF_CLI_VERSION=${{ matrix.cli-version }}
+
+      - name: Show the server logs
+        if: failure()
+        run: hack/server.sh logs
+
+      - name: Stop the MLflow servers
+        if: always()
+        run: make server-down

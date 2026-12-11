@@ -1,0 +1,237 @@
+package meta
+
+import (
+	"go/parser"
+	"go/token"
+	"maps"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	frameworkprovider "github.com/hashicorp/terraform-plugin-framework/provider"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/provider"
+)
+
+func registered(t *testing.T) (dataSources, resources []string) {
+	t.Helper()
+	mlflow := provider.New("test")()
+	for _, factory := range mlflow.DataSources(t.Context()) {
+		var metadata datasource.MetadataResponse
+		factory().Metadata(t.Context(), datasource.MetadataRequest{ProviderTypeName: "mlflow"}, &metadata)
+		dataSources = append(dataSources, metadata.TypeName)
+	}
+	for _, factory := range mlflow.Resources(t.Context()) {
+		var metadata resource.MetadataResponse
+		factory().Metadata(t.Context(), resource.MetadataRequest{ProviderTypeName: "mlflow"}, &metadata)
+		resources = append(resources, metadata.TypeName)
+	}
+	if len(dataSources)+len(resources) == 0 {
+		t.Fatal("the provider registers nothing")
+	}
+	return dataSources, resources
+}
+
+// TestEveryResourceHasExamplesAndImport: the docs of a data source or
+// resource without an example are a list of attributes, and a resource
+// without an import example hides that it can be imported.
+func TestEveryResourceHasExamplesAndImport(t *testing.T) {
+	t.Parallel()
+	dataSources, resources := registered(t)
+	requireExample := func(path, declaration string) {
+		if !exists(path) {
+			t.Errorf("%s is missing", path)
+			return
+		}
+		if !strings.Contains(read(t, path), declaration) {
+			t.Errorf("%s does not contain %s", path, declaration)
+		}
+	}
+	for _, name := range dataSources {
+		requireExample("examples/data-sources/"+name+"/data-source.tf", `data "`+name+`"`)
+		if page := "docs/data-sources/" + strings.TrimPrefix(name, "mlflow_") + ".md"; !exists(page) {
+			t.Errorf("%s is missing; run `make docs`", page)
+		}
+	}
+	for _, name := range resources {
+		requireExample("examples/resources/"+name+"/resource.tf", `resource "`+name+`"`)
+		requireExample("examples/resources/"+name+"/import.sh", "terraform import "+name+".")
+		if page := "docs/resources/" + strings.TrimPrefix(name, "mlflow_") + ".md"; !exists(page) {
+			t.Errorf("%s is missing; run `make docs`", page)
+		}
+	}
+	// And the other way round: no example for something that is gone.
+	for _, kind := range []struct {
+		dir   string
+		names []string
+	}{{"examples/data-sources", dataSources}, {"examples/resources", resources}} {
+		if !exists(kind.dir) {
+			continue
+		}
+		for _, path := range glob(t, kind.dir+"/*") {
+			if name := filepath.Base(path); !slices.Contains(kind.names, name) {
+				t.Errorf("%s is an example for %q, which the provider does not register", path, name)
+			}
+		}
+	}
+}
+
+var (
+	// The source of a provider in a required_providers block.
+	sourceLine = regexp.MustCompile(`(?m)^\s*source\s*=\s*"([^"]*)"`)
+	// The address of a provider in a registry, wherever it is written out.
+	registryAddress = regexp.MustCompile(`registry\.(?:terraform\.io|opentofu\.org)/[\w.-]+/[\w.-]+`)
+)
+
+// TestProviderAddressIsTheSameEverywhere: the address is one constant, which
+// the plugin server announces. The examples, the README and the docs tell
+// users what to write in required_providers; with another address there,
+// `terraform init` finds nothing or finds somebody else's provider.
+func TestProviderAddressIsTheSameEverywhere(t *testing.T) {
+	t.Parallel()
+	parts := strings.Split(provider.Address, "/")
+	if len(parts) != 3 || parts[0] != "registry.terraform.io" {
+		t.Fatalf("provider.Address = %q, want registry.terraform.io/<namespace>/<type>", provider.Address)
+	}
+	namespace, typeName := parts[1], parts[2]
+	source := namespace + "/" + typeName
+
+	var metadata frameworkprovider.MetadataResponse
+	provider.New("test")().Metadata(t.Context(), frameworkprovider.MetadataRequest{}, &metadata)
+	if metadata.TypeName != typeName {
+		t.Errorf("the provider calls itself %q and its address ends in %q", metadata.TypeName, typeName)
+	}
+	// The registries find a provider by the name of its repository.
+	if module := "module github.com/" + namespace + "/terraform-provider-" + typeName + "\n"; !strings.HasPrefix(read(t, "go.mod"), module) {
+		t.Errorf("go.mod does not start with %q, the repository the address %s belongs to", module, provider.Address)
+	}
+	main := read(t, "main.go")
+	if !strings.Contains(main, "Address: provider.Address,") {
+		t.Error("main.go does not serve the provider under provider.Address")
+	}
+
+	// Where a user is told what to write: each of these has to say it.
+	sources := map[string]int{"examples/provider/provider.tf": 0, "README.md": 0, "docs/index.md": 0}
+	files := slices.Concat(
+		[]string{"main.go", "README.md", "AGENTS.md", "CHANGELOG.md"}, walk(t, "examples"), walk(t, "docs"), walk(t, "templates"),
+	)
+	for _, path := range files {
+		content := read(t, path)
+		for _, match := range sourceLine.FindAllStringSubmatch(content, -1) {
+			if _, counted := sources[path]; counted {
+				sources[path]++
+			}
+			if match[1] != source {
+				t.Errorf("%s:%d has the provider source %q, want %q", path, lineOf(content, match[0]), match[1], source)
+			}
+		}
+		for _, written := range registryAddress.FindAllString(content, -1) {
+			_, rest, _ := strings.Cut(written, "/")
+			if rest != source {
+				t.Errorf("%s:%d names the address %q; the provider is %s", path, lineOf(content, written), written, provider.Address)
+			}
+		}
+	}
+	for path, found := range sources {
+		if found == 0 {
+			t.Errorf("%s has no `source = %q`; it is where users copy the required_providers block from", path, source)
+		}
+	}
+	if !strings.Contains(read(t, "AGENTS.md"), provider.Address) {
+		t.Errorf("AGENTS.md does not name the address %s", provider.Address)
+	}
+}
+
+// TestProviderDocsNameEveryAttributeAndEnvVar reads the published provider
+// page. The attribute list in it is generated; that an attribute's
+// description names its environment variable is written by hand.
+func TestProviderDocsNameEveryAttributeAndEnvVar(t *testing.T) {
+	t.Parallel()
+	page := read(t, "docs/index.md")
+	var schema frameworkprovider.SchemaResponse
+	provider.New("test")().Schema(t.Context(), frameworkprovider.SchemaRequest{}, &schema)
+	if len(schema.Schema.Attributes) == 0 {
+		t.Fatal("the provider has no attributes")
+	}
+	entries := map[string]string{}
+	for name := range schema.Schema.Attributes {
+		entry := regexp.MustCompile("(?m)^- `" + regexp.QuoteMeta(name) + "` \\(.*$").FindString(page)
+		if entry == "" {
+			t.Errorf("docs/index.md has no entry for the provider attribute `%s`; run `make docs`", name)
+		}
+		entries[name] = entry
+	}
+	variables := provider.EnvironmentVariables()
+	if len(variables) == 0 {
+		t.Fatal("the provider lists no environment variables")
+	}
+	for attribute, variable := range variables {
+		if !strings.Contains(entries[attribute], "`"+variable+"`") {
+			t.Errorf("the docs entry of `%s` does not name its environment variable `%s`: "+
+				"say so in the attribute's MarkdownDescription and run `make docs`", attribute, variable)
+		}
+	}
+	// A variable named in the docs that the provider does not read would
+	// send users looking for a setting that does nothing.
+	for _, variable := range regexp.MustCompile(`MLFLOW_[A-Z_]+`).FindAllString(page, -1) {
+		if !slices.Contains(slices.Collect(maps.Values(variables)), variable) {
+			t.Errorf("docs/index.md names %s, which the provider does not read", variable)
+		}
+	}
+}
+
+// TestClientAndCapabilityStayFreeOfTheFramework: the client is also the
+// second opinion of the acceptance tests and must not depend on the
+// Terraform side it checks. The logging library is the exception.
+func TestClientAndCapabilityStayFreeOfTheFramework(t *testing.T) {
+	t.Parallel()
+	checked := 0
+	for _, pattern := range []string{"internal/client/*.go", "internal/capability/*.go", "internal/capability/guide/*.go"} {
+		for _, path := range glob(t, pattern) {
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, path), nil, parser.ImportsOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checked++
+			for _, spec := range file.Imports {
+				imported, _ := strconv.Unquote(spec.Path.Value)
+				if strings.HasPrefix(imported, "github.com/hashicorp/terraform-plugin-") &&
+					!strings.HasPrefix(imported, "github.com/hashicorp/terraform-plugin-log/") {
+					t.Errorf("%s imports %s; internal/client and internal/capability know nothing about Terraform", path, imported)
+				}
+				if strings.Contains(imported, "/internal/provider") || strings.Contains(imported, "/internal/acctest") {
+					t.Errorf("%s imports %s, which is the wrong direction", path, imported)
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no file was checked")
+	}
+}
+
+// TestChangelogHasAnUnreleasedSection: every change adds its line there,
+// and a release turns the section into the release notes.
+func TestChangelogHasAnUnreleasedSection(t *testing.T) {
+	t.Parallel()
+	changelog := read(t, "CHANGELOG.md")
+	sections := regexp.MustCompile(`(?m)^## (.+)$`).FindAllStringSubmatch(changelog, -1)
+	if len(sections) == 0 || sections[0][1] != "Unreleased" {
+		t.Fatalf("the first section of CHANGELOG.md must be `## Unreleased`, got %v", sections)
+	}
+	body := changelog[strings.Index(changelog, "## Unreleased")+len("## Unreleased"):]
+	if next := strings.Index(body, "\n## "); next >= 0 {
+		body = body[:next]
+	}
+	if !strings.Contains(body, "\n- ") {
+		t.Error("the Unreleased section lists nothing; a branch with changes says what changed")
+	}
+}
