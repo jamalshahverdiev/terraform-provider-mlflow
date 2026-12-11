@@ -1,0 +1,11 @@
+{
+  "experiment": {
+    "experiment_id": "24",
+    "name": "probe-plain",
+    "artifact_location": "mlflow-artifacts:/24",
+    "lifecycle_stage": "deleted",
+    "last_update_time": 1797019493363,
+    "creation_time": 1797019493131,
+    "workspace": "default"
+  }
+}

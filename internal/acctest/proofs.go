@@ -1,0 +1,79 @@
+package acctest
+
+import "maps"
+
+// Proof is one of the nine things the acceptance tests of every resource
+// have to show on a real server, each compared with what the server holds
+// through the second client and not only with the state.
+type Proof string
+
+// The nine proofs.
+const (
+	// ProofCreate: an apply creates the object.
+	ProofCreate Proof = "create"
+	// ProofIdempotent: the plan is empty after the apply, and after a
+	// refresh.
+	ProofIdempotent Proof = "idempotent"
+	// ProofImport: an import gives the state the apply gave, and plans
+	// nothing.
+	ProofImport Proof = "import"
+	// ProofUpdate: a change of an attribute that can change is an update in
+	// place, and the object keeps its id.
+	ProofUpdate Proof = "update"
+	// ProofReplace: a change of an attribute that cannot change is a
+	// replacement.
+	ProofReplace Proof = "replace"
+	// ProofDriftChanged: a change behind Terraform's back shows in the plan,
+	// and the apply undoes it.
+	ProofDriftChanged Proof = "drift, changed"
+	// ProofDriftDeleted: an object deleted behind Terraform's back is
+	// planned to be there again, and the apply brings it back.
+	ProofDriftDeleted Proof = "drift, deleted"
+	// ProofDestroy: a destroy removes the object from the server, or leaves
+	// what the resource says it leaves.
+	ProofDestroy Proof = "destroy"
+	// ProofRecreate: after a destroy, the same configuration creates the
+	// object again, under the same name.
+	ProofRecreate Proof = "re-create"
+)
+
+// Proofs returns the nine proofs in the order they are numbered.
+func Proofs() []Proof {
+	return []Proof{
+		ProofCreate, ProofIdempotent, ProofImport, ProofUpdate, ProofReplace,
+		ProofDriftChanged, ProofDriftDeleted, ProofDestroy, ProofRecreate,
+	}
+}
+
+// proofs names, for every resource, the acceptance test of
+// internal/provider that holds each proof. One test may hold several.
+//
+// A test of the repository reads the table: every resource the provider
+// registers has a row, every proof of the row names a test that exists,
+// and the test uses what the proof cannot be made without. That the tests
+// ran and passed is what hack/testacc.sh counts.
+var proofs = map[string]map[Proof]string{
+	"mlflow_experiment": {
+		ProofCreate:       experimentBasic,
+		ProofIdempotent:   experimentBasic,
+		ProofImport:       experimentBasic,
+		ProofUpdate:       experimentBasic,
+		ProofReplace:      "TestAccExperimentResource_replace",
+		ProofDriftChanged: experimentDrift,
+		ProofDriftDeleted: experimentDrift,
+		ProofDestroy:      experimentBasic,
+		ProofRecreate:     "TestAccExperimentResource_recreate",
+	},
+}
+
+// The tests of the experiment that hold more than one proof.
+const (
+	experimentBasic = "TestAccExperimentResource_basic"
+	experimentDrift = "TestAccExperimentResource_drift"
+)
+
+// ProofsOf returns the tests that hold the proofs of a resource, by proof.
+// A resource without a row has none.
+func ProofsOf(resource string) map[Proof]string {
+	return maps.Clone(proofs[resource])
+}

@@ -10,7 +10,7 @@ MLFLOW_VERSION ?= 3.18.1
 export MLFLOW_VERSION
 
 # Which servers `make server-up` starts and the acceptance tests may use.
-MLFLOW_ACC_SERVERS ?= plain,auth,authws
+MLFLOW_ACC_SERVERS ?= plain,auth,authws,authws-pg
 export MLFLOW_ACC_SERVERS
 
 # The CLI the acceptance tests drive: terraform or tofu.

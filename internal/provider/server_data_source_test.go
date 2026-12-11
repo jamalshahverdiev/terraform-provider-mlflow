@@ -67,7 +67,7 @@ func reported(t *testing.T, target acctest.Target) capability.ServerInfo {
 }
 
 func TestAccServerDataSource(t *testing.T) {
-	for _, server := range []acctest.Server{acctest.Plain, acctest.Auth, acctest.AuthWS} {
+	for _, server := range acctest.Servers() {
 		t.Run(string(server), func(t *testing.T) {
 			target := acctest.Use(t, server)
 			resource.Test(t, resource.TestCase{
@@ -305,9 +305,12 @@ func TestAccServerDataSource_noCredentials(t *testing.T) {
 }
 
 // The basic-auth app accepts no tokens, so a token is the same to it as
-// no credentials; the error has to name the token.
+// no credentials; the error has to name the token. Asked of the one server
+// that checks every request's credentials as MLflow does by default: the
+// others keep checked passwords for a while, and with that switched on
+// MLflow fails a Bearer token with a 500.
 func TestAccServerDataSource_tokenOnTheBasicAuthApp(t *testing.T) {
-	target := acctest.Use(t, acctest.Auth)
+	target := acctest.Use(t, acctest.AuthWSPG)
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: acctest.ProviderFactories(),
 		Steps: []resource.TestStep{{
@@ -324,22 +327,7 @@ func TestAccServerDataSource_nonAdmin(t *testing.T) {
 	for _, server := range []acctest.Server{acctest.Auth, acctest.AuthWS} {
 		t.Run(string(server), func(t *testing.T) {
 			target := acctest.Use(t, server)
-			admin := target.Client(t)
-			username, password := acctest.RandomName("user"), acctest.RandomName("password")
-			created, err := admin.CreateUser(t.Context(), username, password)
-			if err != nil {
-				t.Fatalf("create the user: %v", err)
-			}
-			// The context of the test is cancelled before the cleanup runs.
-			cleanup := context.WithoutCancel(t.Context())
-			t.Cleanup(func() {
-				if err := admin.DeleteUser(cleanup, username); err != nil {
-					t.Errorf("delete the user %q: %v", username, err)
-				}
-			})
-			if created.Username != username || created.IsAdmin {
-				t.Fatalf("the server created %+v, want the user %q without the admin flag", created, username)
-			}
+			username, password := target.User(t)
 
 			want := reported(t, target)
 			want.CurrentUser, want.IsAdmin = username, false

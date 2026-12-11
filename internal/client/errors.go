@@ -16,6 +16,7 @@ const (
 	codeNotFound               = "RESOURCE_DOES_NOT_EXIST"
 	codeAlreadyExists          = "RESOURCE_ALREADY_EXISTS"
 	codeInvalidState           = "INVALID_STATE"
+	codeBadRequest             = "BAD_REQUEST"
 	codePermissionDenied       = "PERMISSION_DENIED"
 	codeFeatureDisabled        = "FEATURE_DISABLED"
 	codeTemporarilyUnavailable = "TEMPORARILY_UNAVAILABLE"
@@ -38,6 +39,13 @@ type APIError struct {
 	// call asked for: the request went to this workspace and the server
 	// does not have it. See IsWorkspaceMissing.
 	MissingWorkspace string
+	// reads says that the request changed nothing although it was no GET.
+	reads bool
+}
+
+// isWrite reports whether the request may have changed something.
+func (e *APIError) isWrite() bool {
+	return e.Method != http.MethodGet && !e.reads
 }
 
 func (e *APIError) Error() string {
@@ -57,7 +65,7 @@ func (e *APIError) Error() string {
 	case e.MissingWorkspace != "":
 		text += fmt.Sprintf("; the request was sent to the workspace %q, which the server does not have, "+
 			"so this says nothing about the object itself", e.MissingWorkspace)
-	case e.isRedirect() && e.Method != http.MethodGet:
+	case e.isRedirect() && e.isWrite():
 		text += "; the provider does not send a write on to another address: if the server has moved, " +
 			"for example from http to https, set tracking_uri to the new address"
 	case e.mayBeApplied():
@@ -79,7 +87,7 @@ func (e *APIError) isRedirect() bool {
 // write happened: a proxy lost MLflow's answer (502, 504), or MLflow or the
 // proxy was unavailable at some point of handling it (503).
 func (e *APIError) mayBeApplied() bool {
-	if e.Method == http.MethodGet || e.workspacesOff() {
+	if !e.isWrite() || e.workspacesOff() {
 		return false
 	}
 	switch e.Status {
@@ -216,6 +224,15 @@ func IsInvalidState(err error) bool {
 	return hasCode(err, codeInvalidState)
 }
 
+// IsBadRequest reports MLflow's BAD_REQUEST, the code under which it passes
+// on what its database refused: a rename onto a name that is taken, a value
+// that does not fit its column. The message is the database's own and says
+// nothing a caller can rely on, so the caller has to find the cause itself,
+// for example by looking the name up.
+func IsBadRequest(err error) bool {
+	return hasCode(err, codeBadRequest)
+}
+
 // IsFeatureDisabled reports that the server runs without the feature the
 // call belongs to. MLflow says so with its own error code, and for the
 // routes about workspaces with a 503 in plain text.
@@ -267,7 +284,7 @@ func IsRedirect(err error) bool {
 // already exists.
 func IsAmbiguousWrite(err error) bool {
 	if requestErr, ok := errors.AsType[*RequestError](err); ok {
-		return requestErr.Method != http.MethodGet
+		return requestErr.isWrite()
 	}
 	apiErr, ok := errors.AsType[*APIError](err)
 	return ok && apiErr.mayBeApplied()
@@ -305,11 +322,18 @@ type RequestError struct {
 	Err    error
 	// final marks a failure that another attempt would only repeat.
 	final bool
+	// reads says that the request changed nothing although it was no GET.
+	reads bool
+}
+
+// isWrite reports whether the request may have changed something.
+func (e *RequestError) isWrite() bool {
+	return e.Method != http.MethodGet && !e.reads
 }
 
 func (e *RequestError) Error() string {
 	text := fmt.Sprintf("%s %s: no answer from the MLflow server: %v", e.Method, e.Path, e.Err)
-	if e.Method != http.MethodGet {
+	if e.isWrite() {
 		text += appliedAllTheSame
 	}
 	return text

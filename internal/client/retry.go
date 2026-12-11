@@ -34,8 +34,9 @@ func newRetryPolicy(maxRetries int) retryPolicy {
 
 // retryable reports whether sending the request again is safe and may help.
 //
-// A GET changes nothing, so it is repeated whenever the failure may pass:
-// no answer, or a status that a busy server or its proxy returns.
+// A GET changes nothing, and neither does a search that is sent as a POST,
+// so both are repeated whenever the failure may pass: no answer, or a
+// status that a busy server or its proxy returns.
 //
 // A write is repeated after a 429, whatever it does: what limits the rate
 // refused the request before acting on it.
@@ -53,7 +54,7 @@ func newRetryPolicy(maxRetries int) retryPolicy {
 // 500 and final.
 func retryable(r request, err error) bool {
 	if requestErr, ok := errors.AsType[*RequestError](err); ok {
-		return r.method == http.MethodGet && !requestErr.final
+		return r.changesNothing() && !requestErr.final
 	}
 	apiErr, ok := errors.AsType[*APIError](err)
 	if !ok {
@@ -67,7 +68,7 @@ func retryable(r request, err error) bool {
 		// until it is restarted with workspaces.
 		return false
 	}
-	if r.method != http.MethodGet {
+	if !r.changesNothing() {
 		return r.idempotent && apiErr.Status == http.StatusServiceUnavailable &&
 			apiErr.Code == codeTemporarilyUnavailable
 	}

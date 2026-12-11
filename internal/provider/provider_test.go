@@ -99,11 +99,13 @@ func TestEverySchema(t *testing.T) {
 	t.Parallel()
 	mlflow := New("test")()
 	names := map[string]bool{}
-	check := func(name, description string, attributes map[string]string) {
-		if names[name] {
-			t.Errorf("%s is registered twice", name)
+	check := func(kind, name, description string, attributes map[string]string) {
+		// A data source and a resource may share a name; two of a kind may
+		// not.
+		if names[kind+" "+name] {
+			t.Errorf("the %s %s is registered twice", kind, name)
 		}
-		names[name] = true
+		names[kind+" "+name] = true
 		if !strings.HasPrefix(name, "mlflow_") {
 			t.Errorf("%s does not start with the provider's name", name)
 		}
@@ -129,7 +131,7 @@ func TestEverySchema(t *testing.T) {
 		for name, attribute := range schema.Schema.Attributes {
 			descriptions[name] = attribute.GetMarkdownDescription()
 		}
-		check(metadata.TypeName, schema.Schema.MarkdownDescription, descriptions)
+		check("data source", metadata.TypeName, schema.Schema.MarkdownDescription, descriptions)
 	}
 	for _, factory := range mlflow.Resources(t.Context()) {
 		managed := factory()
@@ -144,10 +146,12 @@ func TestEverySchema(t *testing.T) {
 		for name, attribute := range schema.Schema.Attributes {
 			descriptions[name] = attribute.GetMarkdownDescription()
 		}
-		check(metadata.TypeName, schema.Schema.MarkdownDescription, descriptions)
+		check("resource", metadata.TypeName, schema.Schema.MarkdownDescription, descriptions)
 	}
-	if !names["mlflow_server"] {
-		t.Error("the data source mlflow_server is not registered")
+	for _, registered := range []string{"data source mlflow_server", "data source mlflow_experiment", "resource mlflow_experiment"} {
+		if !names[registered] {
+			t.Errorf("the %s is not registered", registered)
+		}
 	}
 }
 
@@ -194,6 +198,17 @@ func (p *protocol) object(schema *tfprotov6.Schema, values map[string]any) *tfpr
 		case map[string]string:
 			elements := map[string]tftypes.Value{}
 			for key, element := range typed {
+				elements[key] = tftypes.NewValue(tftypes.String, element)
+			}
+			attributes[name] = tftypes.NewValue(attributeType, elements)
+		case map[string]any:
+			// A map with elements that are null or not known: nil stands
+			// for the one and unknown{} for the other.
+			elements := map[string]tftypes.Value{}
+			for key, element := range typed {
+				if _, notKnown := element.(unknown); notKnown {
+					element = tftypes.UnknownValue
+				}
 				elements[key] = tftypes.NewValue(tftypes.String, element)
 			}
 			attributes[name] = tftypes.NewValue(attributeType, elements)

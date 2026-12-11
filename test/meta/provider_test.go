@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"maps"
@@ -78,6 +79,69 @@ func TestEveryResourceHasExamplesAndImport(t *testing.T) {
 				t.Errorf("%s is an example for %q, which the provider does not register", path, name)
 			}
 		}
+	}
+}
+
+// TestEveryOperationAsksWhatTheServerIs: every operation of a data source
+// or resource starts at `providerData.server`, which identifies the server
+// and checks it against the row of the capability table that the operation
+// names. An operation that took the client directly would send its request
+// to a server that cannot answer it, and the user would get MLflow's error
+// instead of the sentence that names the requirement. The mlflow_server
+// data source is the exception: it reports what any server is.
+func TestEveryOperationAsksWhatTheServerIs(t *testing.T) {
+	t.Parallel()
+	dataSources, resources := registered(t)
+	check := func(file string, operations ...string) {
+		if !exists(file) {
+			t.Errorf("%s is missing; a data source or resource lives in a file named after it", file)
+			return
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), file, read(t, file), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]bool{}
+		for _, declaration := range parsed.Decls {
+			method, ok := declaration.(*ast.FuncDecl)
+			if !ok || method.Recv == nil || !slices.Contains(operations, method.Name.Name) {
+				continue
+			}
+			found[method.Name.Name] = true
+			asks := false
+			ast.Inspect(method.Body, func(node ast.Node) bool {
+				call, ok := node.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				selector, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || selector.Sel.Name != "server" || len(call.Args) != 2 {
+					return true
+				}
+				if feature, ok := call.Args[1].(*ast.SelectorExpr); ok {
+					if pkg, ok := feature.X.(*ast.Ident); ok && pkg.Name == "capability" {
+						asks = true
+					}
+				}
+				return true
+			})
+			if !asks {
+				t.Errorf("%s: %s does not call server(ctx, capability.<Feature>)", file, method.Name.Name)
+			}
+		}
+		for _, operation := range operations {
+			if !found[operation] {
+				t.Errorf("%s has no method %s", file, operation)
+			}
+		}
+	}
+	for _, name := range dataSources {
+		if name != "mlflow_server" {
+			check("internal/provider/"+strings.TrimPrefix(name, "mlflow_")+"_data_source.go", "Read")
+		}
+	}
+	for _, name := range resources {
+		check("internal/provider/"+strings.TrimPrefix(name, "mlflow_")+"_resource.go", "Create", "Read", "Update", "Delete")
 	}
 }
 

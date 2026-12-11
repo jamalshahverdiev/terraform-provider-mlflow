@@ -1,0 +1,24 @@
+{
+  "run": {
+    "info": {
+      "run_uuid": "da9b2338bf4148fdb5777e965aa78b00",
+      "experiment_id": "23",
+      "run_name": "beautiful-gnu-292",
+      "user_id": "",
+      "status": "RUNNING",
+      "start_time": 0,
+      "artifact_uri": "s3://probe-bucket/experiments/da9b2338bf4148fdb5777e965aa78b00/artifacts",
+      "lifecycle_stage": "active",
+      "run_id": "da9b2338bf4148fdb5777e965aa78b00"
+    },
+    "data": {
+      "tags": [
+        {
+          "key": "mlflow.runName",
+          "value": "beautiful-gnu-292"
+        }
+      ]
+    },
+    "inputs": {}
+  }
+}

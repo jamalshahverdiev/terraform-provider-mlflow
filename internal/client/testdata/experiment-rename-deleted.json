@@ -1,0 +1,1 @@
+{"error_code": "INVALID_STATE", "message": "Cannot rename a non-active experiment.", "sqlstate": "XXM00", "error_class": "CLIENT_INTERNAL_ERROR"}

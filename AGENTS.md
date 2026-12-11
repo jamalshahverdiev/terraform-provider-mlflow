@@ -17,15 +17,18 @@ internal/client/testdata/     answers of real MLflow servers, byte for byte, rep
 internal/capability/          the table of what each group of objects needs from a server, the list of
                               tested MLflow releases, the oldest supported CLIs, and the guide rendered from them
 internal/acctest/             what the acceptance tests share: the lane, the servers, provider blocks,
-                              a second client, random names
+                              a second client, random names, users and workspaces for one test, the
+                              table of the nine proofs every resource owes
 internal/acctest/tally/       counts what a run of the acceptance tests did; hack/testacc.sh pipes into it
 examples/                     provider/provider.tf, data-sources/<name>/data-source.tf,
                               resources/<name>/resource.tf and import.sh
-templates/                    index.md.tmpl and guides/*.md.tmpl for the documentation generator
+templates/                    index.md.tmpl, guides/*.md.tmpl and resources/<name>.md.tmpl for the
+                              documentation generator
 docs/                         generated; what the registries publish
 test/server/                  compose.yaml and the auth app's configuration for the test servers
 test/meta/                    tests of the repository itself: workflows, pins, docs, examples
-hack/                         server.sh (test servers), testacc.sh (acceptance tests)
+hack/                         server.sh (test servers, and `mlflow gc` inside one), testacc.sh
+                              (acceptance tests)
 tools/                        a module of its own that pins the documentation generator
 .github/workflows/            ci.yml, acceptance.yml, govulncheck.yml
 ```
@@ -59,12 +62,16 @@ here so that the failure is not a surprise.
 | the oldest supported Terraform or OpenTofu (`internal/capability`) | `hack/testacc.sh`, the matrix of `acceptance.yml`, README | `TestCLIFloorsAgree` |
 | the capability table | run `make docs` | `TestCompatibilityGuideMatchesTheTable` |
 | a provider attribute or its environment variable | its `MarkdownDescription` (name the variable), `EnvironmentVariables` in `config.go`, then `make docs` | `TestProviderDocsNameEveryAttributeAndEnvVar`, `TestEnvironmentVariables` |
-| add a data source or resource | `examples/data-sources/<name>/data-source.tf`, or `examples/resources/<name>/resource.tf` and `import.sh`; then `make docs` | `TestEveryResourceHasExamplesAndImport`, `TestEverySchema` |
+| add a data source or resource | `examples/data-sources/<name>/data-source.tf`, or `examples/resources/<name>/resource.tf` and `import.sh`; then `make docs`. The code lives in `internal/provider/<name>_data_source.go` or `<name>_resource.go`, and every operation starts with `data.server(ctx, capability.<Feature>)` | `TestEveryResourceHasExamplesAndImport`, `TestEverySchema`, `TestEveryOperationAsksWhatTheServerIs` |
+| add a resource, or rename one of its acceptance tests | its row in `internal/acctest/proofs.go`: the test that holds each of the nine proofs | `TestEveryResourceHasTheNineProofs` |
 | a workflow | pin each action by commit hash with `# vX.Y.Z`, one `uses` to a line; keep `permissions: contents: read`, a timeout on each job, triggers on pull requests, main and schedules only; no secrets, no `continue-on-error`, no `|| true`, and no `if` beyond the ones the test lists | `TestActionsArePinnedByCommit`, `TestWorkflowsAreLeastPrivilegeAndBounded`, `TestWorkflowsCannotPassWithoutChecking` |
 | the acceptance matrix | every lane is one row under `include` with `mlflow`, `cli` and `cli-version`; the job passes all three on | `TestLanesRunWhatTheyDeclare`, `TestEveryTestedReleaseHasALane`, `TestCLIFloorsAgree` |
 | a Makefile target or a script under `hack/` | the workflows that call it; the recipes of `test`, `testacc`, `server-up` and `server-down` are spelt out in a test | `TestWorkflowsCallMakeTargetsThatExist`, `TestScriptsExistAndAreExecutable`, `TestMakefileRunsTheWholeSuite` |
 | add or remove an acceptance test or subtest | `ACCEPTANCE_TESTS` in `hack/testacc.sh`; a full run prints the number | the run itself: `make testacc` fails on another number |
-| which servers the acceptance tests run | nothing: CI always runs all three | `TestLanesDeclareAllServers`, `TestWorkflowsCannotPassWithoutChecking` |
+| which servers the acceptance tests run | nothing: CI always runs all four | `TestLanesDeclareAllServers`, `TestWorkflowsCannotPassWithoutChecking` |
+| add a test server | `Servers()` and what its name promises in `internal/acctest/lane.go`, `ALL_SERVERS` and its address in `hack/testacc.sh`, the default of `hack/server.sh up` and its `gc`, `MLFLOW_ACC_SERVERS` in the Makefile, the service in `test/server/compose.yaml` | `TestLanesDeclareAllServers`, `TestMakefileRunsTheWholeSuite`, `TestTestaccSetsUpTheRun`, `TestServerScriptRemovesAnExperimentForGood`, `TestComposeServersAreWhatTheirNamesPromise` |
+| what a server of `test/server/compose.yaml` is started with (database, static prefix, administrator) | `gc` in `hack/server.sh`, which gives the same to `mlflow gc` | `TestServerScriptRemovesAnExperimentForGood` |
+| the port or the static prefix of a test server, its administrator, or the configuration of its auth app (`test/server/*.ini`) | the address in `hack/testacc.sh`; `AdminUsername`, `AdminPassword` and `ChecksEveryLogin` in `internal/acctest/lane.go` | `TestTestServersAreReachedAsTheyAreStarted` |
 | the provider's address | `Address` in `internal/provider/provider.go`, then the examples, the README and `make docs` | `TestProviderAddressIsTheSameEverywhere` |
 | a Terraform or OpenTofu release named in the README, the changelog or the docs | it has to be one the acceptance matrix runs | `TestNothingNamesAnotherCLIRelease` |
 | an `MLFLOW_` variable named in the README, the changelog or the docs | it has to be one the provider reads | `TestDocsNameOnlyVariablesTheProviderReads` |
@@ -85,10 +92,63 @@ here so that the failure is not a surprise.
   500, 502 or 504 to the statuses a write is retried on. MLflow's own 503
   (`TEMPORARILY_UNAVAILABLE`) is retried only for a request marked
   `idempotent`: setting a value, deleting an object. Never mark a create.
+  A search that MLflow takes as a POST is no write: it is marked `reads`
+  and is repeated, and reported, as a GET is.
 - **A write whose fate is not known is resolved, not reported.** For such an
   error `client.IsAmbiguousWrite` is true. A resource that gets it from a
   create looks the object up by its name before it fails; otherwise the next
-  run is told that the object the provider made already exists.
+  run is told that the object the provider made already exists. When the
+  name is held, the error says so and gives the import command: the provider
+  cannot tell whether its own request made the object, and takes over
+  nothing on a guess. A destroy that gets it from the delete reads the
+  object before it says what became of it: no diagnostic states what the
+  server was not asked.
+- **A create never adopts.** A name that is taken is an error with the exact
+  `terraform import` command for the holder, found by a lookup and never
+  read out of the server's message. The provider is not told which CLI runs
+  it, so the command is followed by the note that OpenTofu's is
+  `tofu import` (`importCommandNote`).
+- **The state after a create or an update is a read of the server**, never
+  the plan. A create that succeeded and could not be read back still writes
+  the id to the state, with its error.
+- **A Read drops a resource from the state for one reason only:**
+  `client.IsNotFound`, or an id that now belongs to another object (for an
+  experiment, another creation time). Never for a 403, a 404 page or a
+  missing workspace.
+- **The workspace of an object is kept in its state** and every call for the
+  object goes there (`inWorkspace`), not to the workspace the provider is
+  configured for at that moment. A change of either is a replacement in the
+  plan (`ModifyPlan` of the resource), never a search in the new workspace.
+  A replacement that follows from the provider's workspace alone would hit
+  every object that names none, so the plan first asks whether the server
+  has that workspace (`PingWorkspace`) and fails when it does not. A
+  workspace that the resource names itself is not asked for: the same apply
+  may create it.
+- **An error about a workspace the server does not have says where the name
+  came from** (`workspaceOrigin`): the resource, the data source, the import
+  ID or the provider. Only for a resource that is in the state does it speak
+  of the state.
+- **The plan of an object that does not exist yet does not need the
+  server.** When the server does not answer, or a proxy answers for it
+  (`client.IsPassing`), `ModifyPlan` warns and leaves open what only the
+  server can tell: the same apply may start the server, and Terraform plans
+  the object again during the apply, before the create. A refusal of the
+  server, and any failure for an object that is in the state, is an error.
+- **A destroy that can lose data needs `force_destroy`.** A replacement is a
+  destroy. What counts as data is named in the description of the attribute,
+  and is asked for before anything is changed, so that a refusal leaves the
+  server as it was.
+- **A destroy ends in one state or fails.** An experiment is left deleted
+  under its tombstone name, also when somebody had deleted it before: it is
+  then restored, renamed and deleted again. There is no destroy that
+  succeeds with a warning and leaves the name in use.
+- **No statement of the server's database reaches a diagnostic**, and where
+  MLflow tells in the words of its database that a name is taken (a create,
+  a rename), none of those words do. The client cuts every message before
+  the statement. The resource asks the server who holds the name and writes
+  its own sentence, also when that question fails or finds nobody.
+- **A length is counted in characters**, as MLflow and its database count
+  (`stringvalidator.UTF8Length...`), not in bytes.
 - **"Not found" is about the object only.** `IsNotFound` is what lets a Read
   drop a resource from state. It is false for a missing route
   (`IsRouteMissing`) and for a request that went to a workspace the server
@@ -161,6 +221,64 @@ Observed on real servers of the tested releases; the bodies are in
 - A test server takes about ten seconds to start and about 450 MB of memory,
   with the job runner switched off as `test/server/compose.yaml` does.
 
+Experiments:
+
+- Deleting an experiment only marks it, and its runs, as deleted. It keeps
+  its name, by id and by name it is still returned, and it can be neither
+  renamed (`INVALID_STATE`, a 500) nor tagged (400). `experiments/delete`
+  answers a deleted experiment, and `experiments/restore` an active one, with
+  the 404 of an experiment that does not exist. Only a GET tells the three
+  states apart, so Update and Delete read first.
+- A rename onto a name that is taken is not `RESOURCE_ALREADY_EXISTS` but
+  400 `BAD_REQUEST` with the error of the database, and so is a name that
+  does not fit its column (`IsBadRequest`).
+- MLflow accepts a name of 500 characters; the column holds 256. SQLite
+  stores the longer name, PostgreSQL refuses it. The provider validates to
+  256 and cuts the name it gives an experiment before deleting it.
+- `mlflow gc` removes a deleted experiment for good. SQLite then gives its
+  id, when it was the highest, to the next experiment; PostgreSQL does not.
+  The creation time tells the two experiments apart.
+- A relative `artifact_location` is stored as a path under the working
+  directory of the server. A server with workspaces refuses the attribute.
+- The server and its UI write tags under `mlflow.` on their own. A tag key
+  is letters, digits and `_-. :/`, at most 250 characters, and must not
+  change when it is cleaned as a path. A value is at most 5000 characters on
+  the two older releases and 20000 on the newest.
+- A search that finds nothing answers `{}`, without the list. With one trace
+  and `max_results` 1 the two older releases add a page token; whether an
+  experiment holds something is read off the list.
+- Under the auth app a user who is not an administrator may create
+  experiments and change the ones it created. For those of others every
+  write is a 403, also when the experiment does not exist; on a server with
+  workspaces a read is, too, and such a user needs a role in a workspace
+  before it can create anything there.
+- The two older releases reach PostgreSQL through another driver than the
+  newest, and its messages set the statement off with an empty line.
+- With `auth_cache_ttl_seconds` set, which is off by default, the auth app
+  answers a Bearer token with a 500 instead of its 401.
+- A logged model can be added to an experiment without a run. Deleting the
+  experiment leaves its logged models and its traces as they are, and
+  `mlflow gc` removes them with it, as it removes its runs and its
+  registered scorers. An evaluation dataset that is linked to the experiment
+  stays.
+- The three searches that say whether an experiment holds something
+  (`runs/search` with `run_view_type` `ALL`, the trace search,
+  `logged-models/search`) answer a deleted experiment as they answer an
+  active one. The list of its scorers does not: it is a 400 for a deleted
+  experiment.
+- `GET /version` with the header of a workspace is answered as every other
+  request is: as always for a workspace the server has, whoever asks, and
+  with `Workspace '<name>' not found` for one it does not have. The route
+  about a workspace itself, `GET workspaces/<name>`, is a 403 for a user
+  without a role in it, whether the workspace exists or not.
+- Only `file` in lower case is the scheme MLflow knows: it stores
+  `FILE:///tmp/x` as `file:///FILE:/tmp/x`, like a relative path.
+- Writes that arrive at the same moment were not seen to fail on a server
+  with SQLite, on the oldest and on the newest tested release: not from four
+  applies of 30 experiments each, side by side at a parallelism of 30, and
+  not while `mlflow gc` worked on the same database from a process of its
+  own.
+
 ## Tests
 
 | Command | What it runs | Needs |
@@ -174,8 +292,13 @@ Observed on real servers of the tested releases; the bodies are in
 The acceptance tests (`TestAcc*`) run the provider of the working tree
 inside the test process, driven by a real CLI, against the servers of
 `test/server/compose.yaml`: `plain` (no authentication), `auth` (the
-basic-auth app) and `authws` (the basic-auth app with workspaces, under the
-static prefix `/mlflow`).
+basic-auth app), `authws` (the basic-auth app with workspaces, under the
+static prefix `/mlflow`) and `authws-pg` (the basic-auth app with workspaces,
+on PostgreSQL). The first three keep their data in SQLite, which stores what
+does not fit a column; a test of a limit runs against `authws-pg`. `auth` and
+`authws` keep a checked password for a minute, because the check costs 0.2 s
+a request; `authws-pg` answers credentials as MLflow does by default, and a
+test of what the auth app does with credentials runs there.
 
 A run is a **lane**. It declares its MLflow release (`MLFLOW_VERSION`) and
 its servers (`MLFLOW_ACC_SERVERS`); `make testacc` sets both. A lane of the
@@ -185,8 +308,8 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
 
 - A test gets its server with `acctest.Use(t, acctest.Auth)`. If the lane
   declares the server and it is missing, unreachable or not what its name
-  says (no auth app, no workspaces), the test **fails**. It never skips for
-  that.
+  says (no auth app, no workspaces, a database that stores a name too long
+  for its column), the test **fails**. It never skips for that.
 - A test for a feature newer than the lane's MLflow release skips, with the
   reason, through `acctest.Requires`. The decision is taken from the
   declared release and the capability table, never from what the server
@@ -209,10 +332,44 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
 - An address where nothing listens is `http://127.0.0.1:1`, never a test
   server that was started and closed: its port goes to the next server a
   parallel test starts.
+- A resource is tested in every place it can be managed in: without
+  authentication, as the administrator, as a user who is not one
+  (`target.User(t)`), in the default workspace and in a workspace of the
+  test's own (`target.Workspace(t)`). The servers and the places of one
+  server all run side by side; a test that needs a server to itself names a
+  single place for it. Call `acctest.Use` before `t.Parallel`.
+- Every resource owes nine proofs: create, an empty plan after apply and
+  after a refresh, import with `ImportStateVerify` and an import that plans
+  nothing, update in place, replacement, drift that is undone, an object
+  deleted behind Terraform's back, destroy as seen on the server, and
+  destroy followed by create under the same name.
+  `internal/acctest/proofs.go` names the test of each.
+- A test that needs an experiment removed for good calls
+  `target.RemoveForGood(t, id)`, which runs `mlflow gc` in the server's
+  container through `hack/server.sh gc`. That also removes every deleted run
+  of the server's other experiments, so such a test is a test function of
+  its own, and no test that runs beside it may rely on deleted runs. It
+  removes their artifacts too, and fails on a run whose artifacts are in a
+  store the container cannot reach: a test that leaves a deleted run behind
+  keeps its experiment in the location the server chose, never in `s3://`.
+- A server that the apply itself starts is `target.StartedLater(t)`: a
+  proxy that answers 502 until the test says that the server is up.
+- What a test creates behind Terraform's back it puts out of the way again,
+  under a name that frees the one it had: the servers of a lane have to
+  serve a second run of the suite.
 
 Unit tests of the client replay recorded answers. When the client learns a
 new call, record the real answers first (success and each error) and add
-them to `internal/client/testdata/` with a line in its README.
+them to `internal/client/testdata/` with a line in its README. A call is
+tested twice: for what it sends, and against every answer a real server
+gives to such a call (`checkRequests` and `checkFailures` in
+`experiments_test.go`).
+
+Unit tests of a resource talk to the provider as Terraform does, without
+Terraform (`protocol_test.go`), against a server that answers from a script
+of recorded answers and writes down what it was asked. They cover what no
+real server can be made to do on demand: a lost answer, a refusal in the
+middle of an operation, an id that was given away.
 
 ## After a change
 

@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/capability"
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/client"
 )
 
@@ -360,6 +361,101 @@ func TestProviderDataWithoutAClient(t *testing.T) {
 	_, diags := waiting.mlflow()
 	if text := printed(diags); !strings.Contains(text, "tracking_uri, token") {
 		t.Errorf("mlflow() = %s, want the names of the attributes that are not known", text)
+	}
+}
+
+// server is where every data source and resource starts: no client, a
+// server that cannot be identified and a server that lacks what the feature
+// needs each end there, with their own sentence.
+func TestProviderDataServer(t *testing.T) {
+	clearEnvironment(t)
+	connect := func(t *testing.T, standIn *standIn) *providerData {
+		t.Helper()
+		mlflow, err := client.New(client.Config{TrackingURI: standIn.start(t)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &providerData{client: mlflow}
+	}
+	database := `{"store_type":"SqlStore","workspaces_enabled":true}`
+	tests := []struct {
+		name    string
+		data    func(t *testing.T) *providerData
+		feature capability.Feature
+		want    capability.ServerInfo
+		wantErr string // empty: the client and what the server is
+	}{
+		{
+			name:    "experiments on a server that keeps its data in files",
+			data:    func(t *testing.T) *providerData { return connect(t, &standIn{version: "3.18.1"}) },
+			feature: capability.Tracking,
+			want:    capability.ServerInfo{Version: capability.Newest(), StoreType: "FileStore"},
+		},
+		{
+			name: "registered models on a database",
+			data: func(t *testing.T) *providerData {
+				return connect(t, &standIn{version: "3.18.1", serverInfo: database})
+			},
+			feature: capability.Registry,
+			want: capability.ServerInfo{
+				Version: capability.Newest(), StoreType: "SqlStore", WorkspacesEnabled: true, GatewayEnabled: true,
+			},
+		},
+		{
+			name:    "registered models on a server that keeps its data in files",
+			data:    func(t *testing.T) *providerData { return connect(t, &standIn{version: "3.18.1"}) },
+			feature: capability.Registry,
+			wantErr: "The MLflow server does not support this: Registered models and aliases: a database as the " +
+				"backend store is needed; this server reports FileStore",
+		},
+		{
+			name:    "a server that is too old",
+			data:    func(t *testing.T) *providerData { return connect(t, &standIn{version: "3.13.0"}) },
+			feature: capability.Tracking,
+			wantErr: "Cannot identify the MLflow server: the server at",
+		},
+		{
+			name:    "a feature the table does not have",
+			data:    func(t *testing.T) *providerData { return connect(t, &standIn{version: "3.18.1"}) },
+			feature: capability.Feature("prompts"),
+			wantErr: `The MLflow server does not support this: "prompts" is not a feature this provider knows`,
+		},
+		{
+			name:    "a provider block that waits for values",
+			data:    func(*testing.T) *providerData { return &providerData{pending: []string{"tracking_uri"}} },
+			feature: capability.Tracking,
+			wantErr: "Provider configuration not known yet",
+		},
+		{
+			name:    "no provider data",
+			data:    func(*testing.T) *providerData { return nil },
+			feature: capability.Tracking,
+			wantErr: "Provider not configured",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			data := tc.data(t)
+			mlflow, info, diags := data.server(t.Context(), tc.feature)
+			if tc.wantErr != "" {
+				if got := printed(diags); !strings.Contains(got, tc.wantErr) {
+					t.Errorf("server() = %s, want an error with %q", got, tc.wantErr)
+				}
+				if mlflow != nil {
+					t.Error("server() returns a client together with an error")
+				}
+				return
+			}
+			if diags.HasError() || mlflow != data.client || info != tc.want {
+				t.Errorf("server() = %p, %+v, %s; want the client %p and %+v", mlflow, info, printed(diags), data.client, tc.want)
+			}
+		})
+	}
+	if (&providerData{}).configured() || (*providerData)(nil).configured() {
+		t.Error("provider data without a client must not count as configured")
+	}
+	if !connect(t, &standIn{version: "3.18.1"}).configured() {
+		t.Error("provider data with a client must count as configured")
 	}
 }
 

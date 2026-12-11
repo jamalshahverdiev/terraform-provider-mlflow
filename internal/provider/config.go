@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/capability"
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/client"
 )
 
@@ -258,6 +259,48 @@ func (d *providerData) mlflow() (*client.Client, diag.Diagnostics) {
 		return nil, diags
 	}
 	return d.client, diags
+}
+
+// configured reports whether there is a client to ask. While Terraform
+// plans a provider block whose values are not known yet there is none, and
+// a plan has to leave open what only the server can tell.
+func (d *providerData) configured() bool {
+	return d != nil && d.client != nil
+}
+
+// unanswered returns the failure when the server cannot be asked what it
+// is at this moment, for a reason that says nothing about it: no answer,
+// or the answer of a busy server or of a proxy that did not reach it. It
+// returns nil when the server answered, also with a refusal, which server
+// reports. It needs a client: ask configured first.
+func (d *providerData) unanswered(ctx context.Context) error {
+	if _, err := d.client.Server(ctx); client.IsPassing(err) {
+		return err
+	}
+	return nil
+}
+
+// server returns the client together with what the server is, after
+// checking that the server has what a feature needs. Every data source and
+// resource starts its work here, so no call is sent to a server that
+// cannot answer it.
+func (d *providerData) server(
+	ctx context.Context, feature capability.Feature,
+) (*client.Client, capability.ServerInfo, diag.Diagnostics) {
+	mlflow, diags := d.mlflow()
+	if diags.HasError() {
+		return nil, capability.ServerInfo{}, diags
+	}
+	info, err := mlflow.Server(ctx)
+	if err != nil {
+		diags.AddError("Cannot identify the MLflow server", err.Error())
+		return nil, info, diags
+	}
+	if err := capability.Check(info, feature); err != nil {
+		diags.AddError("The MLflow server does not support this", err.Error())
+		return nil, info, diags
+	}
+	return mlflow, info, diags
 }
 
 // providerDataFrom reads what Configure handed over. Terraform calls the

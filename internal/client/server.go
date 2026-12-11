@@ -82,7 +82,7 @@ func (c *Client) ask(ctx context.Context, round *identity) (capability.ServerInf
 	found := c.detection
 	found.mu.Lock()
 	found.asking = nil
-	if !round.abandoned && !passing(round.err) {
+	if !round.abandoned && !IsPassing(round.err) {
 		found.kept = round
 	}
 	found.mu.Unlock()
@@ -90,10 +90,12 @@ func (c *Client) ask(ctx context.Context, round *identity) (capability.ServerInf
 	return round.info, round.err
 }
 
-// passing reports a failure that may be gone the next time: the server did
-// not answer, or the answer was that of a busy server or of a proxy that
-// could not reach it. These are the failures a GET is retried on.
-func passing(err error) bool {
+// IsPassing reports a failure that may be gone the next time and says
+// nothing about what the server is: it did not answer, or the answer was
+// that of a busy server or of a proxy that could not reach it. These are
+// the failures a GET is retried on. A plan that only needs to know what the
+// server is may leave the question open after one; an apply may not.
+func IsPassing(err error) bool {
 	if _, ok := errors.AsType[*RequestError](err); ok {
 		return true
 	}

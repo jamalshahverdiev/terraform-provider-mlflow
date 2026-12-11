@@ -41,6 +41,16 @@ type request struct {
 	// a write is sent again after MLflow's "temporarily unavailable". A
 	// create is not: see retryable.
 	idempotent bool
+	// reads marks a request that changes nothing although it is no GET:
+	// MLflow's searches take what they look for in a body. It is treated
+	// as a GET is: repeated whenever the failure may pass, and never
+	// reported as a write that may have been applied.
+	reads bool
+}
+
+// changesNothing reports whether the request only reads.
+func (r request) changesNothing() bool {
+	return r.method == http.MethodGet || r.reads
 }
 
 // response is a complete answer; the body has been read and closed.
@@ -138,13 +148,16 @@ func (c *Client) attempt(ctx context.Context, r request, payload []byte, number 
 	}
 	if err != nil {
 		tflog.Debug(ctx, "MLflow request got no answer", fields)
-		return nil, &RequestError{Method: r.method, Path: r.path, Err: err, final: errors.Is(err, errTooLarge)}
+		return nil, &RequestError{
+			Method: r.method, Path: r.path, Err: err, final: errors.Is(err, errTooLarge), reads: r.reads,
+		}
 	}
 	fields["status"] = answer.status
 	tflog.Debug(ctx, "MLflow request", fields)
 
 	if answer.status < 200 || answer.status > 299 {
 		apiErr := newAPIError(r.method, r.path, answer)
+		apiErr.reads = r.reads
 		if c.sendsWorkspace(r) && apiErr.namesMissingWorkspace(c.workspace) {
 			apiErr.MissingWorkspace = c.workspace
 		}

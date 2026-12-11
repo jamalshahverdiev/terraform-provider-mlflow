@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"strings"
@@ -605,6 +606,35 @@ func TestAPassingFailureIsNotKept(t *testing.T) {
 			t.Errorf("the client kept %v as what the server is", c.detection.kept.err)
 		}
 	})
+}
+
+// IsPassing is what lets a plan go on without a server that an apply may
+// yet start: only a failure that says nothing about the server is one.
+func TestIsPassing(t *testing.T) {
+	t.Parallel()
+	down := &RequestError{Method: http.MethodGet, Path: "/version", Err: errors.New("connection refused")}
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "no answer", err: down, want: true},
+		{name: "no answer, after the retries", err: fmt.Errorf("%w (after 5 attempts)", down), want: true},
+		{name: "the rate is limited", err: &APIError{Status: http.StatusTooManyRequests}, want: true},
+		{name: "a proxy without its server", err: &APIError{Status: http.StatusBadGateway}, want: true},
+		{name: "a busy server", err: &APIError{Status: http.StatusServiceUnavailable}, want: true},
+		{name: "an error of the server", err: &APIError{Status: http.StatusInternalServerError}, want: true},
+		{name: "credentials that are refused", err: &APIError{Status: http.StatusUnauthorized}},
+		{name: "an address that is not MLflow's", err: &APIError{Status: http.StatusNotFound}},
+		{name: "a redirect", err: &APIError{Status: http.StatusFound}},
+		{name: "a release that is too old", err: errors.New("the server runs MLflow 3.13.0")},
+		{name: "no error"},
+	}
+	for _, tc := range tests {
+		if got := IsPassing(tc.err); got != tc.want {
+			t.Errorf("%s: IsPassing(%v) = %t, want %t", tc.name, tc.err, got, tc.want)
+		}
+	}
 }
 
 func TestACancelledDetectionIsNotKept(t *testing.T) {

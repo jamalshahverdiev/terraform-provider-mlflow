@@ -19,6 +19,7 @@ const (
 	classNotFound         class = "not found"
 	classAlreadyExists    class = "already exists"
 	classInvalidState     class = "invalid state"
+	classBadRequest       class = "bad request"
 	classFeatureDisabled  class = "feature disabled"
 	classUnauthenticated  class = "unauthenticated"
 	classPermissionDenied class = "permission denied"
@@ -39,6 +40,7 @@ func classesOf(err error) []class {
 		{IsNotFound, classNotFound},
 		{IsAlreadyExists, classAlreadyExists},
 		{IsInvalidState, classInvalidState},
+		{IsBadRequest, classBadRequest},
 		{IsFeatureDisabled, classFeatureDisabled},
 		{IsUnauthenticated, classUnauthenticated},
 		{IsPermissionDenied, classPermissionDenied},
@@ -120,6 +122,14 @@ func TestErrorClassification(t *testing.T) {
 			wantClasses: []class{classAlreadyExists}, wantCode: "RESOURCE_ALREADY_EXISTS",
 			wantError: "GET /api/2.0/mlflow/thing: HTTP 400 RESOURCE_ALREADY_EXISTS: User (username=probe-user) " +
 				"already exists. Error: (sqlite3.IntegrityError) UNIQUE constraint failed: users.username",
+		},
+		{
+			// The error of the database, passed on under a code of its own:
+			// not "already exists", whatever the database meant.
+			name: "a rename onto a taken name", status: 400, body: "experiment-rename-taken.json",
+			wantClasses: []class{classBadRequest}, wantCode: "BAD_REQUEST",
+			wantError: "GET /api/2.0/mlflow/thing: HTTP 400 BAD_REQUEST: (sqlite3.IntegrityError) UNIQUE constraint " +
+				"failed: experiments.workspace, experiments.name",
 		},
 		{
 			name: "bad parameter", status: 400, body: "bad-parameter.json",

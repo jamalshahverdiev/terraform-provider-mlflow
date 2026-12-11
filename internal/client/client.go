@@ -133,6 +133,12 @@ func (c *Client) InWorkspace(name string) *Client {
 	return &other
 }
 
+// Workspace returns the workspace the client sends its API calls to, empty
+// for the server's default.
+func (c *Client) Workspace() string {
+	return c.workspace
+}
+
 // TrackingURI returns the address the client sends its requests to.
 func (c *Client) TrackingURI() string {
 	return c.base.String()

@@ -38,25 +38,50 @@ const (
 	// AuthWS runs the basic-auth app with workspaces, under a static
 	// prefix: its address has a path.
 	AuthWS Server = "authws"
+	// AuthWSPG runs the basic-auth app with workspaces on PostgreSQL. The
+	// other three keep their data in SQLite, which stores what does not
+	// fit a column; this one refuses it, as the databases of real
+	// installations do.
+	AuthWSPG Server = "authws-pg"
 )
 
-func servers() []Server {
-	return []Server{Plain, Auth, AuthWS}
+// Servers returns every test server, in the order a lane names them. A
+// test of the repository holds the scripts, the Makefile and the compose
+// file to this list.
+func Servers() []Server {
+	return []Server{Plain, Auth, AuthWS, AuthWSPG}
 }
 
 // HasAuth reports whether the name promises the basic-auth app.
 func (s Server) HasAuth() bool {
-	return s == Auth || s == AuthWS
+	return s == Auth || s == AuthWS || s == AuthWSPG
 }
 
 // HasWorkspaces reports whether the name promises workspaces.
 func (s Server) HasWorkspaces() bool {
-	return s == AuthWS
+	return s == AuthWS || s == AuthWSPG
+}
+
+// EnforcesLimits reports whether the name promises a database that refuses
+// a value too long for its column, which SQLite stores.
+func (s Server) EnforcesLimits() bool {
+	return s == AuthWSPG
+}
+
+// ChecksEveryLogin reports whether the name promises an auth app that
+// checks the credentials of every request, as MLflow does by default. The
+// other servers with the app keep a checked password for a minute, which
+// spares the tests 0.2 s a request, and with that switched on MLflow
+// answers a Bearer token with a 500 where it should refuse it. A test of
+// credentials the app does not accept runs against this server.
+func (s Server) ChecksEveryLogin() bool {
+	return s == AuthWSPG
 }
 
 // urlVariable is the environment variable with the address of the server.
+// The dash of a server's name cannot be part of a variable's.
 func (s Server) urlVariable() string {
-	return "MLFLOW_ACC_" + strings.ToUpper(string(s)) + "_URL"
+	return "MLFLOW_ACC_" + strings.ToUpper(strings.ReplaceAll(string(s), "-", "_")) + "_URL"
 }
 
 // The administrator of the auth servers, as test/server/basic_auth.ini
@@ -84,13 +109,14 @@ func readLane(getenv environment) (Lane, error) {
 
 	declared := getenv(envServers)
 	if strings.TrimSpace(declared) == "" {
-		return lane, fmt.Errorf("%s must list the test servers of this run, for example plain,auth,authws", envServers)
+		return lane, fmt.Errorf("%s must list the test servers of this run, for example plain,auth,authws,authws-pg",
+			envServers)
 	}
 	for name := range strings.SplitSeq(declared, ",") {
 		server := Server(strings.TrimSpace(name))
 		switch {
-		case !slices.Contains(servers(), server):
-			return lane, fmt.Errorf("%s names %q, which is not one of %v", envServers, name, servers())
+		case !slices.Contains(Servers(), server):
+			return lane, fmt.Errorf("%s names %q, which is not one of %v", envServers, name, Servers())
 		case slices.Contains(lane.Servers, server):
 			return lane, fmt.Errorf("%s names %q twice", envServers, name)
 		}

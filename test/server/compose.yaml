@@ -8,6 +8,10 @@
 #   authws   the basic-auth app with workspaces, served under the static
 #            prefix /mlflow, as behind a proxy that shares its host name
 #   authws-pg  as authws without the prefix, on PostgreSQL (profile "pg")
+#
+# auth and authws keep a password they have checked for a minute
+# (basic_auth.ini). authws-pg checks every request, as MLflow does by default
+# (basic_auth_pg.ini).
 
 x-healthcheck: &healthcheck
   interval: 2s

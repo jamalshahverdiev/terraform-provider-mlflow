@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/acctest"
 )
 
 // workflow is the part of a GitHub Actions workflow these tests read.
@@ -431,7 +433,7 @@ func TestMakefileRunsTheWholeSuite(t *testing.T) {
 	// nothing after it that overrides them.
 	for variable, want := range map[string]string{
 		"MLFLOW_VERSION":     "MLFLOW_VERSION ?= " + newestTested(),
-		"MLFLOW_ACC_SERVERS": "MLFLOW_ACC_SERVERS ?= plain,auth,authws",
+		"MLFLOW_ACC_SERVERS": "MLFLOW_ACC_SERVERS ?= " + allServers(),
 		"TF_CLI":             "TF_CLI ?= terraform",
 		"TF_CLI_VERSION":     "TF_CLI_VERSION ?=",
 		"TESTARGS":           "",
@@ -566,18 +568,47 @@ func TestLanesRunWhatTheyDeclare(t *testing.T) {
 	}
 }
 
-// TestLanesDeclareAllServers: a lane that declared fewer servers
-// would skip the tests of the others and stay green.
+// allServers is the list of every test server as a lane declares it.
+func allServers() string {
+	names := make([]string, 0, len(acctest.Servers()))
+	for _, server := range acctest.Servers() {
+		names = append(names, string(server))
+	}
+	return strings.Join(names, ",")
+}
+
+// TestLanesDeclareAllServers: a lane that declared fewer servers would skip
+// the tests of the others and stay green. The servers are named in five
+// places, which have to agree: the acceptance helpers, the script that
+// runs the tests, the script that starts the servers, the Makefile (held
+// by TestMakefileRunsTheWholeSuite) and the compose file.
 func TestLanesDeclareAllServers(t *testing.T) {
 	t.Parallel()
-	script := read(t, "hack/testacc.sh")
-	if !regexp.MustCompile(`(?m)^ALL_SERVERS=plain,auth,authws$`).MatchString(script) {
-		t.Error("hack/testacc.sh must name every server in ALL_SERVERS=plain,auth,authws")
+	all := allServers()
+	if !strings.Contains(read(t, "hack/testacc.sh"), "\nALL_SERVERS="+all+"\n") {
+		t.Errorf("hack/testacc.sh must name every server in ALL_SERVERS=%s", all)
+	}
+	// What `hack/server.sh up` starts when it is not told which.
+	if want := "      services=(" + strings.ReplaceAll(all, ",", " ") + ")\n"; !strings.Contains(read(t, "hack/server.sh"), want) {
+		t.Errorf("hack/server.sh must start every server by default: %s", strings.TrimSpace(want))
 	}
 	services := composeServices(t)
-	for _, server := range []string{"plain", "auth", "authws"} {
-		if !slices.Contains(services, server) {
+	for _, server := range acctest.Servers() {
+		if !slices.Contains(services, string(server)) {
 			t.Errorf("test/server/compose.yaml has no service %q, which the acceptance tests use", server)
+		}
+		// The address of each server reaches the tests in a variable.
+		variable := "MLFLOW_ACC_" + strings.ToUpper(strings.ReplaceAll(string(server), "-", "_")) + "_URL"
+		if !strings.Contains(read(t, "hack/testacc.sh"), "\nexport "+variable+"=") {
+			t.Errorf("hack/testacc.sh does not export %s, the address of the server %q", variable, server)
+		}
+	}
+	// And the other way round: a service that is a test server is one the
+	// lanes know. What is left serves another service.
+	for _, service := range services {
+		if !slices.Contains(acctest.Servers(), acctest.Server(service)) && service != "postgres" {
+			t.Errorf("test/server/compose.yaml has the service %q, which is no test server of internal/acctest "+
+				"and not the database of one", service)
 		}
 	}
 }

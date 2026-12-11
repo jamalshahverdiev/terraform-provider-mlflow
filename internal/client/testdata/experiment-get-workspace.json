@@ -1,0 +1,11 @@
+{
+  "experiment": {
+    "experiment_id": "17",
+    "name": "probe-experiment",
+    "artifact_location": "mlflow-artifacts:/workspaces/probe-ws/17",
+    "lifecycle_stage": "active",
+    "last_update_time": 1797019493572,
+    "creation_time": 1797019493572,
+    "workspace": "probe-ws"
+  }
+}

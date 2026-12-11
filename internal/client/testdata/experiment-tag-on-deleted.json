@@ -1,0 +1,1 @@
+{"error_code": "INVALID_PARAMETER_VALUE", "message": "The experiment 24 must be in the 'active' state. Current state is deleted.", "sqlstate": "KAM00", "error_class": "INVALID_PARAMETER_VALUE"}

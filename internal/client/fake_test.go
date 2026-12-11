@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -55,6 +56,8 @@ func newFakeFunc(t *testing.T, answer func(r *http.Request) reply) *fake {
 	server := &fake{}
 	server.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		// Put back, for an answer that depends on what was sent.
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		server.mu.Lock()
 		server.requests = append(server.requests, seen{
 			method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, header: r.Header.Clone(), body: string(body),

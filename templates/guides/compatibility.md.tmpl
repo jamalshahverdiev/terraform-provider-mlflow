@@ -15,7 +15,8 @@ The provider needs MLflow 3.14.0 or newer. It asks the server for its version on
 first use and refuses an older one.
 
 Every change to the provider is tested against real servers of these releases,
-with and without the basic-auth app and with workspaces:
+with and without the basic-auth app, with workspaces, on SQLite and on
+PostgreSQL:
 
 - MLflow 3.14.0
 - MLflow 3.15.2
