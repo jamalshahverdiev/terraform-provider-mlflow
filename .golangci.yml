@@ -1,0 +1,55 @@
+version: "2"
+run:
+  allow-parallel-runners: true
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - copyloopvar
+    - errorlint
+    - gocritic
+    - goconst
+    - gocyclo
+    - lll
+    - misspell
+    - modernize
+    - nakedret
+    - nolintlint
+    - prealloc
+    - revive
+    - unconvert
+    - unparam
+  settings:
+    lll:
+      line-length: 120
+    revive:
+      rules:
+        - name: comment-spacings
+        - name: import-shadowing
+        - name: exported
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    generated: lax
+    rules:
+      # Tests spell out the same literal in many cases on purpose; a shared
+      # constant would only make the expected values harder to read.
+      - linters:
+          - goconst
+        path: _test\.go
+      # Terraform configurations inside acceptance tests are long lines of
+      # another language.
+      - linters:
+          - lll
+        path: _test\.go
+    paths:
+      - examples$
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  exclusions:
+    generated: lax
+    paths:
+      - examples$
