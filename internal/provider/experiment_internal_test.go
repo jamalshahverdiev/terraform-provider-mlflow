@@ -146,9 +146,12 @@ func TestArtifactLocationValidator(t *testing.T) {
 }
 
 // A value Terraform does not know yet, and no value, are not judged.
-func TestExperimentValidatorsLeaveUnknownAlone(t *testing.T) {
+func TestValidatorsLeaveUnknownAlone(t *testing.T) {
 	t.Parallel()
-	validators := map[string]validator.String{"tag key": tagKey{}, "artifact location": artifactLocation{}}
+	validators := map[string]validator.String{
+		"tag key": tagKey{}, "artifact location": artifactLocation{}, "model name": modelName{}, "alias": aliasName{},
+		"tag of a prompt": notPromptTag{},
+	}
 	for name, checked := range validators {
 		for _, value := range []types.String{types.StringNull(), types.StringUnknown()} {
 			var resp validator.StringResponse
@@ -367,7 +370,7 @@ func TestExperimentImportID(t *testing.T) {
 	if got := experimentImportID(capability.ServerInfo{}, experiment); got != "12" {
 		t.Errorf("without workspaces: %q, want 12", got)
 	}
-	if got := importCommand("team-a/12"); got != "terraform import mlflow_experiment.<name> team-a/12" {
+	if got := experimentKind.importCommand("team-a/12"); got != "terraform import mlflow_experiment.<name> team-a/12" {
 		t.Errorf("importCommand = %q", got)
 	}
 	// The provider runs under either CLI and is not told which.

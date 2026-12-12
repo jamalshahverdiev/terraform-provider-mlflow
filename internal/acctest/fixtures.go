@@ -38,6 +38,36 @@ func (target Target) User(t *testing.T) (username, password string) {
 	return username, password
 }
 
+// Member creates an account that is not an administrator and gives it the
+// role of a member in a workspace of the server, for the life of the test.
+// On a server with workspaces a user without a role can do nothing; a
+// member creates experiments and registered models in the workspace and
+// manages the ones it created. The workspace has to be one the server
+// created, as Workspace does: the default workspace comes without the role.
+func (target Target) Member(t *testing.T, workspace string) (username, password string) {
+	t.Helper()
+	admin := target.Client(t)
+	roles, err := admin.ListRoles(t.Context(), workspace)
+	if err != nil {
+		t.Fatalf("list the roles of the workspace %q on %q: %v", workspace, target.Server, err)
+	}
+	username, password = target.User(t)
+	for _, role := range roles {
+		if role.Name != client.MemberRole {
+			continue
+		}
+		// Gone with the user, or with the workspace, whichever the test
+		// removes first.
+		if err := admin.AssignRole(t.Context(), username, role.ID); err != nil {
+			t.Fatalf("give the user %q the role %q of the workspace %q: %v", username, role.Name, workspace, err)
+		}
+		return username, password
+	}
+	t.Fatalf("the workspace %q on %q has no role %q; its roles are %+v",
+		workspace, target.Server, client.MemberRole, roles)
+	return "", ""
+}
+
 // Workspace creates a workspace for the life of the test and returns its
 // name. Everything the test left in it is removed with it, for good: an
 // experiment that the provider destroyed is only marked as deleted, and
@@ -74,6 +104,53 @@ func (target Target) RemoveForGood(t *testing.T, experimentID string) {
 	command.Env = os.Environ()
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("remove the experiment %s of %q for good: %v\n%s", experimentID, target.Server, err, output)
+	}
+}
+
+// The environment of the test framework that StateRm reads: the CLI the
+// run drives, and where the framework keeps its working directories.
+const (
+	envCLIPath = "TF_ACC_TERRAFORM_PATH"
+	envTempDir = "TF_ACC_TEMP_DIR"
+)
+
+// StateRm takes a resource out of the Terraform state of the running test
+// with the `state rm` command of the CLI under test, as a user does whose
+// resource can no longer be read. The command asks the provider nothing.
+//
+// The test framework has no step for it: each of its steps plans, and a
+// plan reads the resource first; OpenTofu reads it even before it forgets
+// it for a `removed` block. So the command runs in the working directory
+// the framework made for this test, which is found by a text that only the
+// configuration of this test holds, such as a random name. The
+// configuration is the one of the last step that had one.
+func StateRm(t *testing.T, marker, address string) {
+	t.Helper()
+	base := os.Getenv(envTempDir)
+	if base == "" {
+		base = os.TempDir()
+	}
+	// The framework writes the configuration of a step into a directory
+	// of its own below one it makes for the process.
+	written, err := filepath.Glob(filepath.Join(base, "plugintest*", "work*", "*.tf"))
+	if err != nil {
+		t.Fatalf("look for the working directory of the test: %v", err)
+	}
+	var found []string
+	for _, file := range written {
+		content, err := os.ReadFile(file)
+		if err == nil && strings.Contains(string(content), marker) {
+			found = append(found, filepath.Dir(file))
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d working directories below %s hold a configuration with %q, want one: %v",
+			len(found), base, marker, found)
+	}
+	command := exec.CommandContext(t.Context(), os.Getenv(envCLIPath), "state", "rm", address)
+	command.Dir = found[0]
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("state rm %s: %v\n%s", address, err, output)
 	}
 }
 

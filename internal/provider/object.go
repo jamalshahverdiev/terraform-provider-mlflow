@@ -1,0 +1,96 @@
+package provider
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/client"
+)
+
+// kind is what a resource or data source manages, in the words the
+// sentences that are the same for all of them need.
+type kind struct {
+	// typeName is the type of the resource, as an import command names it.
+	typeName string
+	// noun names one object in a sentence, without an article.
+	noun string
+	// keeper and keepers name, with an article and in the plural, what
+	// lives in a workspace and has an owner under the basic-auth app: the
+	// object itself, or for an alias its registered model.
+	keeper, keepers string
+	// moved is what a sentence about a workspace says may have been moved
+	// out of it.
+	moved string
+}
+
+// The kinds of objects the provider manages.
+var (
+	experimentKind = kind{
+		typeName: "mlflow_experiment", noun: "experiment",
+		keeper: "an experiment", keepers: "experiments", moved: "the experiment",
+	}
+	registeredModelKind = kind{
+		typeName: "mlflow_registered_model", noun: "registered model",
+		keeper: "a registered model", keepers: "registered models", moved: "the registered model",
+	}
+	aliasKind = kind{
+		typeName: "mlflow_registered_model_alias", noun: "alias",
+		keeper: "a registered model", keepers: "registered models", moved: "its registered model",
+	}
+)
+
+// importCommand is the command that puts an existing object under a
+// resource of this kind. The provider is not told the address of the
+// resource it works on, so the command names the type and leaves the name
+// to the reader.
+func (k kind) importCommand(importID string) string {
+	return fmt.Sprintf("terraform import %s.<name> %s", k.typeName, importID)
+}
+
+// importCommandNote follows the command in every error that prints it. The
+// provider cannot tell which of the two CLIs runs it, so it names the
+// command of the other one too.
+const importCommandNote = "<name> is the name of this resource block. With OpenTofu the command is " +
+	"`tofu import`, with the same arguments."
+
+// taintedNote ends the error of a create that left its object on the server
+// and in the state.
+const taintedNote = "Terraform marks a resource whose creation ended with an error as tainted and plans to " +
+	"replace it; `terraform untaint` keeps it instead."
+
+// sentence ends a text with one period, so that what follows starts a new
+// sentence. A message of the server comes with a period of its own or
+// without one.
+func sentence(text string) string {
+	return strings.TrimSuffix(text, ".") + "."
+}
+
+// explain adds, to an error of the server, what a user of the provider
+// needs to know to act on it. The message of the server inside it has
+// already been cut by the client before any SQL statement. origin is where
+// the workspace of the request came from.
+//
+// A refusal says more about a resource that is in the state. On a server
+// with workspaces the basic-auth app refuses a user who is not an
+// administrator to read what does not exist, so a resource whose object is
+// gone fails every plan there, the refresh of a destroy included, and the
+// only way on is out of the state.
+func (k kind) explain(err error, origin workspaceOrigin) string {
+	switch {
+	case client.IsWorkspaceMissing(err):
+		return sentence(err.Error()) + "\n\n" + k.originText(origin)
+	case client.IsPermissionDenied(err):
+		text := sentence(err.Error()) + "\n\nThe server refuses this to the provider's user. Under MLflow's " +
+			"basic-auth app a user who is not an administrator can change only the " + k.keepers + " it created or " +
+			"was granted access to, and the app answers in the same words for " + k.keeper + " that no longer exists."
+		if origin == workspaceOfState {
+			text += " On a server with workspaces it also refuses such a user to read " + k.keeper + " that no " +
+				"longer exists. If " + k.moved + " is gone, the plans of this resource keep failing with this " +
+				"refusal: take the resource out of the state with `terraform state rm <address>`, and create or " +
+				"import it again."
+		}
+		return text
+	default:
+		return err.Error()
+	}
+}

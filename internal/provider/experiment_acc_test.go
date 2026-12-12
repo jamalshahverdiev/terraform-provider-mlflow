@@ -11,7 +11,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
-	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/acctest"
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/client"
 )
 
@@ -20,149 +19,15 @@ const (
 	experimentAddress = "mlflow_experiment.this"
 )
 
-// place is where a test of an experiment runs: a server, who the provider
-// is to it, and a workspace. The resource has to behave the same in all of
-// them, and each has a way of its own to go wrong: the auth app answers
-// in plain text, a user who is not an administrator owns only what it
-// created, and with workspaces every call has to name the right one.
-type place struct {
-	name   string
-	server acctest.Server
-	// nonAdmin runs the provider as a user who is not an administrator.
-	nonAdmin bool
-	// ownWorkspace puts the experiment in a workspace made for the test,
-	// named by the resource; otherwise it is in the default workspace,
-	// named by nobody.
-	ownWorkspace bool
-}
-
-// experimentPlaces returns every place an experiment can be managed in,
-// grouped by server. They all run side by side: a test that needs a server
-// to itself, as the one that removes an experiment for good does, names a
-// single place for it.
-func experimentPlaces() map[acctest.Server][]place {
-	return map[acctest.Server][]place{
-		acctest.Plain: {{name: "plain", server: acctest.Plain}},
-		acctest.Auth: {
-			{name: "admin", server: acctest.Auth},
-			{name: "non-admin", server: acctest.Auth, nonAdmin: true},
-		},
-		acctest.AuthWS: {
-			{name: "default-workspace", server: acctest.AuthWS},
-			{name: "own-workspace", server: acctest.AuthWS, ownWorkspace: true},
-		},
-	}
-}
-
-// everywhere runs a test in every place.
-func everywhere(t *testing.T, test func(t *testing.T, s site)) {
-	t.Helper()
-	inPlaces(t, experimentPlaces(), test)
-}
-
-// inPlaces runs a test in the places given, all of them in parallel.
-func inPlaces(t *testing.T, places map[acctest.Server][]place, test func(t *testing.T, s site)) {
-	t.Helper()
-	for server, onServer := range places {
-		t.Run(string(server), func(t *testing.T) {
-			// Decided before the test pauses to run in parallel, so that a
-			// lane without the server skips here and a lane with a broken
-			// one fails here.
-			target := acctest.Use(t, server)
-			t.Parallel()
-			for _, where := range onServer {
-				t.Run(where.name, func(t *testing.T) {
-					// What Terraform does to a server anyway: its writes
-					// arrive at the same moment.
-					t.Parallel()
-					test(t, where.open(t, target))
-				})
-			}
-		})
-	}
-}
-
-// site is a place made ready for one test.
-type site struct {
-	target acctest.Target
-	// provider is the provider block of the test's configuration.
-	provider string
-	// admin is the second client, as the administrator where the server
-	// has one, in no workspace.
-	admin *client.Client
-	// workspace is where the experiments of the test live. It is what the
-	// server has to report for them.
-	workspace string
-	// named says that the resource names the workspace itself.
-	named bool
-	// nonAdmin says that the provider is a user who is not an
-	// administrator, while the second client is one.
-	nonAdmin bool
-}
-
-func (p place) open(t *testing.T, target acctest.Target) site {
-	t.Helper()
-	s := site{
-		target:    target,
-		provider:  target.ProviderConfig(),
-		admin:     target.Client(t),
-		workspace: client.DefaultWorkspace,
-		nonAdmin:  p.nonAdmin,
-	}
-	if p.nonAdmin {
-		username, password := target.User(t)
-		s.provider = target.ProviderConfigAs(username, password)
-	}
-	if p.ownWorkspace {
-		s.workspace = target.Workspace(t)
-		s.named = true
-	}
-	return s
-}
-
-// in returns the second client for a workspace of the server. On a server
-// without workspaces there is nothing to choose.
-func (s site) in(workspace string) *client.Client {
-	if !s.target.Server.HasWorkspaces() {
-		return s.admin
-	}
-	return s.admin.InWorkspace(workspace)
-}
-
-// server is the second client where the experiments of the test live.
-func (s site) server() *client.Client {
-	return s.in(s.workspace)
-}
-
-// resourceBlock renders one mlflow_experiment resource.
-func resourceBlock(label string, lines ...string) string {
-	return fmt.Sprintf("resource %q %q {\n  %s\n}\n", experimentType, label, strings.Join(lines, "\n  "))
-}
-
-// lines returns the attributes of an experiment of this site: the name,
-// the workspace where the site names one, and what the test adds.
-func (s site) lines(name string, more ...string) []string {
-	all := []string{fmt.Sprintf("name = %q", name)}
-	if s.named {
-		all = append(all, fmt.Sprintf("workspace = %q", s.workspace))
-	}
-	return append(all, more...)
+// experimentBlock renders one mlflow_experiment resource.
+func experimentBlock(label string, lines ...string) string {
+	return block(experimentType, label, lines...)
 }
 
 // experiment is a configuration with the provider block and the one
 // experiment most tests manage.
 func (s site) experiment(name string, more ...string) string {
-	return s.provider + resourceBlock("this", s.lines(name, more...)...)
-}
-
-// importID returns the import ID of an experiment as the docs give it: the
-// id, with the workspace in front where the experiment is not in the one
-// the provider works in.
-func (s site) importID(id string) string {
-	if s.named {
-		return s.workspace + "/" + id
-	}
-	return id
+	return s.provider + experimentBlock("this", s.lines(name, more...)...)
 }
 
 // held is what a test expects the server to hold for an experiment.
@@ -255,48 +120,6 @@ func (c serverHolds) check(ctx context.Context, state *tfjson.State) error {
 		return fmt.Errorf("%s (experiment %s):\n  %s", c.address, id, strings.Join(problems, "\n  "))
 	}
 	return nil
-}
-
-// attributesOf returns the attributes of a resource of the root module.
-func attributesOf(state *tfjson.State, address string) (map[string]any, error) {
-	if state == nil || state.Values == nil || state.Values.RootModule == nil {
-		return nil, errors.New("the state is empty")
-	}
-	for _, resource := range state.Values.RootModule.Resources {
-		if resource.Address == address {
-			return resource.AttributeValues, nil
-		}
-	}
-	return nil, fmt.Errorf("the state has no %s", address)
-}
-
-// managed leaves out the tags of MLflow's namespace that the test does not
-// expect: the provider leaves them alone, and so does the comparison.
-func managed(onServer, expected map[string]string) map[string]string {
-	kept := map[string]string{}
-	for key, value := range onServer {
-		if _, wanted := expected[key]; wanted || !strings.HasPrefix(key, "mlflow.") {
-			kept[key] = value
-		}
-	}
-	return kept
-}
-
-func orEmpty(tags map[string]string) map[string]string {
-	if tags == nil {
-		return map[string]string{}
-	}
-	return tags
-}
-
-// stateTags reads the tags of a state, where no tags are null.
-func stateTags(value any) map[string]string {
-	tags := map[string]string{}
-	elements, _ := value.(map[string]any)
-	for key, element := range elements {
-		tags[key] = fmt.Sprint(element)
-	}
-	return tags
 }
 
 // rememberID is a state check that copies the id of a resource into a
@@ -428,12 +251,4 @@ func (s site) create(t *testing.T, name string) string {
 		}
 	})
 	return id
-}
-
-// do fails the test when something done behind Terraform's back fails.
-func do(t *testing.T, what string, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatalf("%s: %v", what, err)
-	}
 }

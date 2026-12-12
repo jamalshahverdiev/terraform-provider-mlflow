@@ -299,3 +299,29 @@ func TestChangelogHasAnUnreleasedSection(t *testing.T) {
 		t.Error("the Unreleased section lists nothing; a branch with changes says what changed")
 	}
 }
+
+// TestReadmeAndChangelogNameEveryResource: the README says what the
+// provider manages today, and the changelog what a release brings. A data
+// source or resource that neither names is one that users do not learn of.
+func TestReadmeAndChangelogNameEveryResource(t *testing.T) {
+	t.Parallel()
+	dataSources, resources := registered(t)
+	for _, path := range []string{"README.md", "CHANGELOG.md"} {
+		content := read(t, path)
+		for _, name := range slices.Concat(dataSources, resources) {
+			if !strings.Contains(content, "`"+name+"`") {
+				t.Errorf("%s does not name `%s`, which the provider registers", path, name)
+			}
+		}
+	}
+	// A data source and a resource of one name are two things, and the
+	// changelog has a line for each.
+	changelog := read(t, "CHANGELOG.md")
+	for kind, names := range map[string][]string{"Data source": dataSources, "Resource": resources} {
+		for _, name := range names {
+			if entry := "- " + kind + " `" + name + "`"; !strings.Contains(changelog, entry) {
+				t.Errorf("CHANGELOG.md has no entry that starts with %q", entry)
+			}
+		}
+	}
+}

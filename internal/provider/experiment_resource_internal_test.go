@@ -1491,10 +1491,17 @@ func TestExperimentPlan(t *testing.T) {
 			wantError: `workspace is set to "team-a", and the MLflow server at`,
 		},
 		{
-			name:      "the workspace of the state, named for a server without workspaces",
-			state:     probeState(nil),
-			config:    attributes{"name": probeName, "workspace": "default"},
-			wantError: `workspace is set to "default", and the MLflow server at`,
+			// What such a server reports and the state holds, and so what
+			// `terraform plan -generate-config-out` writes.
+			name:   "the workspace of the state, named for a server without workspaces: nothing to do",
+			state:  probeState(nil),
+			config: attributes{"name": probeName, "workspace": "default", "tags": map[string]string{"empty": "", "team": "a"}},
+			want:   probeState(nil),
+		},
+		{
+			name:   "a create with the default workspace named for a server without workspaces",
+			config: attributes{"name": probeName, "workspace": "default"},
+			want:   attributes{"workspace": "default"},
 		},
 		{
 			name: "a location for a server with workspaces", workspaces: true,
@@ -1771,6 +1778,16 @@ func TestExperimentDataSourceRead(t *testing.T) {
 			route:      getByNameRoute,
 			answer:     func(t *testing.T) answer { return ok(recorded(t, "experiment-get.json")) },
 			wantErrors: []string{"The server runs without workspaces", `workspace is set to "team-a"`},
+		},
+		{
+			// What workspace = mlflow_experiment.<name>.workspace is on
+			// such a server.
+			name:        "the default workspace named for a server without workspaces",
+			config:      attributes{"name": probeName, "workspace": "default"},
+			route:       getByNameRoute,
+			answer:      func(t *testing.T) answer { return ok(recorded(t, "experiment-get.json")) },
+			wantRequest: "experiments/get-by-name?experiment_name=probe-experiment",
+			wantState:   found,
 		},
 		{
 			name: "a refusal", config: attributes{"id": probeID}, route: getRoute, answer: forbidden,

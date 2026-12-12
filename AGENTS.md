@@ -10,7 +10,11 @@ first change; the tests named here fail when a step is forgotten.
 main.go                       plugin server
 internal/provider/            provider.go (schema, Configure, the address
                               registry.terraform.io/jamalshahverdiev/mlflow), config.go (provider block +
-                              environment), <name>_data_source.go, <name>_resource.go, their tests
+                              environment), <name>_data_source.go, <name>_resource.go, their tests;
+                              what the resources share: object.go (the kinds of objects and the
+                              sentences that are the same for all of them), workspace.go (the
+                              workspace of an object, in the plan, the state and an import ID),
+                              tags.go, validators.go
 internal/client/              the HTTP client: do.go (the one request path), errors.go, retry.go,
                               paginate.go, server.go (what the server is), one file per API area
 internal/client/testdata/     answers of real MLflow servers, byte for byte, replayed by the unit tests
@@ -62,7 +66,7 @@ here so that the failure is not a surprise.
 | the oldest supported Terraform or OpenTofu (`internal/capability`) | `hack/testacc.sh`, the matrix of `acceptance.yml`, README | `TestCLIFloorsAgree` |
 | the capability table | run `make docs` | `TestCompatibilityGuideMatchesTheTable` |
 | a provider attribute or its environment variable | its `MarkdownDescription` (name the variable), `EnvironmentVariables` in `config.go`, then `make docs` | `TestProviderDocsNameEveryAttributeAndEnvVar`, `TestEnvironmentVariables` |
-| add a data source or resource | `examples/data-sources/<name>/data-source.tf`, or `examples/resources/<name>/resource.tf` and `import.sh`; then `make docs`. The code lives in `internal/provider/<name>_data_source.go` or `<name>_resource.go`, and every operation starts with `data.server(ctx, capability.<Feature>)` | `TestEveryResourceHasExamplesAndImport`, `TestEverySchema`, `TestEveryOperationAsksWhatTheServerIs` |
+| add a data source or resource | `examples/data-sources/<name>/data-source.tf`, or `examples/resources/<name>/resource.tf` and `import.sh`; then `make docs`. The code lives in `internal/provider/<name>_data_source.go` or `<name>_resource.go`, and every operation starts with `data.server(ctx, capability.<Feature>)`. A resource gets its `kind` in `object.go`, and what it shares with the others (`workspaceAttribute`, `planWorkspace`, `importWorkspace`, `tagsAttribute`, `writeTags`) it takes from there and does not copy | `TestEveryResourceHasExamplesAndImport`, `TestEverySchema`, `TestEveryOperationAsksWhatTheServerIs` |
 | add a resource, or rename one of its acceptance tests | its row in `internal/acctest/proofs.go`: the test that holds each of the nine proofs | `TestEveryResourceHasTheNineProofs` |
 | a workflow | pin each action by commit hash with `# vX.Y.Z`, one `uses` to a line; keep `permissions: contents: read`, a timeout on each job, triggers on pull requests, main and schedules only; no secrets, no `continue-on-error`, no `|| true`, and no `if` beyond the ones the test lists | `TestActionsArePinnedByCommit`, `TestWorkflowsAreLeastPrivilegeAndBounded`, `TestWorkflowsCannotPassWithoutChecking` |
 | the acceptance matrix | every lane is one row under `include` with `mlflow`, `cli` and `cli-version`; the job passes all three on | `TestLanesRunWhatTheyDeclare`, `TestEveryTestedReleaseHasALane`, `TestCLIFloorsAgree` |
@@ -76,6 +80,8 @@ here so that the failure is not a surprise.
 | a Terraform or OpenTofu release named in the README, the changelog or the docs | it has to be one the acceptance matrix runs | `TestNothingNamesAnotherCLIRelease` |
 | an `MLFLOW_` variable named in the README, the changelog or the docs | it has to be one the provider reads | `TestDocsNameOnlyVariablesTheProviderReads` |
 | anything a user can see | a line under `## Unreleased` in `CHANGELOG.md` | `TestChangelogHasAnUnreleasedSection` |
+| add a data source or resource | its name in the README, and an entry in the changelog that starts with ``- Resource `<name>` `` or ``- Data source `<name>` `` | `TestReadmeAndChangelogNameEveryResource` |
+| add or remove a file of `internal/client/testdata` | its row in the README of that directory | `TestEveryRecordedAnswerIsListed` |
 | imports of `internal/client` or `internal/capability` | keep them free of the framework | `TestClientAndCapabilityStayFreeOfTheFramework` |
 
 ## Rules of the code
@@ -102,19 +108,60 @@ here so that the failure is not a surprise.
   cannot tell whether its own request made the object, and takes over
   nothing on a guess. A destroy that gets it from the delete reads the
   object before it says what became of it: no diagnostic states what the
-  server was not asked.
+  server was not asked. A destroy that the basic-auth app refuses reads the
+  object too: the 403 is also its answer for an object that is gone, which
+  the object is when the client sent the delete a second time after
+  MLflow's 503.
 - **A create never adopts.** A name that is taken is an error with the exact
   `terraform import` command for the holder, found by a lookup and never
   read out of the server's message. The provider is not told which CLI runs
   it, so the command is followed by the note that OpenTofu's is
-  `tofu import` (`importCommandNote`).
+  `tofu import` (`importCommandNote`). Where the API would overwrite
+  without a word, as it moves an alias that exists, the create asks first
+  whether there is something to overwrite, and refuses.
+- **An error can come after the write was applied.** Under the basic-auth
+  app a create and a rename of a registered model have a second step, the
+  permissions that name the model, and its failure is answered after the
+  model was stored or renamed: with MLflow's 503, which
+  `client.IsAmbiguousWrite` recognises, or with the error of the database
+  (`client.IsBadRequest`). For both the resource asks the server what it
+  holds before it reports, as for a lost answer.
+- **A rename is an update in place** where the API has one and a
+  replacement would lose data: a registered model keeps its versions. The
+  state gets the new name as soon as the server has it, also when a later
+  step of the same update fails: read under the old name, the object would
+  be gone and the next plan would create a second one.
+- **An attribute `id` is for an id the server gives.** A registered model
+  is known by its name, which can change, and an alias by the name of its
+  model and its own: neither resource has an `id`, which would be a copy of
+  other attributes. The import ID is built from those attributes, and
+  `ImportStateVerifyIdentifierAttribute` names one of them in the tests.
+- **A prompt is not a registered model to the provider.** MLflow keeps
+  prompts in the model registry, as registered models that carry the tag
+  `mlflow.prompt.is_prompt`, with whatever value
+  (`RegisteredModel.IsPrompt`). The provider never creates over one,
+  imports one, changes one or deletes one, and refuses the tag keys that
+  would make one. It neither creates nor imports an alias of one. The data
+  source reads one as what it is.
 - **The state after a create or an update is a read of the server**, never
   the plan. A create that succeeded and could not be read back still writes
-  the id to the state, with its error.
+  the id to the state, with its error. An alias has no id and its write
+  answers nothing: what the server confirmed is written as it was sent
+  (`pointAlias`). The same holds when the read was cut short by Ctrl-C.
 - **A Read drops a resource from the state for one reason only:**
-  `client.IsNotFound`, or an id that now belongs to another object (for an
-  experiment, another creation time). Never for a 403, a 404 page or a
-  missing workspace.
+  `client.IsNotFound`, or an id that now belongs to another object: for an
+  experiment an id with another creation time, for a registered model a
+  name with another creation timestamp, which the read says in a warning,
+  because the create that the plan then shows will find the name taken.
+  An alias is gone when its model is, when the model does not list it, and
+  when the version it points to answers `client.IsNotFound`: the two older
+  tested releases keep listing such an alias. It also leaves the state,
+  with a warning, when its model was created at another time than the state
+  says (`model_creation_timestamp`): an alias is known by the name of its
+  model and its own, and the alias of a model that took the name is
+  somebody else's. Update and Delete read the model first and neither move
+  nor delete such an alias. Never for a 403, a 404 page or a missing
+  workspace.
 - **The workspace of an object is kept in its state** and every call for the
   object goes there (`inWorkspace`), not to the workspace the provider is
   configured for at that moment. A change of either is a replacement in the
@@ -127,7 +174,25 @@ here so that the failure is not a surprise.
 - **An error about a workspace the server does not have says where the name
   came from** (`workspaceOrigin`): the resource, the data source, the import
   ID or the provider. Only for a resource that is in the state does it speak
-  of the state.
+  of the state. The sentence, like the one about a refusal of the basic-auth
+  app, is written once and names the object through its `kind`
+  (`kind.explain`).
+- **A refusal for a resource that is in the state names the way out of the
+  state.** On a server with workspaces the basic-auth app refuses a user who
+  is not an administrator to read what does not exist, so a resource whose
+  object is gone fails every plan there and never reads as gone. The
+  explanation of a 403 then names `terraform state rm`; for a create, an
+  import or a data source it does not. It names the command and no
+  `removed` block, which OpenTofu answers with the same refused read.
+- **An object whose answers do not name its workspace is in the workspace
+  the request went to** (`workspaceOf`): a registered model, unlike an
+  experiment, is returned without one. On a server without workspaces that
+  is `default`, as the server reports for an experiment.
+- **On a server without workspaces `workspace` may be `default` and nothing
+  else** (`withoutWorkspaces`). It is what the state shows there, so it is
+  what `terraform plan -generate-config-out` writes and what
+  `workspace = <resource>.workspace` evaluates to. It selects nothing: no
+  request carries the header.
 - **The plan of an object that does not exist yet does not need the
   server.** When the server does not answer, or a proxy answers for it
   (`client.IsPassing`), `ModifyPlan` warns and leaves open what only the
@@ -137,7 +202,15 @@ here so that the failure is not a surprise.
 - **A destroy that can lose data needs `force_destroy`.** A replacement is a
   destroy. What counts as data is named in the description of the attribute,
   and is asked for before anything is changed, so that a refusal leaves the
-  server as it was.
+  server as it was. For a registered model that is a version, read off the
+  model itself.
+- **A refusal of the server that the provider can name is named.** The
+  newest tested release does not rename or delete a registered model while
+  a role holds a permission on exactly its name, and says so as
+  `INVALID_PARAMETER_VALUE` (`client.IsInvalidParameter`). With the names
+  the validators let through, that is what such an answer to a rename or a
+  delete means under the auth app, and the diagnostic says what to remove
+  (`modelRefusal`).
 - **A destroy ends in one state or fails.** An experiment is left deleted
   under its tombstone name, also when somebody had deleted it before: it is
   then restored, renamed and deleted again. There is no destroy that
@@ -279,6 +352,87 @@ Experiments:
   not while `mlflow gc` worked on the same database from a process of its
   own.
 
+Registered models, versions and aliases:
+
+- A registered model has no id. Its name is its identity, it can be renamed
+  (`registered-models/rename`), and a rename keeps its versions, tags,
+  aliases and creation timestamp. Deleting it removes all of them for good;
+  a model created under the name afterwards starts at version 1 with a new
+  creation timestamp. The answers carry no workspace.
+- Every `DELETE` of the registry (a model, a tag, an alias, a version)
+  reads its parameters from a JSON body. In the query they are answered as
+  missing (400).
+- The name: one that is empty once Python has stripped the white space
+  around it is refused as missing, `/` and `:` as invalid, and `.` and
+  whatever starts with `..` as a name that changes when it is read as a
+  path. Everything else passes MLflow's own validation, at any length. The
+  column holds 256 characters, and the auth app writes the name into one of
+  255: on PostgreSQL a name of 256 is answered with `BAD_REQUEST` after the
+  model was stored, and a rename to such a name after the model was
+  renamed. The description and a tag value are stored up to 5000 characters
+  by PostgreSQL, on the oldest and the newest tested release alike; SQLite
+  stores what it is given.
+- `*` as a name is accepted without the auth app and by the two older
+  releases with it. The newest refuses it under the auth app, on create and
+  on rename, because a permission on `*` is one on every model.
+- An empty description is stored as none and comes back absent. `PATCH
+  registered-models/update` clears the description when the field is
+  empty, null or missing.
+- A name that is taken: `registered-models/create` answers
+  `RESOURCE_ALREADY_EXISTS` in MLflow's own words, and says "taken by a
+  prompt" when the holder carries the tag `mlflow.prompt.is_prompt`, with
+  any value. `registered-models/rename` answers the same code with the
+  error of the database and its statement. The search is narrower than the
+  create: it hides a model only when the tag is `true`.
+- Deleting a tag that is not there is a success, unlike for an experiment.
+  For a model that is not there it is a 404.
+- `registered-models/alias` (POST) moves an alias that exists without a
+  word. It answers a model that does not exist and a version that does not
+  exist in the same words, `Model Version (name=..., version=...) not
+  found`. Deleting an alias that is not there is a success; for a model
+  that is not there it is a 404. `GET registered-models/alias` answers a
+  missing alias with 400, so the provider reads the model instead.
+- An alias takes letters and digits of any script, `_` and `-`, up to 255
+  characters; a combining mark is neither. `latest` is refused in any case,
+  and `v` or `V` followed only by decimal digits, of any script too.
+- When the version an alias points to is deleted, the newest release
+  removes the alias. The two older ones keep it in the list of the model,
+  pointing at nothing; `model-versions/get` answers the version with
+  `RESOURCE_DOES_NOT_EXIST` on all three.
+- `latest_versions` of a model is not one version: it is the newest version
+  of each stage of the old stage workflow. Every version is in one stage,
+  so the highest of the list is the highest version of the model, and the
+  list is absent exactly when the model has none. A deleted version is not
+  in it.
+- `model-versions/create` accepts a source such as `s3://bucket/path/model`
+  without a run on every release and fetches nothing from it.
+- Under the auth app a user who is not an administrator may create
+  registered models and manage the ones it created; its rights follow a
+  rename. A write to the model of somebody else is a 403 in plain text,
+  and so is a write to a model that does not exist: after a rename,
+  deleting an alias under the old name is a 403 for such a user and a 404
+  for an administrator. `model-versions/get` for a model that does not
+  exist is a 404 on the two older releases and a 403 on the newest, for
+  such a user.
+- What such a user may read depends on workspaces. Without them every
+  model can be read, the one of somebody else too. With them the user
+  needs a role in the workspace, and a read of the model of somebody else,
+  of its versions, and of a model that does not exist is a 403, also for a
+  holder of the role `user`: the answer never says that a model is gone.
+- A workspace that the server creates gets two roles, `admin` and `user`;
+  the default workspace has none. `GET roles/list?workspace=<name>` lists
+  them, for an unknown workspace as an empty list, and `POST roles/assign`
+  gives one to a user. A holder of `user` creates experiments and
+  registered models in the workspace and manages the ones it created.
+- MLflow's 503 for a busy database can follow a delete that was applied. A
+  delete is sent again after it, and under the auth app the second one is
+  a 403 for a user who is not an administrator, because the model is gone.
+- On the newest release the auth app refuses to rename or delete a model
+  while a role holds a permission whose pattern is exactly the name of the
+  model, with `INVALID_PARAMETER_VALUE` and a message that names the role.
+  The two older releases rename and delete, and the permission keeps the
+  old name.
+
 ## Tests
 
 | Command | What it runs | Needs |
@@ -336,8 +490,30 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
   authentication, as the administrator, as a user who is not one
   (`target.User(t)`), in the default workspace and in a workspace of the
   test's own (`target.Workspace(t)`). The servers and the places of one
-  server all run side by side; a test that needs a server to itself names a
-  single place for it. Call `acctest.Use` before `t.Parallel`.
+  server all run side by side, and so do the tests that run in every place
+  (`everywhere` in `places_test.go`): they start when the tests that run
+  one after another are through. A test that needs a server to itself is
+  therefore not one of them, and names a single place. Call `acctest.Use`
+  before `t.Parallel`.
+- A user who is not an administrator on the server with workspaces is a
+  place of its own (`asMember` in `places_test.go`, with
+  `target.Member(t, workspace)`): the server refuses such a user to read
+  what is gone or belongs to somebody else, so the steps that end with "it
+  is gone" elsewhere end with a refusal there. A test whose steps go the
+  same way for a member runs there too (`everywhereAndAsMember`); what a
+  refusal leaves to do has tests of its own.
+- A resource that can no longer be read leaves the state of a test through
+  `acctest.StateRm`, which runs the `state rm` command of the CLI in the
+  working directory of the test. The framework has no step for it, and a
+  `removed` block is none: Terraform forgets the resource without reading
+  it, OpenTofu reads it first.
+- What a test creates behind Terraform's back for the provider to manage
+  belongs to the user the provider is (`site.asOwner`): a user who is not an
+  administrator may not change what the administrator created.
+- The servers with the auth app are what a run waits for: each has one
+  worker, which the tests keep busy. A step more in a test that runs in
+  every place is paid four times there. Put a second case into a test that
+  is already there, and leave out the step that proves nothing new.
 - Every resource owes nine proofs: create, an empty plan after apply and
   after a refresh, import with `ImportStateVerify` and an import that plans
   nothing, update in place, replacement, drift that is undone, an object

@@ -1,0 +1,18 @@
+{
+  "registered_model": {
+    "name": "probe-model",
+    "creation_timestamp": 1797035281759,
+    "last_updated_timestamp": 1797035281759,
+    "description": "A model for the probes.",
+    "tags": [
+      {
+        "key": "empty",
+        "value": ""
+      },
+      {
+        "key": "team",
+        "value": "a"
+      }
+    ]
+  }
+}

@@ -148,7 +148,10 @@ func TestEverySchema(t *testing.T) {
 		}
 		check("resource", metadata.TypeName, schema.Schema.MarkdownDescription, descriptions)
 	}
-	for _, registered := range []string{"data source mlflow_server", "data source mlflow_experiment", "resource mlflow_experiment"} {
+	for _, registered := range []string{
+		"data source mlflow_server", "data source mlflow_experiment", "resource mlflow_experiment",
+		"data source mlflow_registered_model", "resource mlflow_registered_model", "resource mlflow_registered_model_alias",
+	} {
 		if !names[registered] {
 			t.Errorf("the %s is not registered", registered)
 		}

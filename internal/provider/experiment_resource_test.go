@@ -22,13 +22,7 @@ import (
 
 // planned is a plan check: the plan does exactly this to the experiment.
 func planned(action plancheck.ResourceActionType) []plancheck.PlanCheck {
-	return []plancheck.PlanCheck{plancheck.ExpectResourceAction(experimentAddress, action)}
-}
-
-// preApply puts plan checks where a step checks the plan it is about to
-// apply.
-func preApply(checks []plancheck.PlanCheck) resource.ConfigPlanChecks {
-	return resource.ConfigPlanChecks{PreApply: checks}
+	return plans(experimentAddress, action)
 }
 
 var (
@@ -158,7 +152,7 @@ func TestAccExperimentResource_replace(t *testing.T) {
 		if s.target.Server.HasWorkspaces() {
 			other := s.target.Workspace(t)
 			inWorkspace := func(workspace string) string {
-				return s.provider + resourceBlock("this", fmt.Sprintf("name = %q", name), fmt.Sprintf("workspace = %q", workspace))
+				return s.provider + experimentBlock("this", fmt.Sprintf("name = %q", name), fmt.Sprintf("workspace = %q", workspace))
 			}
 			before, after = inWorkspace(s.workspace), inWorkspace(other)
 			first, second = held{name: name, workspace: s.workspace}, held{name: name, workspace: other}
@@ -481,16 +475,6 @@ func TestAccExperimentResource_nameConflict(t *testing.T) {
 	})
 }
 
-// printedImportID is the import ID the provider prints in an error: on a
-// server with workspaces always with the workspace, because the provider
-// cannot know which one the command will be run for.
-func (s site) printedImportID(id string) string {
-	if s.target.Server.HasWorkspaces() {
-		return s.workspace + "/" + id
-	}
-	return id
-}
-
 // An experiment that holds a run, a trace or a logged model is not
 // destroyed and not replaced, unless force_destroy says so. A run counts
 // when it is deleted too: it comes back with its experiment. A refusal
@@ -501,19 +485,19 @@ func TestAccExperimentResource_forceDestroy(t *testing.T) {
 			acctest.RandomName("experiment")
 		const runs, traces, models = "mlflow_experiment.runs", "mlflow_experiment.traces", "mlflow_experiment.models"
 		all := func(more ...string) string {
-			return s.provider + resourceBlock("runs", s.lines(withRun, more...)...) +
-				resourceBlock("traces", s.lines(withTrace, more...)...) +
-				resourceBlock("models", s.lines(withModel, more...)...)
+			return s.provider + experimentBlock("runs", s.lines(withRun, more...)...) +
+				experimentBlock("traces", s.lines(withTrace, more...)...) +
+				experimentBlock("models", s.lines(withModel, more...)...)
 		}
 		// A replacement takes the way of a destroy. What forces one
 		// depends on the server, as in the test of the replacement.
-		replacing := s.provider + resourceBlock("traces", s.lines(withTrace)...) +
-			resourceBlock("models", s.lines(withModel)...)
+		replacing := s.provider + experimentBlock("traces", s.lines(withTrace)...) +
+			experimentBlock("models", s.lines(withModel)...)
 		if s.target.Server.HasWorkspaces() {
-			replacing += resourceBlock("runs",
+			replacing += experimentBlock("runs",
 				fmt.Sprintf("name = %q", withRun), fmt.Sprintf("workspace = %q", s.target.Workspace(t)))
 		} else {
-			replacing += resourceBlock("runs", s.lines(withRun, `artifact_location = "s3://tfacc-bucket/elsewhere"`)...)
+			replacing += experimentBlock("runs", s.lines(withRun, `artifact_location = "s3://tfacc-bucket/elsewhere"`)...)
 		}
 		refused := func(name, kind string) string {
 			return acctest.ErrorPattern(fmt.Sprintf(
@@ -588,25 +572,6 @@ func TestAccExperimentResource_forceDestroy(t *testing.T) {
 			},
 		})
 	})
-}
-
-// inAnyOrder matches an output that holds every one of the patterns,
-// whichever comes first.
-func inAnyOrder(patterns ...string) *regexp.Regexp {
-	var orders []string
-	var arrange func(done, left []string)
-	arrange = func(done, left []string) {
-		if len(left) == 0 {
-			orders = append(orders, strings.Join(done, ".*"))
-			return
-		}
-		for i, next := range left {
-			rest := append(append([]string{}, left[:i]...), left[i+1:]...)
-			arrange(append(append([]string{}, done...), next), rest)
-		}
-	}
-	arrange(nil, patterns)
-	return regexp.MustCompile("(?s)" + strings.Join(orders, "|"))
 }
 
 // An experiment that was removed for good, as `mlflow gc` does on the
@@ -779,7 +744,7 @@ func TestAccExperimentResource_providerWorkspace(t *testing.T) {
 			TrackingURI: target.URL, Username: acctest.AdminUsername, Password: acctest.AdminPassword, Workspace: workspace,
 		}.String()
 	}
-	unnamed := resourceBlock("this", fmt.Sprintf("name = %q", name))
+	unnamed := experimentBlock("this", fmt.Sprintf("name = %q", name))
 	anotherExperiment := statecheck.CompareValue(compare.ValuesDiffer())
 	var firstID string
 
@@ -822,7 +787,7 @@ func TestAccExperimentResource_providerWorkspace(t *testing.T) {
 			{
 				// A resource that names its workspace does not care where
 				// the provider works.
-				Config: providerIn(first) + resourceBlock("this",
+				Config: providerIn(first) + experimentBlock("this",
 					fmt.Sprintf("name = %q", name), fmt.Sprintf("workspace = %q", second)),
 				ConfigPlanChecks: preApply([]plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}),
 				ConfigStateChecks: []statecheck.StateCheck{
@@ -851,8 +816,8 @@ func TestAccExperimentResource_refused(t *testing.T) {
 		},
 		{
 			name: "a workspace on a server with the auth app and without workspaces", server: acctest.Auth,
-			line:      `workspace = "default"`,
-			wantError: `workspace is set to "default", and the MLflow server at %s runs without workspaces.`,
+			line:      `workspace = "team-b"`,
+			wantError: `workspace is set to "team-b", and the MLflow server at %s runs without workspaces.`,
 		},
 		{
 			name: "an artifact location on a server with workspaces", server: acctest.AuthWS,
@@ -880,7 +845,7 @@ func TestAccExperimentResource_refused(t *testing.T) {
 				wantError = fmt.Sprintf(wantError, target.URL)
 			}
 			step := resource.TestStep{
-				Config:      target.ProviderConfig() + resourceBlock("this", fmt.Sprintf("name = %q", name), tc.line),
+				Config:      target.ProviderConfig() + experimentBlock("this", fmt.Sprintf("name = %q", name), tc.line),
 				ExpectError: acctest.ErrorPattern(wantError),
 			}
 			if tc.importID != "" {
@@ -932,14 +897,6 @@ func TestAccExperimentResource_serverStartedByTheApply(t *testing.T) {
 			})
 		})
 	}
-}
-
-// planCheck is a plan check that only does something, at the point of a
-// step where plan checks run.
-type planCheck func()
-
-func (do planCheck) CheckPlan(context.Context, plancheck.CheckPlanRequest, *plancheck.CheckPlanResponse) {
-	do()
 }
 
 // A user who is not an administrator can read and import the experiment of

@@ -1,0 +1,14 @@
+{
+  "model_version": {
+    "name": "probe-model",
+    "version": "1",
+    "creation_timestamp": 1797035282238,
+    "last_updated_timestamp": 1797035282238,
+    "current_stage": "None",
+    "description": "",
+    "source": "s3://bucket/path/model",
+    "run_id": "",
+    "status": "READY",
+    "run_link": ""
+  }
+}

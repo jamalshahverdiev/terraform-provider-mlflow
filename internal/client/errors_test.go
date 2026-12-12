@@ -20,6 +20,7 @@ const (
 	classAlreadyExists    class = "already exists"
 	classInvalidState     class = "invalid state"
 	classBadRequest       class = "bad request"
+	classInvalidParameter class = "invalid parameter"
 	classFeatureDisabled  class = "feature disabled"
 	classUnauthenticated  class = "unauthenticated"
 	classPermissionDenied class = "permission denied"
@@ -41,6 +42,7 @@ func classesOf(err error) []class {
 		{IsAlreadyExists, classAlreadyExists},
 		{IsInvalidState, classInvalidState},
 		{IsBadRequest, classBadRequest},
+		{IsInvalidParameter, classInvalidParameter},
 		{IsFeatureDisabled, classFeatureDisabled},
 		{IsUnauthenticated, classUnauthenticated},
 		{IsPermissionDenied, classPermissionDenied},
@@ -133,9 +135,32 @@ func TestErrorClassification(t *testing.T) {
 		},
 		{
 			name: "bad parameter", status: 400, body: "bad-parameter.json",
-			wantClasses: []class{classNone}, wantCode: "INVALID_PARAMETER_VALUE",
+			wantClasses: []class{classInvalidParameter}, wantCode: "INVALID_PARAMETER_VALUE",
 			wantError: "GET /api/2.0/mlflow/thing: HTTP 400 INVALID_PARAMETER_VALUE: Invalid experiment ID 'abc'. " +
 				"Experiment ID must be a valid integer.",
+		},
+		{
+			// The refusal of the auth app to rename a model that a role's
+			// permission names: a rule of the server, under the code of a
+			// value that is not valid.
+			name: "a rename that a permission of a role stands against", method: "POST", status: 400,
+			body:        "registered-model-rename-granted.json",
+			wantClasses: []class{classInvalidParameter}, wantCode: "INVALID_PARAMETER_VALUE",
+			wantError: "POST /api/2.0/mlflow/thing: HTTP 400 INVALID_PARAMETER_VALUE: Cannot rename 'probe-held' to " +
+				"'probe-held-2' because role grants reference these names by exact name (role 'probe-readers-4353' " +
+				"has READ on registered_model 'probe-held'). Renaming would change which model or prompt those grants " +
+				"apply to. An admin must update or remove these role grants before the rename.",
+		},
+		{
+			// The message ends with the statement and the name of the
+			// model that was to be renamed; the client cuts it there.
+			name: "a model rename onto a taken name", method: "POST", status: 400,
+			body:        "registered-model-rename-taken.json",
+			wantClasses: []class{classAlreadyExists}, wantCode: "RESOURCE_ALREADY_EXISTS",
+			wantError: "POST /api/2.0/mlflow/thing: HTTP 400 RESOURCE_ALREADY_EXISTS: Registered Model " +
+				"(name=probe-model) already exists. Error: (raised as a result of Query-invoked autoflush; consider " +
+				"using a session.no_autoflush block if this flush is occurring prematurely)\n(sqlite3.IntegrityError) " +
+				"UNIQUE constraint failed: registered_models.workspace, registered_models.name",
 		},
 		{
 			name: "invalid state is a 500", status: 500, body: "invalid-state.json",

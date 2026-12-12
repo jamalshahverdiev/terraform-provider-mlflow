@@ -2,50 +2,15 @@ package provider
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/capability"
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/client"
 )
-
-// systemTagPrefix starts the keys MLflow and its UI write themselves, such
-// as mlflow.note.content for the description shown in the UI.
-const systemTagPrefix = "mlflow."
-
-// managedTags picks, from the tags an experiment has on the server, the
-// ones Terraform answers for: every tag outside the "mlflow." namespace,
-// and inside it only the keys the configuration declares. The server and
-// its UI write tags of that namespace on their own, and those must neither
-// show as drift nor be removed.
-//
-// declared is what the configuration or the last state holds. It also
-// decides between null and an empty map when no tag is left, so that
-// `tags = {}` and no tags attribute both read back as they were written.
-func managedTags(ctx context.Context, onServer map[string]string, declared types.Map) (types.Map, diag.Diagnostics) {
-	known := map[string]string{}
-	var diags diag.Diagnostics
-	if !declared.IsNull() && !declared.IsUnknown() {
-		diags.Append(declared.ElementsAs(ctx, &known, false)...)
-	}
-	managed := map[string]string{}
-	for key, value := range onServer {
-		if _, isDeclared := known[key]; isDeclared || !strings.HasPrefix(key, systemTagPrefix) {
-			managed[key] = value
-		}
-	}
-	if len(managed) == 0 && (declared.IsNull() || declared.IsUnknown()) {
-		return types.MapNull(types.StringType), diags
-	}
-	value, mapDiags := types.MapValueFrom(ctx, types.StringType, managed)
-	diags.Append(mapDiags...)
-	return value, diags
-}
 
 // tombstoneSuffix is what the name of an experiment ends with once the
 // provider has deleted it.
@@ -75,26 +40,6 @@ func isTombstone(name, id string) bool {
 	return strings.HasSuffix(name, tombstoneSuffix+id)
 }
 
-// inWorkspace returns the client for the workspace an object lives in. On a
-// server without workspaces there is nothing to select, and the header
-// that selects one would fail every request. A workspace that is not known
-// leaves the choice to the provider's configuration.
-func inWorkspace(mlflow *client.Client, info capability.ServerInfo, workspace types.String) *client.Client {
-	if !info.WorkspacesEnabled || workspace.IsNull() || workspace.IsUnknown() {
-		return mlflow
-	}
-	return mlflow.InWorkspace(workspace.ValueString())
-}
-
-// effectiveWorkspace is the workspace the provider's own configuration
-// selects on a server with workspaces.
-func effectiveWorkspace(mlflow *client.Client) string {
-	if workspace := mlflow.Workspace(); workspace != "" {
-		return workspace
-	}
-	return client.DefaultWorkspace
-}
-
 // experimentImportID is the id `terraform import` takes for an experiment:
 // with the workspace in front on a server that has workspaces, so that the
 // command works whatever workspace the provider is configured for.
@@ -103,68 +48,6 @@ func experimentImportID(info capability.ServerInfo, experiment client.Experiment
 		return experiment.Workspace + "/" + experiment.ID
 	}
 	return experiment.ID
-}
-
-// importCommand is the command that puts an existing experiment under this
-// resource. The provider is not told the address of the resource it works
-// on, so the command names the type and leaves the name to the reader.
-func importCommand(importID string) string {
-	return fmt.Sprintf("terraform import mlflow_experiment.<name> %s", importID)
-}
-
-// importCommandNote follows the command in every error that prints it. The
-// provider cannot tell which of the two CLIs runs it, so it names the
-// command of the other one too.
-const importCommandNote = "<name> is the name of this resource block. With OpenTofu the command is " +
-	"`tofu import`, with the same arguments."
-
-// workspaceOrigin is what an error about a workspace the server does not
-// have says after the error itself: where the name of that workspace came
-// from, and so what there is to correct.
-type workspaceOrigin string
-
-const (
-	// workspaceOfState is for a resource that is in the state: it is read,
-	// changed and destroyed in the workspace the state keeps for it.
-	workspaceOfState workspaceOrigin = "The experiment is kept in the Terraform state. If the workspace was " +
-		"renamed or deleted, or the experiment was moved to another one, remove the resource from the state " +
-		"with `terraform state rm` and import it from where it is now."
-	workspaceOfResource workspaceOrigin = "The workspace is the one the workspace attribute of this resource " +
-		"names. Correct the name, or create the workspace first."
-	workspaceOfDataSource workspaceOrigin = "The workspace is the one the workspace attribute of this data " +
-		"source names. Correct the name."
-	workspaceOfImportID workspaceOrigin = "The workspace is the one the import ID names, in front of the " +
-		"slash. Correct the name."
-	workspaceOfProvider workspaceOrigin = "The workspace is the one of the provider configuration: its " +
-		"workspace attribute, or the MLFLOW_WORKSPACE environment variable. Correct the name, or create the " +
-		"workspace first."
-)
-
-// namedOrProvider is the origin of the workspace of a request that is not
-// about a resource in the state: the object's own setting when it has one,
-// the provider's otherwise.
-func namedOrProvider(own types.String, named workspaceOrigin) workspaceOrigin {
-	if isSet(own) {
-		return named
-	}
-	return workspaceOfProvider
-}
-
-// explain adds, to an error of the server, what a user of the provider
-// needs to know to act on it. The message of the server inside it has
-// already been cut by the client before any SQL statement. origin is where
-// the workspace of the request came from.
-func explain(err error, origin workspaceOrigin) string {
-	switch {
-	case client.IsWorkspaceMissing(err):
-		return err.Error() + ".\n\n" + string(origin)
-	case client.IsPermissionDenied(err):
-		return err.Error() + ".\n\nThe server refuses this to the provider's user. Under MLflow's basic-auth " +
-			"app a user who is not an administrator can change only the experiments it created or was granted " +
-			"access to, and the app answers in the same words for an experiment that no longer exists."
-	default:
-		return err.Error()
-	}
 }
 
 // plansActive is the plan modifier of lifecycle_stage: the stage an

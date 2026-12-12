@@ -17,6 +17,7 @@ const (
 	codeAlreadyExists          = "RESOURCE_ALREADY_EXISTS"
 	codeInvalidState           = "INVALID_STATE"
 	codeBadRequest             = "BAD_REQUEST"
+	codeInvalidParameter       = "INVALID_PARAMETER_VALUE"
 	codePermissionDenied       = "PERMISSION_DENIED"
 	codeFeatureDisabled        = "FEATURE_DISABLED"
 	codeTemporarilyUnavailable = "TEMPORARILY_UNAVAILABLE"
@@ -231,6 +232,15 @@ func IsInvalidState(err error) bool {
 // for example by looking the name up.
 func IsBadRequest(err error) bool {
 	return hasCode(err, codeBadRequest)
+}
+
+// IsInvalidParameter reports that MLflow refuses the request for what it
+// asks: a value that breaks one of its rules, or a change that something
+// else on the server stands against. Under the basic-auth app that is the
+// answer to the rename or the delete of a registered model while a role
+// holds a permission on exactly its name.
+func IsInvalidParameter(err error) bool {
+	return hasCode(err, codeInvalidParameter)
 }
 
 // IsFeatureDisabled reports that the server runs without the feature the

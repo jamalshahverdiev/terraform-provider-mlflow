@@ -125,7 +125,8 @@ A configuration may start the MLflow server and create experiments on it in
 one apply. When the server does not answer while the plan is made, the plan of
 an experiment that is yet to be created goes on with a warning, and shows
 `workspace` as known after apply. What the server refuses of the
-configuration, such as `workspace` on a server without workspaces, is then
+configuration, such as a `workspace` other than `default` on a server without
+workspaces, is then
 reported during the apply, before the experiment is created. An experiment
 that is already in the state needs its server for every plan.
 

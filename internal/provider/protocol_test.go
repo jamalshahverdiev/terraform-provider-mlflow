@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"maps"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
@@ -33,6 +35,10 @@ func recorded(t *testing.T, name string) string {
 type answer struct {
 	status int
 	body   string
+	// interrupted makes it an answer that never arrives: the server calls
+	// the interrupt of the script, which is how a test presses Ctrl-C at
+	// this request, and waits until the provider has hung up.
+	interrupted bool
 }
 
 // ok is an answer with the status of a success.
@@ -50,6 +56,15 @@ type scripted struct {
 	// version is the release the server reports; the newest tested one
 	// when empty.
 	version string
+	// auth makes the server one that runs the basic-auth app, with the
+	// provider as its administrator.
+	auth bool
+	// storeType is the kind of store the server reports; a database when
+	// empty.
+	storeType string
+	// interrupt cancels the operation of the provider that is under way.
+	// The server calls it for an answer that is marked as interrupted.
+	interrupt func()
 
 	mu      sync.Mutex
 	answers map[string][]answer
@@ -74,6 +89,15 @@ func (s *scripted) start() string {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		chosen := s.next(r, string(body))
+		if chosen.interrupted {
+			s.interrupt()
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+				s.t.Error("the provider did not give up a request after its operation was interrupted")
+			}
+			return
+		}
 		if strings.HasPrefix(chosen.body, "{") {
 			w.Header().Set("Content-Type", "application/json")
 		} else {
@@ -105,8 +129,15 @@ func (s *scripted) next(r *http.Request, body string) answer {
 		}
 		return ok("3.18.1")
 	case "GET /api/3.0/mlflow/server-info":
-		return ok(fmt.Sprintf(`{"store_type":"SqlStore","workspaces_enabled":%t}`, s.workspaces))
+		storeType := s.storeType
+		if storeType == "" {
+			storeType = "SqlStore"
+		}
+		return ok(fmt.Sprintf(`{"store_type":%q,"workspaces_enabled":%t}`, storeType, s.workspaces))
 	case "GET /api/2.0/mlflow/users/current":
+		if s.auth {
+			return ok(recorded(s.t, "users-current.json"))
+		}
 		return answer{status: http.StatusNotFound, body: recorded(s.t, "missing-route.html")}
 	}
 	// Only what the provider sends after it knows the server is written
@@ -164,8 +195,8 @@ func (s *scripted) configured(more map[string]any) *protocol {
 }
 
 // attributes is an object of a schema as Go values: string, bool, int64,
-// map[string]string, nil for null and unknown{} for a value that is not
-// known yet.
+// map[string]string, map[string]int64 for a map of numbers, nil for null
+// and unknown{} for a value that is not known yet.
 type attributes map[string]any
 
 // encode builds the value Terraform sends; nil stands for no object at
@@ -227,6 +258,16 @@ func goValue(t *testing.T, value tftypes.Value) any {
 		must(t, value.As(&out))
 		number, _ := out.Int64()
 		return number
+	case value.Type().Equal(tftypes.Map{ElementType: tftypes.Number}):
+		var elements map[string]tftypes.Value
+		must(t, value.As(&elements))
+		out := map[string]int64{}
+		for key, element := range elements {
+			var number big.Float
+			must(t, element.As(&number))
+			out[key], _ = number.Int64()
+		}
+		return out
 	default:
 		var elements map[string]tftypes.Value
 		must(t, value.As(&elements))
@@ -297,12 +338,22 @@ func (p *protocol) plan(typeName string, prior, config attributes) (planned, []*
 // It returns the new state, nil when the provider returned none.
 func (p *protocol) apply(typeName string, prior, config attributes) (attributes, []*tfprotov6.Diagnostic) {
 	p.t.Helper()
+	return p.applyUntil(p.t.Context(), typeName, prior, config)
+}
+
+// applyUntil is apply for an operation that the test may interrupt: the
+// apply runs under the context given, as an apply of Terraform runs until
+// somebody presses Ctrl-C.
+func (p *protocol) applyUntil(
+	ctx context.Context, typeName string, prior, config attributes,
+) (attributes, []*tfprotov6.Diagnostic) {
+	p.t.Helper()
 	schema := p.schema.ResourceSchemas[typeName]
 	plan, diagnostics := p.plan(typeName, prior, config)
 	if hasError(diagnostics) {
 		return nil, diagnostics
 	}
-	resp, err := p.server.ApplyResourceChange(p.t.Context(), &tfprotov6.ApplyResourceChangeRequest{
+	resp, err := p.server.ApplyResourceChange(ctx, &tfprotov6.ApplyResourceChangeRequest{
 		TypeName:     typeName,
 		PriorState:   p.encode(schema, prior),
 		PlannedState: plan.raw,

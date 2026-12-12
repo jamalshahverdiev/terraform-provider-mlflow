@@ -3,11 +3,8 @@ package provider
 import (
 	"context"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 
-	"github.com/hashicorp/terraform-plugin-framework-validators/mapvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -107,27 +104,16 @@ func (r *experimentResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
-			attrTags: schema.MapAttribute{
-				ElementType: types.StringType,
-				Optional:    true,
-				MarkdownDescription: fmt.Sprintf("Tags of the experiment. Terraform manages every tag whose key "+
-					"does not start with `mlflow.`: a tag of that kind that is added on the server shows as "+
-					"drift and is removed. Keys that start with `mlflow.` belong to MLflow and its UI, for "+
-					"example `mlflow.note.content`, the description shown in the UI: such a tag is managed only "+
-					"when it is in the configuration, and is otherwise left alone and not shown. After an "+
-					"import, a `mlflow.` tag of the configuration is therefore planned as an addition once. "+
-					"Keys have 1 to %d characters, of letters, digits and `_-. :/`; values at most %d "+
-					"characters, the limit of the oldest supported MLflow release. An empty value is kept; a "+
-					"value that is null is an error, because MLflow has no tag without a value.",
-					maxTagKeyLength, maxTagValueLength),
-				Validators: []validator.Map{
-					// A null element passes the validators of the values, and
-					// the apply would fail on it with an error of the framework.
-					mapvalidator.NoNullValues(),
-					mapvalidator.KeysAre(tagKey{}),
-					mapvalidator.ValueStringsAre(stringvalidator.UTF8LengthAtMost(maxTagValueLength)),
-				},
-			},
+			attrTags: tagsAttribute(fmt.Sprintf("Tags of the experiment. Terraform manages every tag whose key "+
+				"does not start with `mlflow.`: a tag of that kind that is added on the server shows as "+
+				"drift and is removed. Keys that start with `mlflow.` belong to MLflow and its UI, for "+
+				"example `mlflow.note.content`, the description shown in the UI: such a tag is managed only "+
+				"when it is in the configuration, and is otherwise left alone and not shown. After an "+
+				"import, a `mlflow.` tag of the configuration is therefore planned as an addition once. "+
+				"Keys have 1 to %d characters, of letters, digits and `_-. :/`; values at most %d "+
+				"characters, the limit of the oldest supported MLflow release. An empty value is kept; a "+
+				"value that is null is an error, because MLflow has no tag without a value.",
+				maxTagKeyLength, maxTagValueLength)),
 			attrForceDestroy: schema.BoolAttribute{
 				Optional: true,
 				Computed: true,
@@ -139,23 +125,14 @@ func (r *experimentResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					"is removed with it by `mlflow gc` whatever this says. The value is read from the state when " +
 					"the experiment is destroyed, so set it to `true` and apply before the destroy.",
 			},
-			attrWorkspace: schema.StringAttribute{
-				Optional: true,
-				Computed: true,
-				MarkdownDescription: "Workspace the experiment lives in, on a server that runs with workspaces. " +
-					"Unset, it is the workspace of the provider configuration, or the server's `default` " +
-					"workspace. The state keeps the workspace, and the experiment is always read and changed " +
-					"there, whatever the provider is configured for at that moment. An experiment cannot move: " +
-					"**a change of this attribute, or of the provider's workspace while this attribute is " +
-					"unset, replaces the experiment**, which destroys it in the old workspace as described " +
-					"above and creates an empty one in the new. Setting the attribute for a server without " +
-					"workspaces is an error; there it shows what the server reports, `default`.",
-				Validators: []validator.String{stringvalidator.LengthAtLeast(1)},
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
-					stringplanmodifier.RequiresReplace(),
-				},
-			},
+			attrWorkspace: workspaceAttribute("Workspace the experiment lives in, on a server that runs with workspaces. " +
+				"Unset, it is the workspace of the provider configuration, or the server's `default` " +
+				"workspace. The state keeps the workspace, and the experiment is always read and changed " +
+				"there, whatever the provider is configured for at that moment. An experiment cannot move: " +
+				"**a change of this attribute, or of the provider's workspace while this attribute is " +
+				"unset, replaces the experiment**, which destroys it in the old workspace as described " +
+				"above and creates an empty one in the new. A server without workspaces shows what it " +
+				"reports, `default`, and any other value is an error there."),
 			attrLifecycleStage: schema.StringAttribute{
 				Computed: true,
 				MarkdownDescription: "`active`, or `deleted` when the experiment was deleted on the server and " +
@@ -187,9 +164,7 @@ func (r *experimentResource) Configure(
 func (r *experimentResource) ModifyPlan(
 	ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse,
 ) {
-	if req.Plan.Raw.IsNull() || !r.data.configured() {
-		// A destroy plans nothing. Without a client the provider block
-		// waits for values of this apply, and the workspace stays open.
+	if req.Plan.Raw.IsNull() {
 		return
 	}
 	var config experimentModel
@@ -197,77 +172,17 @@ func (r *experimentResource) ModifyPlan(
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if req.State.Raw.IsNull() {
-		// An experiment that is yet to be created may belong to a server
-		// that the same apply starts. Terraform plans it once more during
-		// the apply, right before the create, and everything below is
-		// settled then.
-		if err := r.data.unanswered(ctx); err != nil {
-			resp.Diagnostics.AddWarning("The MLflow server does not answer yet",
-				fmt.Sprintf("%s.\n\nThe plan goes on without the server, which may be one that this apply starts: "+
-					"the workspace of the experiment is known after the apply, and what the server refuses of "+
-					"this configuration is reported when the experiment is created.", err))
-			return
-		}
-	}
-	mlflow, info, diags := r.data.server(ctx, capability.Tracking)
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	if !info.WorkspacesEnabled {
-		if isSet(config.Workspace) {
-			resp.Diagnostics.AddAttributeError(path.Root(attrWorkspace), "The server runs without workspaces",
-				fmt.Sprintf("workspace is set to %q, and the MLflow server at %s runs without workspaces. Remove "+
-					"the attribute, or start the server with --enable-workspaces.",
-					config.Workspace.ValueString(), mlflow.TrackingURI()))
-		}
-		return
-	}
-	if isSet(config.ArtifactLocation) {
-		resp.Diagnostics.AddAttributeError(path.Root(attrArtifactLocation),
-			"The server chooses the artifact location",
-			fmt.Sprintf("The MLflow server at %s runs with workspaces. It then stores the artifacts of every "+
-				"experiment under the artifact root of its workspace and refuses an artifact_location of the "+
-				"experiment's own. Remove the attribute.", mlflow.TrackingURI()))
-	}
-	if !config.Workspace.IsNull() {
-		return
-	}
-	// Nothing in the configuration: the experiment belongs where the
-	// provider works. When the state says otherwise, the provider was
-	// pointed at another workspace since the experiment was created. The
-	// experiment is still where it was, so that is a replacement, shown in
-	// the plan, and never a reason to look for it in the new workspace,
-	// find nothing and call it gone.
-	effective := types.StringValue(effectiveWorkspace(mlflow))
-	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(attrWorkspace), effective)...)
-	if req.State.Raw.IsNull() {
-		return
-	}
-	var kept types.String
-	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root(attrWorkspace), &kept)...)
-	if kept.IsNull() || kept.Equal(effective) {
-		return
-	}
-	resp.RequiresReplace = append(resp.RequiresReplace, path.Root(attrWorkspace))
-	// A replacement destroys the experiment where it is and creates one
-	// where the provider works now. Nobody wrote this one into the
-	// resource: it follows from the provider's workspace alone, for every
-	// experiment that names none. A workspace the server does not have is
-	// then a misspelt one, and the apply would destroy them all and create
-	// nothing. A workspace that the resource names itself is not asked
-	// for: it may be one that the same apply creates.
-	if client.IsWorkspaceMissing(mlflow.PingWorkspace(ctx)) {
-		resp.Diagnostics.AddError("The workspace of the provider does not exist",
-			fmt.Sprintf("The provider is configured for the workspace %q, which the MLflow server at %s does not "+
-				"have. This experiment lives in the workspace %q and names none in its configuration, so the "+
-				"plan would replace it: destroy it where it is, and fail to create it in a workspace that does "+
-				"not exist.\n\nCorrect the workspace of the provider, which is its workspace attribute or the "+
-				"MLFLOW_WORKSPACE environment variable. To keep the experiment where it is whatever the "+
-				"provider works in, set workspace = %q on the resource.",
-				effective.ValueString(), mlflow.TrackingURI(), kept.ValueString(), kept.ValueString()))
-	}
+	planWorkspace(ctx, r.data, experimentKind, capability.Tracking, req, resp, config.Workspace,
+		func(mlflow *client.Client) {
+			if !isSet(config.ArtifactLocation) {
+				return
+			}
+			resp.Diagnostics.AddAttributeError(path.Root(attrArtifactLocation),
+				"The server chooses the artifact location",
+				fmt.Sprintf("The MLflow server at %s runs with workspaces. It then stores the artifacts of every "+
+					"experiment under the artifact root of its workspace and refuses an artifact_location of the "+
+					"experiment's own. Remove the attribute.", mlflow.TrackingURI()))
+		})
 }
 
 func (r *experimentResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -304,7 +219,7 @@ func (r *experimentResource) Create(ctx context.Context, req resource.CreateRequ
 			fmt.Sprintf("The experiment %q was created with the id %s, and reading it back failed: %s\n\n"+
 				"It is in the Terraform state. Terraform marks a resource whose creation ended with an error "+
 				"as tainted and plans to replace it; `terraform untaint` keeps it instead.",
-				name, id, explain(err, origin)))
+				name, id, experimentKind.explain(err, origin)))
 		return
 	}
 	state, diags := experimentState(ctx, experiment, plan.Tags, plan.ForceDestroy)
@@ -351,7 +266,7 @@ func createFailure(
 	const summary = "Cannot create the experiment"
 	taken, ambiguous := client.IsAlreadyExists(cause), client.IsAmbiguousWrite(cause)
 	if !taken && !ambiguous {
-		return diag.NewErrorDiagnostic(summary, explain(cause, origin))
+		return diag.NewErrorDiagnostic(summary, experimentKind.explain(cause, origin))
 	}
 	holder, err := scoped.GetExperimentByName(ctx, name)
 	switch {
@@ -365,12 +280,12 @@ func createFailure(
 	case err != nil && taken:
 		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("The server answered that an experiment named %q "+
 			"already exists. The provider then looked for it, to say how to import it, and that failed: %s",
-			name, explain(err, origin)))
+			name, experimentKind.explain(err, origin)))
 	case err != nil:
 		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("%s\n\nThe provider then looked for the experiment "+
-			"that holds the name %q, and that failed too: %s", explain(cause, origin), name, err))
+			"that holds the name %q, and that failed too: %s", experimentKind.explain(cause, origin), name, err))
 	}
-	command := importCommand(experimentImportID(info, holder))
+	command := experimentKind.importCommand(experimentImportID(info, holder))
 	deleted := holder.LifecycleStage == client.StageDeleted
 	switch {
 	case ambiguous:
@@ -430,7 +345,7 @@ func (r *experimentResource) Read(ctx context.Context, req resource.ReadRequest,
 		resp.State.RemoveResource(ctx)
 		return
 	case err != nil:
-		resp.Diagnostics.AddError("Cannot read the experiment", explain(err, origin))
+		resp.Diagnostics.AddError("Cannot read the experiment", experimentKind.explain(err, origin))
 		return
 	}
 	if isAnotherExperiment(state, experiment) {
@@ -475,15 +390,6 @@ func experimentState(
 	}, diags
 }
 
-// tagsOf reads a map of tags; one that is null has none.
-func tagsOf(ctx context.Context, value types.Map, diags *diag.Diagnostics) map[string]string {
-	tags := map[string]string{}
-	if !value.IsNull() && !value.IsUnknown() {
-		diags.Append(value.ElementsAs(ctx, &tags, false)...)
-	}
-	return tags
-}
-
 func (r *experimentResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan, state experimentModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -513,7 +419,7 @@ func (r *experimentResource) Update(ctx context.Context, req resource.UpdateRequ
 		return
 	}
 	if err != nil {
-		detail := explain(err, workspaceOfState)
+		detail := experimentKind.explain(err, workspaceOfState)
 		if client.IsNotFound(err) {
 			detail += ".\n\nThe experiment was removed on the server since the plan was made. Plan again: it " +
 				"will be planned to be created."
@@ -525,7 +431,7 @@ func (r *experimentResource) Update(ctx context.Context, req resource.UpdateRequ
 	changed := false
 	if current.LifecycleStage == client.StageDeleted {
 		if err := scoped.RestoreExperiment(ctx, id); err != nil {
-			resp.Diagnostics.AddError("Cannot restore the experiment", explain(err, workspaceOfState))
+			resp.Diagnostics.AddError("Cannot restore the experiment", experimentKind.explain(err, workspaceOfState))
 			return
 		}
 		changed = true
@@ -537,16 +443,16 @@ func (r *experimentResource) Update(ctx context.Context, req resource.UpdateRequ
 		}
 		changed = true
 	}
-	tagsChanged, err := writeTags(ctx, scoped, id, current.Tags, wanted, previous)
+	tagsChanged, err := writeTags(ctx, experimentTags(scoped, id), current.Tags, wanted, previous)
 	if err != nil {
-		resp.Diagnostics.AddError("Cannot change the tags of the experiment", explain(err, workspaceOfState))
+		resp.Diagnostics.AddError("Cannot change the tags of the experiment", experimentKind.explain(err, workspaceOfState))
 		return
 	}
 	if changed || tagsChanged {
 		current, err = scoped.GetExperiment(ctx, id)
 		if err != nil {
 			resp.Diagnostics.AddError("The experiment was changed and could not be read",
-				explain(err, workspaceOfState))
+				experimentKind.explain(err, workspaceOfState))
 			return
 		}
 	}
@@ -564,7 +470,7 @@ func (r *experimentResource) Update(ctx context.Context, req resource.UpdateRequ
 func renameFailure(ctx context.Context, scoped *client.Client, id, name string, cause error) diag.Diagnostic {
 	const summary = "Cannot rename the experiment"
 	if !client.IsBadRequest(cause) {
-		return diag.NewErrorDiagnostic(summary, explain(cause, workspaceOfState))
+		return diag.NewErrorDiagnostic(summary, experimentKind.explain(cause, workspaceOfState))
 	}
 	holder, err := scoped.GetExperimentByName(ctx, name)
 	switch {
@@ -577,7 +483,7 @@ func renameFailure(ctx context.Context, scoped *client.Client, id, name string, 
 		return diag.NewErrorDiagnostic(summary, fmt.Sprintf(
 			"The database of the MLflow server refused to rename the experiment %s to %q, as it does when "+
 				"another experiment holds the name. The provider then looked for that experiment, and that "+
-				"failed: %s", id, name, explain(err, workspaceOfState)))
+				"failed: %s", id, name, experimentKind.explain(err, workspaceOfState)))
 	case holder.LifecycleStage == client.StageDeleted:
 		return diag.NewErrorDiagnostic("The name is in use", fmt.Sprintf(
 			"The experiment %s cannot be renamed to %q: that name belongs to the experiment %s, which is "+
@@ -590,38 +496,21 @@ func renameFailure(ctx context.Context, scoped *client.Client, id, name string, 
 		id, name, holder.ID))
 }
 
-// writeTags brings the tags Terraform manages to what is wanted, with one
-// call for each key that differs on the server and none for the others. A
-// key is removed when Terraform answers for it and it is not wanted any
-// more: every key outside MLflow's namespace, and inside it the keys the
-// last state held.
-func writeTags(
-	ctx context.Context, scoped *client.Client, id string, onServer, wanted, previous map[string]string,
-) (changed bool, err error) {
-	// In the order of the keys, so that two runs send the same requests.
-	for _, key := range slices.Sorted(maps.Keys(wanted)) {
-		value := wanted[key]
-		if existing, found := onServer[key]; found && existing == value {
-			continue
-		}
-		if err := scoped.SetExperimentTag(ctx, id, key, value); err != nil {
-			return changed, err
-		}
-		changed = true
+// experimentTags is the two calls that change the tags of an experiment.
+func experimentTags(scoped *client.Client, id string) tagWriter {
+	return tagWriter{
+		set: func(ctx context.Context, key, value string) error {
+			return scoped.SetExperimentTag(ctx, id, key, value)
+		},
+		remove: func(ctx context.Context, key string) error {
+			// A tag that somebody removed in between is as gone as it
+			// should be.
+			if err := scoped.DeleteExperimentTag(ctx, id, key); err != nil && !client.IsNotFound(err) {
+				return err
+			}
+			return nil
+		},
 	}
-	for _, key := range slices.Sorted(maps.Keys(onServer)) {
-		_, keep := wanted[key]
-		_, managedBefore := previous[key]
-		if keep || (strings.HasPrefix(key, systemTagPrefix) && !managedBefore) {
-			continue
-		}
-		// A tag that somebody removed in between is as gone as it should be.
-		if err := scoped.DeleteExperimentTag(ctx, id, key); err != nil && !client.IsNotFound(err) {
-			return changed, err
-		}
-		changed = true
-	}
-	return changed, nil
 }
 
 func (r *experimentResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -643,7 +532,7 @@ func (r *experimentResource) Delete(ctx context.Context, req resource.DeleteRequ
 	// a deleted one. Only a read tells where the experiment stands.
 	current, err := scoped.GetExperiment(ctx, id)
 	if err != nil && !client.IsNotFound(err) {
-		resp.Diagnostics.AddError("Cannot read the experiment", explain(err, workspaceOfState))
+		resp.Diagnostics.AddError("Cannot read the experiment", experimentKind.explain(err, workspaceOfState))
 		return
 	}
 	if destroyed(state, current, err) {
@@ -675,7 +564,7 @@ func (r *experimentResource) Delete(ctx context.Context, req resource.DeleteRequ
 			resp.Diagnostics.AddError("Cannot restore the experiment",
 				fmt.Sprintf("The experiment %s was deleted on the server and still holds its name, %q. To free "+
 					"the name, a destroy restores such an experiment, renames it and deletes it again, and the "+
-					"restore failed: %s", id, current.Name, explain(err, workspaceOfState)))
+					"restore failed: %s", id, current.Name, experimentKind.explain(err, workspaceOfState)))
 			return
 		}
 		restored = " It had been deleted on the server before this destroy, and the provider restored it in " +
@@ -716,7 +605,7 @@ func (r *experimentResource) Delete(ctx context.Context, req resource.DeleteRequ
 	}
 	resp.Diagnostics.AddError("Cannot delete the experiment",
 		fmt.Sprintf("%s\n\n%s Its name is now %q: it was renamed first, to free the name it had.%s",
-			explain(err, workspaceOfState), fate, name, restored))
+			experimentKind.explain(err, workspaceOfState), fate, name, restored))
 }
 
 // destroyed reports whether a read of the experiment says that there is
@@ -753,7 +642,7 @@ func (r *experimentResource) holds(
 		found, err := question.ask(ctx, id)
 		if err != nil {
 			diags.AddError(fmt.Sprintf("Cannot tell whether the experiment holds %ss", question.kind),
-				explain(err, workspaceOfState))
+				experimentKind.explain(err, workspaceOfState))
 			return ""
 		}
 		if found {
@@ -779,19 +668,8 @@ func (r *experimentResource) ImportState(
 				"<workspace>/<id>, such as team-a/12; got %q.", req.ID))
 		return
 	}
-	if hasWorkspace {
-		mlflow, info, diags := r.data.server(ctx, capability.Tracking)
-		resp.Diagnostics.Append(diags...)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-		if !info.WorkspacesEnabled {
-			resp.Diagnostics.AddError("The server runs without workspaces",
-				fmt.Sprintf("The import ID %q names the workspace %q, and the MLflow server at %s runs without "+
-					"workspaces. Import the experiment by its id alone: %s.", req.ID, workspace, mlflow.TrackingURI(), id))
-			return
-		}
-		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(attrWorkspace), workspace)...)
+	if hasWorkspace && !importWorkspace(ctx, r.data, experimentKind, capability.Tracking, req, resp, workspace, id) {
+		return
 	}
 	// The read that follows finds the experiment by this id, in that
 	// workspace, and writes the id as the server spells it: it reads "041"

@@ -1,0 +1,1 @@
+{"error_code": "INVALID_PARAMETER_VALUE", "message": "Invalid alias name: 'with space'. Names may only contain alphanumerics, underscores (_), and dashes (-).", "sqlstate": "KAM00", "error_class": "INVALID_PARAMETER_VALUE"}

@@ -54,6 +54,9 @@ type experimentJSON struct {
 // fieldExperimentID is the name of the experiment's id in every request.
 const fieldExperimentID = "experiment_id"
 
+// fieldKey is the name of the key of a tag in every request about one.
+const fieldKey = "key"
+
 type tagJSON struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
@@ -195,7 +198,7 @@ func (c *Client) SetExperimentTag(ctx context.Context, id, key, value string) er
 	return c.call(ctx, request{
 		method:     http.MethodPost,
 		path:       api2 + "/experiments/set-experiment-tag",
-		body:       map[string]string{fieldExperimentID: id, "key": key, "value": value},
+		body:       map[string]string{fieldExperimentID: id, fieldKey: key, "value": value},
 		idempotent: true,
 	}, nil)
 }
@@ -207,7 +210,7 @@ func (c *Client) DeleteExperimentTag(ctx context.Context, id, key string) error 
 	return c.call(ctx, request{
 		method:     http.MethodPost,
 		path:       api2 + "/experiments/delete-experiment-tag",
-		body:       map[string]string{fieldExperimentID: id, "key": key},
+		body:       map[string]string{fieldExperimentID: id, fieldKey: key},
 		idempotent: true,
 	}, nil)
 }
