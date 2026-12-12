@@ -5,8 +5,10 @@ experiments, registered models and their aliases, and webhooks as code, with
 import for everything it manages.
 
 > Work in progress. Nothing is published yet. What exists today is the
-> provider configuration, the `mlflow_experiment` resource and data source
-> and the `mlflow_server` data source; the other resources follow.
+> provider configuration, the resources `mlflow_experiment`,
+> `mlflow_registered_model` and `mlflow_registered_model_alias`, and the data
+> sources `mlflow_experiment`, `mlflow_registered_model` and `mlflow_server`;
+> webhooks follow.
 
 This is an independent project. It is not affiliated with or endorsed by the
 MLflow project. MLflow is a trademark of LF Projects, LLC.
@@ -34,6 +36,20 @@ resource "mlflow_experiment" "fraud" {
   tags = {
     team = "risk"
   }
+}
+
+resource "mlflow_registered_model" "fraud" {
+  name        = "fraud-detection"
+  description = "Scores card payments for fraud."
+}
+
+# What loads models:/fraud-detection@champion gets this version, which
+# training code has registered. Promoting another one is a change of the
+# number, reviewed like any other change.
+resource "mlflow_registered_model_alias" "champion" {
+  name    = mlflow_registered_model.fraud.name
+  alias   = "champion"
+  version = 3
 }
 ```
 

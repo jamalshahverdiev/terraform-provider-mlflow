@@ -230,6 +230,7 @@ func (p *mlflowProvider) Configure(
 func (p *mlflowProvider) DataSources(context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		newExperimentDataSource,
+		newRegisteredModelDataSource,
 		newServerDataSource,
 	}
 }
@@ -237,5 +238,7 @@ func (p *mlflowProvider) DataSources(context.Context) []func() datasource.DataSo
 func (p *mlflowProvider) Resources(context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		newExperimentResource,
+		newRegisteredModelAliasResource,
+		newRegisteredModelResource,
 	}
 }

@@ -35,7 +35,7 @@ output "training_artifacts" {
 
 - `id` (String) The `experiment_id` to look up, a number in a string. Set by the lookup when the experiment is found by `name`.
 - `name` (String) The name to look up, exactly as the experiment has it: names are case-sensitive. Set by the lookup when the experiment is found by `id`.
-- `workspace` (String) Workspace to look in, on a server that runs with workspaces. Unset, it is the workspace of the provider configuration, or the server's `default` workspace. Setting it for a server without workspaces is an error; there it shows what the server reports, `default`.
+- `workspace` (String) Workspace to look in, on a server that runs with workspaces. Unset, it is the workspace of the provider configuration, or the server's `default` workspace. Setting a name other than `default` for a server without workspaces is an error; there it shows what the server reports, `default`.
 
 ### Read-Only
 

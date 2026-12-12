@@ -64,12 +64,40 @@ var proofs = map[string]map[Proof]string{
 		ProofDestroy:      experimentBasic,
 		ProofRecreate:     "TestAccExperimentResource_recreate",
 	},
+	"mlflow_registered_model": {
+		ProofCreate:     modelBasic,
+		ProofIdempotent: modelBasic,
+		ProofImport:     modelBasic,
+		ProofUpdate:     modelBasic,
+		// The workspace is the one attribute that cannot change; a new
+		// name is an update.
+		ProofReplace:      "TestAccRegisteredModelResource_replace",
+		ProofDriftChanged: modelDrift,
+		ProofDriftDeleted: modelDrift,
+		ProofDestroy:      modelBasic,
+		ProofRecreate:     modelBasic,
+	},
+	"mlflow_registered_model_alias": {
+		ProofCreate:       aliasBasic,
+		ProofIdempotent:   aliasBasic,
+		ProofImport:       aliasBasic,
+		ProofUpdate:       aliasBasic,
+		ProofReplace:      "TestAccRegisteredModelAliasResource_replace",
+		ProofDriftChanged: aliasDrift,
+		ProofDriftDeleted: aliasDrift,
+		ProofDestroy:      aliasBasic,
+		ProofRecreate:     aliasBasic,
+	},
 }
 
-// The tests of the experiment that hold more than one proof.
+// The tests that hold more than one proof.
 const (
 	experimentBasic = "TestAccExperimentResource_basic"
 	experimentDrift = "TestAccExperimentResource_drift"
+	modelBasic      = "TestAccRegisteredModelResource_basic"
+	modelDrift      = "TestAccRegisteredModelResource_drift"
+	aliasBasic      = "TestAccRegisteredModelAliasResource_basic"
+	aliasDrift      = "TestAccRegisteredModelAliasResource_drift"
 )
 
 // ProofsOf returns the tests that hold the proofs of a resource, by proof.

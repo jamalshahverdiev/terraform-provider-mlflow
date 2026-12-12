@@ -34,7 +34,9 @@ its line to "Unreleased"; a release turns that section into its notes.
     the configuration, so what the MLflow UI writes is not drift.
   - The workspace is kept in the state. Pointing the provider at another
     workspace plans a replacement of the experiment instead of losing it, and
-    at a workspace the server does not have fails the plan.
+    at a workspace the server does not have fails the plan. On a server
+    without workspaces `workspace` shows `default` and may be set to it, as a
+    generated configuration does; any other name is an error there.
   - An experiment that is yet to be created is planned with a warning when
     the server does not answer, so that one apply can start the server and
     create experiments on it.
@@ -43,6 +45,53 @@ its line to "Unreleased"; a release turns that section into its notes.
 - Data source `mlflow_experiment`: an experiment looked up by its name or by
   its id, with every tag, its artifact location, its workspace and whether it
   is deleted.
+- Resource `mlflow_registered_model`: a registered model of the model
+  registry with its name, description, tags and, on a server with workspaces,
+  its workspace. Import by the name of the model, or by `<workspace>/<name>`.
+  - A change of `name` renames the model in place and keeps its versions, tags
+    and aliases; only a change of the workspace replaces it.
+  - Destroying a registered model removes it for good, with every version. A
+    model that has a version is not destroyed, and not replaced, unless
+    `force_destroy` is `true`.
+  - A name that another registered model holds is an error that gives the
+    `terraform import` command for that model. A name that a prompt holds is
+    an error that says so: MLflow keeps prompts in the model registry, and
+    the provider neither imports nor changes one. Tag keys under
+    `mlflow.prompt.` are refused, because they turn a model into a prompt.
+  - A model that somebody deleted and created again under its name is told
+    from the one Terraform made by its creation timestamp, and is not taken
+    over.
+  - The name is limited to 255 characters and the description and each tag
+    value to 5000, which is what a server on PostgreSQL stores.
+  - A user who is not an administrator of the basic-auth app can manage the
+    registered models it created. Where the server refuses to rename or
+    delete a model because a role holds a permission on its name, the error
+    says so. On a server with workspaces such a user is refused to read a
+    model that is gone, so the error of a resource in the state names
+    `terraform state rm` as the way on.
+- Resource `mlflow_registered_model_alias`: an alias of a registered model,
+  such as `champion`, and the version it points to. A change of `version`
+  moves the alias in place. Import by `<name>/<alias>`, or by
+  `<workspace>/<name>/<alias>`.
+  - An alias that already exists is not taken over by a create, which MLflow
+    itself would do without a word: the error gives the `terraform import`
+    command for it.
+  - An alias whose version was deleted is planned to be created again on
+    every supported MLflow release, also on those that keep listing it.
+  - An alias of a prompt is neither created nor imported.
+  - An alias of the same name on a model that somebody created under the name
+    of a deleted one is told from the alias Terraform made by
+    `model_creation_timestamp`, and is neither moved nor deleted.
+  - On a server without workspaces `workspace` may be set to `default`, so
+    that `workspace = mlflow_registered_model.<name>.workspace` works on every
+    server.
+  - Renaming a registered model whose alias refers to its name works in one
+    apply. With `create_before_destroy` on the alias it does not: the apply
+    fails with the import command for the alias, which the server has moved
+    with the model.
+- Data source `mlflow_registered_model`: a registered model looked up by its
+  name, with its description, every tag, its aliases with their versions,
+  its highest version and its workspace.
 - Data source `mlflow_server`: the release of the server, its kind of store,
   whether workspaces, the AI Gateway and the basic-auth app are on, and who
   the provider is to the server.

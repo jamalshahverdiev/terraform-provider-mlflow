@@ -3,7 +3,6 @@ package provider_test
 import (
 	"fmt"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -14,16 +13,6 @@ import (
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/acctest"
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/client"
 )
-
-// dataBlock renders one mlflow_experiment data source. Where the site puts
-// its experiments in a workspace of their own, the data source names it.
-func (s site) dataBlock(label, argument string) string {
-	lines := []string{argument}
-	if s.named {
-		lines = append(lines, fmt.Sprintf("workspace = %q", s.workspace))
-	}
-	return fmt.Sprintf("data %q %q {\n  %s\n}\n", experimentType, label, strings.Join(lines, "\n  "))
-}
 
 // experimentIs checks every attribute of the data source against an
 // experiment as the second client read it from the server.
@@ -68,8 +57,8 @@ func TestAccExperimentDataSource(t *testing.T) {
 			t.Fatalf("the server holds %+v, not what the test created", active)
 		}
 
-		config := s.provider + s.dataBlock("by_name", fmt.Sprintf("name = %q", name)) +
-			s.dataBlock("by_id", fmt.Sprintf("id = %q", "0"+id))
+		config := s.provider + s.dataBlock(experimentType, "by_name", fmt.Sprintf("name = %q", name)) +
+			s.dataBlock(experimentType, "by_id", fmt.Sprintf("id = %q", "0"+id))
 		const byName, byID = "data.mlflow_experiment.by_name", "data.mlflow_experiment.by_id"
 		var deleted client.Experiment
 
@@ -139,12 +128,12 @@ func TestAccExperimentDataSource_notFound(t *testing.T) {
 			ProtoV6ProviderFactories: acctest.ProviderFactories(),
 			Steps: []resource.TestStep{
 				{
-					Config: s.provider + s.dataBlock("this", fmt.Sprintf("name = %q", name)),
+					Config: s.provider + s.dataBlock(experimentType, "this", fmt.Sprintf("name = %q", name)),
 					ExpectError: acctest.ErrorPattern(fmt.Sprintf(
 						"The MLflow server at %s has no experiment named %q%s.", s.target.URL, name, where)),
 				},
 				{
-					Config: s.provider + s.dataBlock("this", `id = "987654321"`),
+					Config: s.provider + s.dataBlock(experimentType, "this", `id = "987654321"`),
 					ExpectError: acctest.ErrorPattern(fmt.Sprintf(
 						"The MLflow server at %s has no experiment with the id %q%s.", s.target.URL, "987654321", where)),
 				},

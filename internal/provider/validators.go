@@ -8,9 +8,12 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/client"
 )
 
 // httpURL accepts an http or https address with a host.
@@ -169,4 +172,138 @@ func storedAsSent(location string) bool {
 		}
 	}
 	return strings.HasPrefix(rest, "/")
+}
+
+// The limits of the model registry. MLflow validates none of the first two:
+// they are what the columns of a database hold, which SQLite does not
+// enforce and PostgreSQL does. The name is one character short of its
+// column, because the basic-auth app writes it into a column of 255 as
+// well, after the model was stored: a name of 256 characters is answered
+// with an error there, for a model that then exists.
+const (
+	maxModelNameLength        = 255
+	maxModelDescriptionLength = 5000
+	maxAliasLength            = 255
+)
+
+// modelName accepts what MLflow accepts as the name of a registered model.
+type modelName struct{}
+
+func (modelName) Description(context.Context) string {
+	return fmt.Sprintf("must have 1 to %d characters that are not all white space, without a slash (/) or a "+
+		"colon (:), must not be \".\" nor start with \"..\", and must not be \"*\", which MLflow's basic-auth app "+
+		"keeps for permissions on every model", maxModelNameLength)
+}
+
+func (v modelName) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v modelName) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	if !validModelName(req.ConfigValue.ValueString()) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid model name",
+			fmt.Sprintf("The name %q %s.", req.ConfigValue.ValueString(), v.Description(ctx)))
+	}
+}
+
+// validModelName applies the rules of the server, as real servers answered:
+// a name that is empty once the white space around it is cut is refused as
+// missing, a slash or a colon as invalid, and "." and whatever starts with
+// ".." as a name that changes when it is read as a file path. The newest
+// tested release refuses "*" under the basic-auth app; the older ones
+// store it, where a permission on "*" means every model.
+func validModelName(name string) bool {
+	if length := utf8.RuneCountInString(name); length < 1 || length > maxModelNameLength {
+		return false
+	}
+	if strings.IndexFunc(name, func(r rune) bool { return !pythonSpace(r) }) < 0 {
+		return false
+	}
+	if strings.ContainsAny(name, "/:") {
+		return false
+	}
+	return name != "." && !strings.HasPrefix(name, "..") && name != "*"
+}
+
+// pythonSpace reports what the server, which is written in Python, cuts
+// from a name as white space: what Go calls a space, and the four
+// separator characters of ASCII besides.
+func pythonSpace(r rune) bool {
+	return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f)
+}
+
+var (
+	// aliasCharacters is the character set MLflow allows in an alias:
+	// letters and digits of any script, the underscore and the dash.
+	aliasCharacters = regexp.MustCompile(`^[\p{L}\p{N}_\-]+$`)
+	// versionAlias matches the aliases MLflow keeps for version numbers:
+	// "v" and digits, also those of another script.
+	versionAlias = regexp.MustCompile(`^[vV]\p{Nd}+$`)
+)
+
+// reservedAlias is the alias MLflow keeps for the newest version of a
+// model, in any spelling of its case.
+const reservedAlias = "latest"
+
+// aliasName accepts what MLflow accepts as the alias of a registered model,
+// so that an alias the server would refuse fails `terraform validate`.
+type aliasName struct{}
+
+func (aliasName) Description(context.Context) string {
+	return fmt.Sprintf("must have 1 to %d characters, only letters, digits, underscores (_) and dashes (-), "+
+		"must not be \"latest\" in any spelling of upper and lower case, and must not be \"v\" or \"V\" followed "+
+		"only by digits: MLflow keeps those names for the newest version and for the version numbers",
+		maxAliasLength)
+}
+
+func (v aliasName) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v aliasName) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	if !validAlias(req.ConfigValue.ValueString()) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid alias",
+			fmt.Sprintf("The alias %q %s.", req.ConfigValue.ValueString(), v.Description(ctx)))
+	}
+}
+
+func validAlias(alias string) bool {
+	if length := utf8.RuneCountInString(alias); length < 1 || length > maxAliasLength {
+		return false
+	}
+	// Lower case as the server makes it, character by character, and not
+	// by folding: a name that merely looks like the reserved one passes
+	// there too.
+	return aliasCharacters.MatchString(alias) && strings.ToLower(alias) != reservedAlias &&
+		!versionAlias.MatchString(alias)
+}
+
+// notPromptTag refuses the tag keys under which MLflow keeps a prompt. A
+// registered model that carries the first of them is a prompt to the
+// server: it leaves the list of models and holds its name against them.
+type notPromptTag struct{}
+
+func (notPromptTag) Description(context.Context) string {
+	return "must not start with \"" + client.PromptTagPrefix + "\": MLflow keeps its prompts in the model registry " +
+		"and tells them from registered models by these tags, so setting one turns the model into a prompt"
+}
+
+func (v notPromptTag) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v notPromptTag) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	if strings.HasPrefix(req.ConfigValue.ValueString(), client.PromptTagPrefix) {
+		resp.Diagnostics.AddAttributeError(req.Path, "A tag of a prompt",
+			fmt.Sprintf("The key %q %s.", req.ConfigValue.ValueString(), v.Description(ctx)))
+	}
 }

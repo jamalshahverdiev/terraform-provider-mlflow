@@ -71,8 +71,8 @@ func (d *experimentDataSource) Schema(_ context.Context, _ datasource.SchemaRequ
 				Computed: true,
 				MarkdownDescription: "Workspace to look in, on a server that runs with workspaces. Unset, it is " +
 					"the workspace of the provider configuration, or the server's `default` workspace. Setting " +
-					"it for a server without workspaces is an error; there it shows what the server reports, " +
-					"`default`.",
+					"a name other than `default` for a server without workspaces is an error; there it shows " +
+					"what the server reports, `default`.",
 				Validators: []validator.String{stringvalidator.LengthAtLeast(1)},
 			},
 			attrArtifactLocation: schema.StringAttribute{
@@ -126,11 +126,11 @@ func (d *experimentDataSource) Read(ctx context.Context, req datasource.ReadRequ
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if isSet(config.Workspace) && !info.WorkspacesEnabled {
-		resp.Diagnostics.AddAttributeError(path.Root(attrWorkspace), "The server runs without workspaces",
-			fmt.Sprintf("workspace is set to %q, and the MLflow server at %s runs without workspaces. Remove "+
-				"the attribute.", config.Workspace.ValueString(), mlflow.TrackingURI()))
-		return
+	if !info.WorkspacesEnabled {
+		if detail, refused := withoutWorkspaces(config.Workspace, mlflow); refused {
+			resp.Diagnostics.AddAttributeError(path.Root(attrWorkspace), withoutWorkspacesSummary, detail)
+			return
+		}
 	}
 	scoped := inWorkspace(mlflow, info, config.Workspace)
 
@@ -157,7 +157,7 @@ func (d *experimentDataSource) Read(ctx context.Context, req datasource.ReadRequ
 		return
 	case err != nil:
 		resp.Diagnostics.AddError("Cannot read the experiment",
-			explain(err, namedOrProvider(config.Workspace, workspaceOfDataSource)))
+			experimentKind.explain(err, namedOrProvider(config.Workspace, workspaceOfDataSource)))
 		return
 	}
 	tags, diags := types.MapValueFrom(ctx, types.StringType, experiment.Tags)

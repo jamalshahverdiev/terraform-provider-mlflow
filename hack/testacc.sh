@@ -28,7 +28,7 @@ ALL_SERVERS=plain,auth,authws,authws-pg
 # the whole suite. `go test` is as content with tests that were skipped as
 # with tests that passed, so the run is counted: with another number, or
 # with a single skip, it fails. Change the number together with the tests.
-ACCEPTANCE_TESTS=143
+ACCEPTANCE_TESTS=304
 
 usage() {
   echo "usage: $0 <terraform|tofu> [go test arguments...]" >&2
