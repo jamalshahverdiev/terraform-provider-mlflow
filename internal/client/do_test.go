@@ -620,6 +620,10 @@ func TestRetryAfter(t *testing.T) {
 	tests := []struct {
 		name   string
 		header string
+		// date, when set, makes the header a date this far from the moment
+		// the server answers. A date written when the table is built is old
+		// by the time a parallel subtest runs, by seconds on a busy machine.
+		date   time.Duration
 		want   time.Duration // the first pause, with the jitter switched off
 		within time.Duration // tolerance, for the date form
 	}{
@@ -629,20 +633,20 @@ func TestRetryAfter(t *testing.T) {
 		{name: "capped", header: "3600", want: 60 * time.Second},
 		{name: "not a number", header: "soon", want: 500 * time.Millisecond},
 		{name: "negative", header: "-5", want: 500 * time.Millisecond},
-		{
-			name: "a date", header: time.Now().Add(20 * time.Second).UTC().Format(http.TimeFormat),
-			want: 20 * time.Second, within: 3 * time.Second,
-		},
-		{
-			name: "a date in the past", header: time.Now().Add(-time.Hour).UTC().Format(http.TimeFormat),
-			want: 500 * time.Millisecond,
-		},
+		// A date has no fractions of a second, so the pause is up to a
+		// second short of the distance.
+		{name: "a date", date: 20 * time.Second, want: 20 * time.Second, within: 3 * time.Second},
+		{name: "a date in the past", date: -time.Hour, want: 500 * time.Millisecond},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			server := newFakeFunc(t, func(*http.Request) reply {
-				return reply{status: 429, body: "slow down", header: map[string]string{"Retry-After": tc.header}}
+				header := tc.header
+				if tc.date != 0 {
+					header = time.Now().Add(tc.date).UTC().Format(http.TimeFormat)
+				}
+				return reply{status: 429, body: "slow down", header: map[string]string{"Retry-After": header}}
 			})
 			c, pauses := newTestClient(t, server.URL, func(c *Config) { c.MaxRetries = 1 })
 			c.retry.jitter = func(wait time.Duration) time.Duration { return wait }
@@ -668,9 +672,13 @@ func TestCancelStopsTheRetries(t *testing.T) {
 		t.Parallel()
 		c, _ := newTestClient(t, server.URL)
 		ctx, cancel := context.WithCancel(t.Context())
-		c.retry.sleep = func(ctx context.Context, wait time.Duration) error {
+		// A pause far longer than any delay of a busy machine, so that the
+		// time the call takes tells a pause that was cut short from one that
+		// was sat out.
+		const pause = time.Minute
+		c.retry.sleep = func(ctx context.Context, _ time.Duration) error {
 			cancel()
-			return sleep(ctx, wait)
+			return sleep(ctx, pause)
 		}
 		started := time.Now()
 		_, err := c.do(ctx, request{method: "GET", path: "/cancel-while-waiting"})
@@ -683,8 +691,8 @@ func TestCancelStopsTheRetries(t *testing.T) {
 		if got := server.count("GET", "/cancel-while-waiting"); got != 1 {
 			t.Errorf("the server saw %d requests, want 1", got)
 		}
-		if elapsed := time.Since(started); elapsed > 400*time.Millisecond {
-			t.Errorf("do() returned after %s; it sat out the backoff instead of stopping", elapsed)
+		if elapsed := time.Since(started); elapsed > pause/2 {
+			t.Errorf("do() returned after %s; it sat out the pause instead of stopping", elapsed)
 		}
 	})
 
