@@ -49,9 +49,53 @@ sends and not against what its source suggests.
 | `traces-search-one-3.14.0.json` | the same; this release adds a page token although there is no second trace | 200 | 3.14.0 |
 | `workspace-create.json` | `POST /api/3.0/mlflow/workspaces` | 201 | 3.18.1 |
 | `workspace-already-exists.json` | `POST /api/3.0/mlflow/workspaces` with a name in use | 400 | 3.18.1 |
+| `roles-list.json` | `GET /api/3.0/mlflow/roles/list?workspace=probe-ws` for a workspace that was just created: the two roles the server makes with it | 200 | 3.18.1 |
+| `role-assign.json` | `POST /api/3.0/mlflow/roles/assign` | 200 | 3.18.1 |
+| `role-assign-already-exists.json` | `POST /api/3.0/mlflow/roles/assign` for a user who holds the role | 400 | 3.18.1 |
+| `role-assign-user-not-found.json` | `POST /api/3.0/mlflow/roles/assign` for a user the server does not have | 404 | 3.18.1 |
+| `role-assign-role-not-found.json` | `POST /api/3.0/mlflow/roles/assign` with the id of no role | 404 | 3.18.1 |
+| `registered-model-create.json` | `POST registered-models/create` with a description and two tags, one of them empty | 200 | 3.18.1 |
+| `registered-model-get.json` | `GET registered-models/get` of that model | 200 | 3.18.1 |
+| `registered-model-get-minimal.json` | `GET registered-models/get` of a model with nothing but its name; also the answer of `PATCH registered-models/update` that clears a description | 200 | 3.18.1 |
+| `registered-model-get-versions.json` | `GET registered-models/get` of a model with three versions and two aliases | 200 | 3.18.1 |
+| `registered-model-get-stages.json` | the same after `POST model-versions/transition-stage` put version 1 in `Production` and version 3 in `Archived`: `latest_versions` holds the newest version of each stage | 200 | 3.18.1 |
+| `registered-model-get-dangling-alias-3.14.0.json` | `GET registered-models/get` after `DELETE model-versions/delete` of version 2, to which the alias `champion` pointed; 3.15.2 answers the same, and 3.18.1 no longer lists the alias | 200 | 3.14.0 |
+| `registered-model-get-prompt.json` | `GET registered-models/get` of a model created with the tag `mlflow.prompt.is_prompt` | 200 | 3.18.1 |
+| `registered-model-update.json` | `PATCH registered-models/update` with another description | 200 | 3.18.1 |
+| `registered-model-rename.json` | `POST registered-models/rename` | 200 | 3.18.1 |
+| `registered-model-not-found.json` | `GET registered-models/get` with a name nothing holds; update, rename, delete, set-tag, delete-tag and `DELETE registered-models/alias` answer a missing model in the same words | 404 | 3.18.1 |
+| `registered-model-already-exists.json` | `POST registered-models/create` with a name a model holds | 400 | 3.18.1 |
+| `registered-model-already-exists-prompt.json` | `POST registered-models/create` with a name a prompt holds; the same for a holder whose prompt tag has the value `false` | 400 | 3.18.1 |
+| `registered-model-rename-taken.json` | `POST registered-models/rename` onto a name in use, by a model or by a prompt | 400 | 3.18.1 |
+| `registered-model-rename-taken-postgres.json` | the same, PostgreSQL | 400 | 3.18.1 |
+| `registered-model-rename-taken-postgres-3.14.0.json` | the same, PostgreSQL | 400 | 3.14.0 |
+| `registered-model-invalid-name.json` | `POST registered-models/create` with the name `a/b` | 400 | 3.18.1 |
+| `registered-model-name-256-postgres.json` | `POST registered-models/create` with a name of 256 characters, auth app, PostgreSQL; the model existed afterwards | 400 | 3.18.1 |
+| `registered-model-rename-256-postgres.json` | `POST registered-models/rename` to a name of 256 characters, auth app, PostgreSQL; the model had its new name afterwards | 400 | 3.18.1 |
+| `registered-model-rename-257-postgres.json` | `POST registered-models/rename` to a name of 257 characters, PostgreSQL; the model kept its name | 400 | 3.18.1 |
+| `registered-model-description-too-long-postgres.json` | `PATCH registered-models/update` with a description of 5001 characters, PostgreSQL | 400 | 3.18.1 |
+| `registered-model-rename-granted.json` | `POST registered-models/rename` while a role holds a permission on exactly the name of the model, auth app; 3.14.0 and 3.15.2 rename the model and leave the permission with the old name | 400 | 3.18.1 |
+| `registered-model-delete-granted.json` | `DELETE registered-models/delete` in the same situation; 3.14.0 and 3.15.2 delete the model and keep the permission | 400 | 3.18.1 |
+| `registered-model-alias-version-not-found.json` | `POST registered-models/alias` for a version the model does not have | 404 | 3.18.1 |
+| `registered-model-alias-model-not-found.json` | `POST registered-models/alias` for a model that does not exist: the same words as for a version | 404 | 3.18.1 |
+| `registered-model-alias-invalid-name.json` | `POST registered-models/alias` with the alias `with space` | 400 | 3.18.1 |
+| `model-version-create.json` | `POST model-versions/create` with the source `s3://bucket/path/model` and no run | 200 | 3.18.1 |
+| `model-version-get.json` | `GET model-versions/get` | 200 | 3.18.1 |
+| `model-version-not-found.json` | `GET model-versions/get` of a version the model does not have; also for a deleted version, for a model that does not exist, and the answer of a second `DELETE model-versions/delete` | 404 | 3.18.1 |
 
 `DELETE /api/3.0/mlflow/workspaces/<name>` answers 204 without a body, so
 there is no file for it.
+
+The writes of the model registry that return nothing (set-tag, delete-tag,
+setting and deleting an alias, deleting a model or a version) answer `{}`,
+which is `empty.json`. Each `DELETE` of the registry takes its parameters
+from a JSON body: sent in the query, they are answered as missing.
+
+Under the auth app a user who is not an administrator gets `forbidden.txt`
+for every write to a model it does not own, and for a write to a model that
+does not exist. For `GET model-versions/get` of a model that does not exist
+such a user gets `model-version-not-found.json` from 3.14.0 and 3.15.2 and
+`forbidden.txt` from 3.18.1.
 
 The servers label the plain-text and the HTML answers alike as
 `text/html; charset=utf-8`, the version at `GET /version` included. The one

@@ -1,0 +1,13 @@
+{
+  "registered_model": {
+    "name": "probe-prompt",
+    "creation_timestamp": 1797035313376,
+    "last_updated_timestamp": 1797035313376,
+    "tags": [
+      {
+        "key": "mlflow.prompt.is_prompt",
+        "value": "true"
+      }
+    ]
+  }
+}

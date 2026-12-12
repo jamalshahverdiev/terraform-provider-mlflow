@@ -1,0 +1,66 @@
+{
+  "registered_model": {
+    "name": "probe-model",
+    "creation_timestamp": 1797035281759,
+    "last_updated_timestamp": 1797035313193,
+    "description": "A model for the probes.",
+    "latest_versions": [
+      {
+        "name": "probe-model",
+        "version": "1",
+        "creation_timestamp": 1797035282238,
+        "last_updated_timestamp": 1797035313193,
+        "current_stage": "Production",
+        "description": "",
+        "source": "s3://bucket/path/model",
+        "run_id": "",
+        "status": "READY",
+        "run_link": ""
+      },
+      {
+        "name": "probe-model",
+        "version": "2",
+        "creation_timestamp": 1797035282255,
+        "last_updated_timestamp": 1797035282255,
+        "current_stage": "None",
+        "description": "",
+        "source": "s3://bucket/path/model",
+        "run_id": "",
+        "status": "READY",
+        "run_link": ""
+      },
+      {
+        "name": "probe-model",
+        "version": "3",
+        "creation_timestamp": 1797035282270,
+        "last_updated_timestamp": 1797035313178,
+        "current_stage": "Archived",
+        "description": "",
+        "source": "s3://bucket/path/model",
+        "run_id": "",
+        "status": "READY",
+        "run_link": ""
+      }
+    ],
+    "tags": [
+      {
+        "key": "empty",
+        "value": ""
+      },
+      {
+        "key": "team",
+        "value": "a"
+      }
+    ],
+    "aliases": [
+      {
+        "alias": "challenger",
+        "version": "3"
+      },
+      {
+        "alias": "champion",
+        "version": "2"
+      }
+    ]
+  }
+}

@@ -1,0 +1,1 @@
+{"error_code": "RESOURCE_ALREADY_EXISTS", "message": "Tried to create a registered model with name 'probe-prompt', but the name is already taken by a prompt. MLflow does not allow creating a model and a prompt with the same name.", "sqlstate": "KAM00", "error_class": "RESOURCE_ALREADY_EXISTS"}
