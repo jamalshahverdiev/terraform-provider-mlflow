@@ -25,6 +25,14 @@ const DefaultRequestTimeout = 30 * time.Second
 // told otherwise.
 const DefaultMaxRetries = 4
 
+// idleConnTimeout is how long a connection is kept for the next request. It
+// has to be shorter than the server keeps it: a request that goes out while
+// the server closes the connection gets no answer, and for a write nobody can
+// then tell whether it was applied. uvicorn, which MLflow runs on, closes an
+// idle connection after 5 seconds, and gunicorn, its alternative, after 2.
+// Go's own default is 90.
+const idleConnTimeout = time.Second
+
 const (
 	schemeHTTP  = "http"
 	schemeHTTPS = "https"
@@ -106,6 +114,7 @@ func New(cfg Config) (*Client, error) {
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = tlsConfig
+	transport.IdleConnTimeout = idleConnTimeout
 
 	timeout := cfg.RequestTimeout
 	if timeout == 0 {

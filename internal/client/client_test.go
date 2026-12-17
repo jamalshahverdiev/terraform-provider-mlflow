@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,6 +218,53 @@ func TestNewDefaults(t *testing.T) {
 	}
 	if custom.http.Timeout != 3*time.Second || custom.retry.max != 7 {
 		t.Errorf("timeout = %s, retries = %d; want 3s and 7", custom.http.Timeout, custom.retry.max)
+	}
+}
+
+// TestAnIdleConnectionIsNotUsedAgain: MLflow's web server closes a connection
+// that was idle for 5 seconds, or for 2 with gunicorn, and a write that is sent
+// at that moment is lost without an answer. The client therefore has to let go
+// of a connection first, and still use one for requests that follow each other.
+func TestAnIdleConnectionIsNotUsedAgain(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "3.18.1")
+	}))
+	t.Cleanup(server.Close)
+	c, err := New(Config{TrackingURI: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// request says whether the connection of an earlier request was used.
+	request := func() (reused bool) {
+		t.Helper()
+		trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { reused = info.Reused }}
+		req, err := http.NewRequestWithContext(httptrace.WithClientTrace(t.Context(), trace),
+			http.MethodDelete, server.URL, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+			t.Fatal(err)
+		}
+		return reused
+	}
+
+	request()
+	start := time.Now()
+	// On a machine that stood still meanwhile the question has no answer.
+	if reused := request(); !reused && time.Since(start) < time.Second/2 {
+		t.Error("a request right after another one opened a connection of its own")
+	}
+	// Spelt out, not compared with the constant: well below the 2 seconds.
+	time.Sleep(1500 * time.Millisecond)
+	if request() {
+		t.Error("a connection that was idle for 1.5 seconds was used again: the server may be closing it")
 	}
 }
 

@@ -253,6 +253,10 @@ here so that the failure is not a surprise.
   does not have (`IsWorkspaceMissing`): with a misspelt workspace every
   object would otherwise read as deleted. Calls about workspaces themselves
   are sent without a workspace.
+- **An idle connection is dropped before the server drops it**
+  (`idleConnTimeout`). MLflow's web server closes one after 5 seconds, or
+  after 2 with gunicorn. A write that is sent at that moment ends with `EOF`,
+  and nobody can tell whether it was applied.
 - **A redirect is followed only when nothing changes.** Same host, never
   from https to http, and the same method: net/http would turn a redirected
   POST or DELETE into a GET and take its answer for the write's.

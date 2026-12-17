@@ -392,8 +392,9 @@ func (target Target) proxied(t *testing.T, up func() bool, edit func(r *httputil
 	upstream.Path = ""
 
 	// A transport of its own: the shared one loses its idle connections
-	// whenever a test server elsewhere in the process stops.
-	transport := &http.Transport{}
+	// whenever a test server elsewhere in the process stops. It lets go of
+	// an idle connection before MLflow does, as the client of the provider.
+	transport := &http.Transport{IdleConnTimeout: time.Second}
 	forward := &httputil.ReverseProxy{
 		Transport: transport,
 		Rewrite: func(r *httputil.ProxyRequest) {
