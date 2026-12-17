@@ -148,8 +148,9 @@ func TestEveryOperationAsksWhatTheServerIs(t *testing.T) {
 var (
 	// The source of a provider in a required_providers block.
 	sourceLine = regexp.MustCompile(`(?m)^\s*source\s*=\s*"([^"]*)"`)
-	// The address of a provider in a registry, wherever it is written out.
-	registryAddress = regexp.MustCompile(`registry\.(?:terraform\.io|opentofu\.org)/[\w.-]+/[\w.-]+`)
+	// The address of a provider in a registry, wherever it is written out,
+	// or that of its page there.
+	registryAddress = regexp.MustCompile(`registry\.(?:terraform\.io|opentofu\.org)/(?:providers/)?[\w.-]+/[\w.-]+`)
 )
 
 // TestProviderAddressIsTheSameEverywhere: the address is one constant, which
@@ -196,6 +197,7 @@ func TestProviderAddressIsTheSameEverywhere(t *testing.T) {
 		}
 		for _, written := range registryAddress.FindAllString(content, -1) {
 			_, rest, _ := strings.Cut(written, "/")
+			rest = strings.TrimPrefix(rest, "providers/")
 			if rest != source {
 				t.Errorf("%s:%d names the address %q; the provider is %s", path, lineOf(content, written), written, provider.Address)
 			}
@@ -283,7 +285,8 @@ func TestClientAndCapabilityStayFreeOfTheFramework(t *testing.T) {
 }
 
 // TestChangelogHasAnUnreleasedSection: every change adds its line there,
-// and a release turns the section into the release notes.
+// and a release turns the section into the release notes. Only the commit of
+// a release has nothing there: the section of that release follows at once.
 func TestChangelogHasAnUnreleasedSection(t *testing.T) {
 	t.Parallel()
 	changelog := read(t, "CHANGELOG.md")
@@ -292,10 +295,11 @@ func TestChangelogHasAnUnreleasedSection(t *testing.T) {
 		t.Fatalf("the first section of CHANGELOG.md must be `## Unreleased`, got %v", sections)
 	}
 	body := changelog[strings.Index(changelog, "## Unreleased")+len("## Unreleased"):]
+	prepared := strings.HasPrefix(body, "\n\n## v")
 	if next := strings.Index(body, "\n## "); next >= 0 {
 		body = body[:next]
 	}
-	if !strings.Contains(body, "\n- ") {
+	if !strings.Contains(body, "\n- ") && !prepared {
 		t.Error("the Unreleased section lists nothing; a branch with changes says what changed")
 	}
 }

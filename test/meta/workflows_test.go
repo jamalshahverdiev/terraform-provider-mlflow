@@ -11,21 +11,37 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/acctest"
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/capability"
 )
 
-// workflow is the part of a GitHub Actions workflow these tests read.
+// workflow is a GitHub Actions workflow. Its types have every key that the
+// workflows of this repository use, and no other may be used: see
+// decodeWorkflow.
 type workflow struct {
+	Name        string               `yaml:"name"`
 	On          map[string]yaml.Node `yaml:"on"`
 	Permissions yaml.Node            `yaml:"permissions"`
-	Jobs        map[string]job       `yaml:"jobs"`
+	Concurrency struct {
+		Group            string    `yaml:"group"`
+		CancelInProgress yaml.Node `yaml:"cancel-in-progress"`
+	} `yaml:"concurrency"`
+	Env  map[string]string `yaml:"env"`
+	Jobs map[string]job    `yaml:"jobs"`
 }
 
 type job struct {
+	Name   string `yaml:"name"`
+	RunsOn string `yaml:"runs-on"`
+	// Needs and Environment are kept as nodes: each has more than one form.
+	Needs           yaml.Node         `yaml:"needs"`
+	Environment     yaml.Node         `yaml:"environment"`
+	Outputs         map[string]string `yaml:"outputs"`
 	TimeoutMinutes  int               `yaml:"timeout-minutes"`
 	Permissions     map[string]string `yaml:"permissions"`
 	If              string            `yaml:"if"`
 	ContinueOnError yaml.Node         `yaml:"continue-on-error"`
 	Strategy        struct {
+		FailFast bool `yaml:"fail-fast"`
 		// Matrix is kept as nodes: a matrix may hold lists under any key,
 		// and the tests have to see every key there is.
 		Matrix map[string]yaml.Node `yaml:"matrix"`
@@ -35,6 +51,7 @@ type job struct {
 }
 
 type step struct {
+	ID              string            `yaml:"id"`
 	Name            string            `yaml:"name"`
 	If              string            `yaml:"if"`
 	Uses            string            `yaml:"uses"`
@@ -44,10 +61,41 @@ type step struct {
 	ContinueOnError yaml.Node         `yaml:"continue-on-error"`
 }
 
+// decodeWorkflow reads a workflow and refuses a key the types above do not
+// have. Most of those keys change what a step does behind the back of these
+// tests: a `shell` that ignores its script, set for a step or as a default,
+// leaves every check green. A key that is needed gets a field, and a test of
+// what it may say.
+func decodeWorkflow(text string) (workflow, error) {
+	var parsed workflow
+	decoder := yaml.NewDecoder(strings.NewReader(text))
+	decoder.KnownFields(true)
+	err := decoder.Decode(&parsed)
+	return parsed, err
+}
+
+func TestUnknownKeysOfAWorkflowAreRefused(t *testing.T) {
+	t.Parallel()
+	const good = "name: x\non: {push: {}}\njobs:\n  a:\n    runs-on: y\n    steps:\n      - run: make test\n"
+	if _, err := decodeWorkflow(good); err != nil {
+		t.Fatal(err)
+	}
+	for key, text := range map[string]string{
+		"shell":     good + "        shell: \"true {0}\"\n",
+		"container": strings.Replace(good, "    steps:", "    container: z\n    steps:", 1),
+		"secrets":   strings.Replace(good, "    steps:", "    secrets: inherit\n    steps:", 1),
+		"defaults":  good + "defaults: {run: {shell: \"true {0}\"}}\n",
+	} {
+		if _, err := decodeWorkflow(text); err == nil || !strings.Contains(err.Error(), "field "+key+" not found") {
+			t.Errorf("a workflow with %q is read with the error %v, want it refused", key, err)
+		}
+	}
+}
+
 func parseWorkflow(t *testing.T, path string) workflow {
 	t.Helper()
-	var parsed workflow
-	if err := yaml.Unmarshal([]byte(read(t, path)), &parsed); err != nil {
+	parsed, err := decodeWorkflow(read(t, path))
+	if err != nil {
 		t.Fatalf("%s: %v", path, err)
 	}
 	if len(parsed.Jobs) == 0 {
@@ -165,18 +213,19 @@ var allowedConditions = []string{
 	"always()",
 }
 
-var (
-	// A command whose failure is thrown away.
-	ignoredFailure = regexp.MustCompile(`\|\|\s*(?:true\b|:(?:\s|$)|exit 0\b)|;\s*true\s*$|\bset \+e\b`)
-	// A secret of the repository, in any of the forms an expression or a
-	// reusable workflow reads one.
-	secretUse = regexp.MustCompile(`\bsecrets\s*[.\[:]`)
-)
+// A command whose failure is thrown away.
+var ignoredFailure = regexp.MustCompile(`\|\|\s*(?:true\b|:(?:\s|$)|exit 0\b)|;\s*true\s*$|\bset \+e\b`)
+
+// releaseWorkflow is the one workflow that publishes. It never runs the code
+// of a pull request, and what it may do beyond the others is held by
+// TestReleaseWorkflowPublishesOnlyWhatWasChecked.
+const releaseWorkflow = ".github/workflows/release.yml"
 
 // TestWorkflowsAreLeastPrivilegeAndBounded: the checking workflows run
 // code from pull requests, so they get a read-only token and no secret,
 // cannot hang, and start only for pull requests, the main branch and
-// schedules.
+// schedules. The release workflow starts only for a tag, and one job of it
+// may write and read secrets.
 func TestWorkflowsAreLeastPrivilegeAndBounded(t *testing.T) {
 	t.Parallel()
 	for _, path := range workflows(t) {
@@ -193,16 +242,24 @@ func TestWorkflowsAreLeastPrivilegeAndBounded(t *testing.T) {
 				if job.TimeoutMinutes <= 0 {
 					t.Errorf("job %q has no timeout-minutes; a hung job would run for six hours", name)
 				}
+				// The secrets of the repository belong to an environment.
+				if path != releaseWorkflow && !job.Environment.IsZero() {
+					t.Errorf("job %q enters an environment, whose secrets it could read", name)
+				}
+				if path == releaseWorkflow && name == publishJob {
+					continue
+				}
 				for scope, level := range job.Permissions {
 					if level != "read" && level != "none" {
-						t.Errorf("job %q asks for %s: %s; the checking workflows only read", name, scope, level)
+						t.Errorf("job %q asks for %s: %s; everything but the job that publishes only reads", name, scope, level)
 					}
 				}
 			}
-			checkTriggers(t, parsed)
-			if match := secretUse.FindString(read(t, path)); match != "" {
-				t.Errorf("the workflow reads a secret (%q); it runs the code of pull requests, which must not see one", match)
+			if path == releaseWorkflow {
+				checkReleaseTrigger(t, parsed)
+				return
 			}
+			checkTriggers(t, parsed)
 		})
 	}
 }
@@ -320,7 +377,72 @@ func checkTriggers(t *testing.T, parsed workflow) {
 	}
 }
 
-var expression = regexp.MustCompile(`\$\{\{.*?\}\}`)
+// TestNoExpressionOfTheEventReachesAShell: GitHub writes the value of an
+// expression into the script before the shell reads it, so the name of a
+// branch or a tag could carry a command. Only the values of the matrix, which
+// the workflow itself spells out, may stand in a script; everything else goes
+// through a variable.
+func TestNoExpressionOfTheEventReachesAShell(t *testing.T) {
+	t.Parallel()
+	for _, path := range workflows(t) {
+		for name, job := range parseWorkflow(t, path).Jobs {
+			for _, step := range job.Steps {
+				for _, found := range expression.FindAllString(step.Run, -1) {
+					if !matrixValue.MatchString(found) {
+						t.Errorf("%s, job %q, step %q writes %s into a shell script; pass it in `env`",
+							path, name, firstLine(step.Name, step.Run), found)
+					}
+				}
+			}
+		}
+	}
+}
+
+var matrixValue = regexp.MustCompile(`^\$\{\{ matrix\.[a-z-]+ \}\}$`)
+
+var expression = regexp.MustCompile(`(?s)\$\{\{.*?\}\}`)
+
+// harmlessExpression is an expression any workflow may have, in the one way
+// it is written.
+var harmlessExpression = regexp.MustCompile(`^\$\{\{ (matrix\.[a-z-]+|github\.(workflow|ref|ref_name)) \}\}$`)
+
+// releaseExpressions are the others: each is in the release workflow, once,
+// and checkSecrets says where.
+var releaseExpressions = []string{
+	"${{ steps.archives.outputs.sums }}",
+	"${{ secrets.GPG_PRIVATE_KEY }}", "${{ secrets.PASSPHRASE }}", "${{ github.token }}", "${{ needs.check.outputs.sums }}",
+}
+
+// otherExpressions returns the expressions of a workflow that not every
+// workflow may have.
+func otherExpressions(text string) []string {
+	return slices.DeleteFunc(expression.FindAllString(text, -1), harmlessExpression.MatchString)
+}
+
+// TestWorkflowsReadNoSecret: a secret and a token have many spellings, such
+// as a whole context in one expression or an index in brackets. So the
+// expressions that may be used are listed, and not the ones that may not.
+func TestWorkflowsReadNoSecret(t *testing.T) {
+	t.Parallel()
+	for _, path := range workflows(t) {
+		var want []string
+		if path == releaseWorkflow {
+			want = releaseExpressions
+		}
+		if got := otherExpressions(read(t, path)); !slices.Equal(got, want) {
+			t.Errorf("%s has the expressions %q besides the harmless ones, want %q", path, got, want)
+		}
+	}
+	for text, harmless := range map[string]bool{
+		"${{ matrix.cli-version }}": true, "${{ github.ref_name }}": true,
+		"${{ toJSON(secrets) }}": false, "${{ SECRETS.KEY }}": false, "${{\n  secrets.KEY }}": false,
+		"${{ github['token'] }}": false, "${{ toJSON(github) }}": false, "${{ github.event.pull_request.title }}": false,
+	} {
+		if got := len(otherExpressions(text)) == 0; got != harmless {
+			t.Errorf("%q counts as harmless: %t, want %t", text, got, harmless)
+		}
+	}
+}
 
 var makeCall = regexp.MustCompile(`\bmake\s+((?:[A-Za-z0-9_-]+(?:=\S+)?\s*)+)`)
 
@@ -358,7 +480,10 @@ func TestWorkflowsCallMakeTargetsThatExist(t *testing.T) {
 	}
 	// The targets the workflows are known to need. If the test stops seeing
 	// them, it stopped reading the workflows properly.
-	for _, target := range []string{"lint", "lint-config", "build", "test", "docs", "govulncheck", "server-up", "testacc", "server-down"} {
+	for _, target := range []string{
+		"lint", "lint-config", "build", "test", "docs", "govulncheck", "server-up", "testacc", "server-down",
+		"release-config", "release-snapshot", "release-try", "release-build", "goreleaser",
+	} {
 		if !called[target] {
 			t.Errorf("no workflow calls `make %s` any more; if that is intended, update this list", target)
 		}
@@ -367,16 +492,22 @@ func TestWorkflowsCallMakeTargetsThatExist(t *testing.T) {
 
 var scriptCall = regexp.MustCompile(`hack/[A-Za-z0-9_.-]+\.sh`)
 
-// TestScriptsExistAndAreExecutable covers the scripts the Makefile calls.
+// TestScriptsExistAndAreExecutable covers the scripts that the Makefile, the
+// workflows and other scripts call by their path.
 func TestScriptsExistAndAreExecutable(t *testing.T) {
 	t.Parallel()
-	scripts := scriptCall.FindAllString(read(t, "Makefile"), -1)
-	if len(scripts) == 0 {
-		t.Fatal("the Makefile calls no script under hack/; the test reads the wrong file")
+	called := map[string]string{}
+	for _, path := range slices.Concat([]string{"Makefile"}, workflows(t), walk(t, "hack")) {
+		for _, script := range scriptCall.FindAllString(read(t, path), -1) {
+			called[script] = path
+		}
 	}
-	for _, script := range scripts {
+	if len(called) == 0 {
+		t.Fatal("nothing calls a script under hack/; the test reads the wrong files")
+	}
+	for script, path := range called {
 		if !isExecutable(script) {
-			t.Errorf("the Makefile calls %s, which does not exist or is not executable", script)
+			t.Errorf("%s calls %s, which does not exist or is not executable", path, script)
 		}
 	}
 }
@@ -424,6 +555,19 @@ func TestMakefileRunsTheWholeSuite(t *testing.T) {
 		"testacc":     {`hack/testacc.sh "$(TF_CLI)" $(TESTARGS)`},
 		"server-up":   {"hack/server.sh up $(subst $(comma), ,$(MLFLOW_ACC_SERVERS))"},
 		"server-down": {"hack/server.sh down"},
+		// Nothing but the workflow publishes: what a person can call by hand
+		// leaves GitHub alone.
+		"release-prepare":  {`hack/release.sh prepare "$(VERSION)"`},
+		"release-check":    {`hack/release.sh check "$(TAG)"`},
+		"release-notes":    {`@hack/release.sh notes "$(TAG)"`},
+		"release-config":   {`"$(GORELEASER)" check`},
+		"release-snapshot": {`"$(GORELEASER)" release --snapshot --clean --skip=sign`},
+		// The tag is the one that is asked for, also when the commit has another.
+		"release-build": {
+			`GORELEASER_CURRENT_TAG="$(TAG)" "$(GORELEASER)" release --clean --skip=publish,sign`,
+			`hack/archives.sh check "$(TAG:v%=%)"`,
+		},
+		"release-try": {`hack/archives.sh try "$(TF_CLI)"`},
 	} {
 		if got := recipe(t, target); !slices.Equal(got, want) {
 			t.Errorf("the recipe of `make %s` is\n  %q\nwant\n  %q", target, got, want)
@@ -630,6 +774,19 @@ func composeServices(t *testing.T) []string {
 	return names
 }
 
+// generatedFilesCheck is the step that compares the generated files with what
+// was committed, with the error it ends with. It is spelt out, because a
+// step that finds a difference and goes on looks almost the same.
+func generatedFilesCheck(message string) string {
+	return `if [ -n "$(git status --porcelain)" ]; then
+  git status --short
+  git diff
+  echo "::error::` + message + `"
+  exit 1
+fi
+`
+}
+
 // TestChecksWorkflowKeepsItsChecks holds the checks of ci.yml that are
 // commands of their own and not Makefile targets.
 func TestChecksWorkflowKeepsItsChecks(t *testing.T) {
@@ -642,39 +799,82 @@ func TestChecksWorkflowKeepsItsChecks(t *testing.T) {
 			commands = append(commands, step.Run)
 		}
 	}
-	all := strings.Join(commands, "\n")
 	for _, check := range []string{
 		// Both modules: the tools module pins the documentation generator.
-		"go mod tidy -diff\ncd tools && go mod tidy -diff",
-		// The generated files are compared with what was committed.
-		`if [ -n "$(git status --porcelain)" ]; then`,
-		"exit 1",
+		"go mod tidy -diff\ncd tools && go mod tidy -diff\n",
+		generatedFilesCheck("generated files are out of date; run 'make docs' and commit the result"),
 	} {
-		if !strings.Contains(all, check) {
+		if !slices.Contains(commands, check) {
 			t.Errorf("%s no longer runs %q", path, check)
 		}
 	}
 
-	// The docs are rendered with a Terraform the acceptance tests run too,
-	// so that one release is the newest everywhere.
-	var lanes []string
-	for _, row := range matrix(t) {
-		if row["cli"] == "terraform" {
-			lanes = append(lanes, row["cli-version"])
+	// What a release would publish is built and installed for every change.
+	var archives []string
+	for _, step := range jobs["archives"].Steps {
+		if step.Run != "" {
+			archives = append(archives, step.Run)
 		}
 	}
-	found := false
-	for _, step := range jobs["docs"].Steps {
-		if !strings.HasPrefix(step.Uses, "hashicorp/setup-terraform@") {
+	if want := []string{
+		"make release-config", "make release-snapshot", "make release-try TF_CLI=terraform", "make release-try TF_CLI=tofu",
+	}; !slices.Equal(archives, want) {
+		t.Errorf("%s, job \"archives\" runs %q, want %q", path, archives, want)
+	}
+}
+
+// newestLane returns the newest release of the CLI in the acceptance matrix.
+func newestLane(t *testing.T, cli string) string {
+	t.Helper()
+	var newest capability.Version
+	for _, row := range matrix(t) {
+		if row["cli"] != cli {
 			continue
 		}
-		found = true
-		if version := step.With["terraform_version"]; !slices.Contains(lanes, version) {
-			t.Errorf("%s renders the docs with Terraform %q; the acceptance lanes run %v", path, version, lanes)
+		version, err := capability.ParseVersion(row["cli-version"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if newest.Less(version) {
+			newest = version
 		}
 	}
-	if !found {
-		t.Errorf("%s: the docs job installs no Terraform, which the documentation generator needs", path)
+	return newest.String()
+}
+
+// TestWorkflowsInstallTheNewestCLIOfTheMatrix: outside the matrix a workflow
+// uses the newest Terraform and OpenTofu the acceptance tests run, so that
+// the docs are rendered, the archives are tried and a release is installed
+// with a CLI the provider is tested with.
+func TestWorkflowsInstallTheNewestCLIOfTheMatrix(t *testing.T) {
+	t.Parallel()
+	installs := map[string]string{"hashicorp/setup-terraform": "terraform", "opentofu/setup-opentofu": "tofu"}
+	found := map[string]int{}
+	for _, path := range workflows(t) {
+		if path == ".github/workflows/acceptance.yml" {
+			continue
+		}
+		for name, job := range parseWorkflow(t, path).Jobs {
+			for _, step := range job.Steps {
+				action, _, _ := strings.Cut(step.Uses, "@")
+				cli, installed := installs[action]
+				if !installed {
+					continue
+				}
+				found[cli]++
+				if got, want := step.With[cli+"_version"], newestLane(t, cli); got != want {
+					t.Errorf("%s, job %q installs %s %q; the newest lane runs %s", path, name, cli, got, want)
+				}
+				if step.With[cli+"_wrapper"] != "false" {
+					t.Errorf("%s, job %q installs %s with its wrapper, which changes what a script reads", path, name, cli)
+				}
+			}
+		}
+	}
+	for _, cli := range installs {
+		if found[cli] == 0 {
+			t.Errorf("no workflow installs %s outside the matrix; the test reads the wrong steps", cli)
+		}
 	}
 }
 
