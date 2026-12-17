@@ -93,26 +93,18 @@ they are. An alias that is already gone, or whose model is, is destroyed
 without an error; the one exception is described under "Without administrator
 rights".
 
+When the registered model is destroyed in the same run and that is refused, because
+it has versions and `force_destroy` is `false`, the alias is gone already: Terraform
+destroys it first. The next `terraform apply` puts it back.
+
 ## Workspaces
 
 On a server started with `--enable-workspaces` an alias lives where its model
-lives. `workspace` names that workspace; unset, it is the workspace of the
-provider configuration, or the server's `default` workspace. For a model that
-names its workspace, set `workspace = mlflow_registered_model.<name>.workspace`
-on the alias.
-
-A server without workspaces reports the workspace `default` for everything it
-holds, and that is what `workspace` shows there. The attribute may be set to
-`default` on such a server, which is what following the workspace of the model
-comes to, and what a configuration says that Terraform generated from an
-import; any other name is an error.
-
-The state keeps the workspace, and the provider reads and changes the alias
-there, whatever the provider is configured for at that moment. A change of
-`workspace`, or of the provider's workspace while `workspace` is unset,
-replaces the alias, which needs a model of that name and the version in the
-new workspace. When the server does not have the workspace the provider was
-pointed at, the plan fails instead of destroying the alias.
+lives. For a model that names its workspace, set
+`workspace = mlflow_registered_model.<name>.workspace` on the alias. A change of the
+workspace replaces the alias, which needs a model of that name and the version in
+the new one. The guide [Workspaces](../guides/workspaces.md) has the rules, and what
+a misspelt workspace does.
 
 ## A server that is not there yet
 
@@ -123,19 +115,13 @@ every plan.
 
 ## Without administrator rights
 
-Under MLflow's basic-auth app, an alias is a part of its registered model. A
-user who is not an administrator can set and remove the aliases of the models
-it created. For the model of another user the server answers
-`Permission denied`, also for a model that no longer exists.
-
-On a server with workspaces such a user needs a role in the workspace first,
-and is refused to read a model it does not own or that does not exist. An
-alias whose model somebody deleted, or renamed on the server, therefore does
-not show as gone to such a user: every plan of the alias fails with that
-refusal, the plan of a destroy included. The way on is out of the state, with
-`terraform state rm <address>`; after that the alias can be created again, or
-imported when it exists. Use the command: OpenTofu reads a resource before it
-forgets it for a `removed` block, and that read is refused as well.
+Under MLflow's basic-auth app, an alias is a part of its registered model: a user
+who is not an administrator can set and remove the aliases of the models it created.
+On a server with workspaces it needs a role in the workspace, and an alias whose
+model somebody deleted or renamed does not show as gone to it: every plan fails until
+the resource is taken out of the state.
+[Compatibility](../guides/compatibility.md#without-administrator-rights) has the
+details and the way on.
 
 {{ .SchemaMarkdown | trimspace }}
 
@@ -146,5 +132,8 @@ between them. On a server that runs with workspaces the workspace can go in
 front; without it, the model is looked for in the workspace of the provider
 configuration. No part can hold a slash, so the number of parts says which
 form it is.
+
+The guide [Importing existing objects](../guides/importing.md) has import blocks and
+generated configuration.
 
 {{ codefile "shell" "examples/resources/mlflow_registered_model_alias/import.sh" }}

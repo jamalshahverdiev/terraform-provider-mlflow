@@ -16,9 +16,33 @@ The provider talks to the server's REST API. It does not install MLflow and
 does not manage its database or its artifact store. Managed MLflow on
 Databricks is covered by the Databricks provider, not by this one.
 
-Two guides go with this page: **Compatibility** lists the supported MLflow,
-Terraform and OpenTofu releases and what each group of objects needs from the
-server, and **Authentication** shows every way to log in.
+## What it manages
+
+| Object | Resource | Data source |
+|---|---|---|
+| Experiments | [`mlflow_experiment`](resources/experiment.md) | [`mlflow_experiment`](data-sources/experiment.md) |
+| Registered models | [`mlflow_registered_model`](resources/registered_model.md) | [`mlflow_registered_model`](data-sources/registered_model.md) |
+| Aliases of registered models | [`mlflow_registered_model_alias`](resources/registered_model_alias.md) | in the one of the model |
+| Webhooks | [`mlflow_webhook`](resources/webhook.md) | |
+| The server itself | | [`mlflow_server`](data-sources/server.md) |
+
+Runs, traces and the versions of a model come from training code and are not
+managed here.
+
+Guides:
+
+- [Authentication](guides/authentication.md): every way to log in, and what the
+  errors mean.
+- [Compatibility](guides/compatibility.md): the supported releases of MLflow,
+  Terraform and OpenTofu, what each object needs from the server, and what a user
+  without administrator rights can manage.
+- [Importing existing objects](guides/importing.md): ids, import blocks and
+  generated configuration.
+- [Experiments and soft delete](guides/experiments-and-soft-delete.md): what a
+  destroy leaves behind, and how to get it back.
+- [Workspaces](guides/workspaces.md): where an object lives on a server with
+  workspaces, and what a change of the workspace does.
+- [Secrets](guides/secrets.md): how a secret stays out of the plan and the state.
 
 ## Example Usage
 
@@ -33,7 +57,8 @@ terraform {
 
 # A server with MLflow's basic-auth app. Keep the password out of the
 # configuration: a variable here, or the MLFLOW_TRACKING_PASSWORD
-# environment variable and no password attribute at all.
+# environment variable and no password attribute at all. An ephemeral variable
+# is in no state and no saved plan.
 provider "mlflow" {
   tracking_uri = "https://mlflow.example.com"
   username     = "terraform"
@@ -42,6 +67,7 @@ provider "mlflow" {
 
 variable "mlflow_password" {
   type      = string
+  ephemeral = true
   sensitive = true
 }
 ```
@@ -49,8 +75,8 @@ variable "mlflow_password" {
 ## Configuration from the environment
 
 The provider reads the environment variables of MLflow's own client. In a
-shell where the `mlflow` command already works, an empty provider block is
-enough:
+shell where the `mlflow` command works through these variables, an empty provider
+block is enough:
 
 ```terraform
 provider "mlflow" {}

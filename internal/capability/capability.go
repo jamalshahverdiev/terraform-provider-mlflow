@@ -104,6 +104,10 @@ type Requirement struct {
 	// Admin: where the auth app runs, the provider's user must be an
 	// administrator.
 	Admin bool
+	// NotManaged: the provider has no resource for these objects. Their row
+	// is here for what it says about servers, and the guide leaves it out: a
+	// page that names an object promises that it can be managed.
+	NotManaged bool
 }
 
 var table = []Requirement{
@@ -116,20 +120,23 @@ var table = []Requirement{
 	},
 	{
 		Feature: Gateway, Label: "AI Gateway secrets, model definitions and endpoints",
-		Since: Version{Major: 3, Minor: 8}, SQLStore: true, GatewayEnabled: true,
+		Since: Version{Major: 3, Minor: 8}, SQLStore: true, GatewayEnabled: true, NotManaged: true,
 	},
 	{
 		Feature: GatewayBudgets, Label: "AI Gateway budget policies",
-		Since: Version{Major: 3, Minor: 11, Patch: 1}, SQLStore: true, GatewayEnabled: true,
+		Since: Version{Major: 3, Minor: 11, Patch: 1}, SQLStore: true, GatewayEnabled: true, NotManaged: true,
 	},
-	{Feature: Workspaces, Label: "Workspaces", Since: Version{Major: 3, Minor: 10}, WorkspacesEnabled: true},
+	{
+		Feature: Workspaces, Label: "Workspaces",
+		Since: Version{Major: 3, Minor: 10}, WorkspacesEnabled: true, NotManaged: true,
+	},
 	{
 		Feature: Auth, Label: "Users, roles and permissions",
-		Since: Version{Major: 3, Minor: 13}, AuthApp: true, Admin: true,
+		Since: Version{Major: 3, Minor: 13}, AuthApp: true, Admin: true, NotManaged: true,
 	},
 }
 
-// Table returns every row, in the order the guide prints them.
+// Table returns every row, in the order the guide prints those it has.
 func Table() []Requirement {
 	return slices.Clone(table)
 }

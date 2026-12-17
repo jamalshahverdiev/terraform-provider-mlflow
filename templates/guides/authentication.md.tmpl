@@ -9,7 +9,7 @@ description: |-
 
 How the provider has to log in depends on what stands in front of the MLflow
 server. Whatever applies, the
-[`mlflow_server`](../data-sources/server) data source shows the result: whether
+[`mlflow_server`](../data-sources/server.md) data source shows the result: whether
 the server runs the basic-auth app, which user the provider is, and whether
 that user is an administrator.
 
@@ -46,10 +46,16 @@ export MLFLOW_TRACKING_USERNAME=terraform
 export MLFLOW_TRACKING_PASSWORD=...
 ```
 
-The provider also works for a user who is not an administrator. What that
-user may read and change is decided by the permissions it holds on the
-server. Webhooks are the exception: MLflow lets only an administrator manage
-them.
+MLflow's client can also keep them in the file `~/.mlflow/credentials`. The provider
+does not read that file.
+
+Whatever way the password takes, declare its variable with `ephemeral = true`:
+a saved plan holds the value of any other variable. [Secrets](secrets.md) has
+more on this.
+
+The user does not have to be an administrator.
+[Compatibility](compatibility.md#without-administrator-rights) lists what a user
+who is not one can manage.
 
 The basic-auth app does not accept tokens. A `token` sent to it is refused
 like a missing password.
@@ -133,8 +139,9 @@ throwaway server only.
 |---|---|
 | `authentication failed ... asks for credentials and the provider has none` | The server runs the basic-auth app, or a proxy wants credentials, and neither the provider block nor the environment has any. |
 | `authentication failed ... rejected the password of user` | The user or the password is wrong. |
-| `authentication failed ... rejected the token` | The server does not accept this token. MLflow's basic-auth app accepts none. |
+| `authentication failed ... rejected the token` | The server does not accept this token. MLflow's basic-auth app accepts none. With `auth_cache_ttl_seconds` in its configuration the app answers a token with `HTTP 500` and an error page instead, and the error names no token. |
 | `redirects to another address` or `an HTML page ... instead of MLflow's answer` | A proxy in front of MLflow answered instead of MLflow, usually to send a browser to a login page. |
 | `refuses requests addressed to the host` | MLflow checks the host name a request is addressed to and, unless told otherwise, accepts only `localhost` and private network addresses. A server reached by a DNS name has to be started with `--allowed-hosts` or `MLFLOW_SERVER_ALLOWED_HOSTS`, naming the host of `tracking_uri` with its port if it has one. The list replaces the defaults. |
-| `does not answer like an MLflow server` | `tracking_uri` points somewhere else, or lacks the server's `--static-prefix`. |
+| `does not answer like an MLflow server` | `tracking_uri` points somewhere else, or lacks the server's `--static-prefix`. Or a proxy refused the request: the end of the message has its status and its answer, and what has to be checked is the `token` or the `headers`. |
+| `tls: failed to verify certificate` | The certificate of the server is not from an authority this machine trusts, or not for this host name. For a private authority set `ca_cert_file`, as under [TLS](#tls). |
 | `the provider does not send a write on to another address` | The server redirects the request, usually from `http` to `https`. Set `tracking_uri` to the address it redirects to. |

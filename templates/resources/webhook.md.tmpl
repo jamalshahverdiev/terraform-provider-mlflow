@@ -36,6 +36,12 @@ and that is in the plan and in the state.
 - A change of `secret_wo` alone does nothing, and no plan shows it.
 - To remove the secret, remove both attributes.
 
+Every release of Terraform and OpenTofu that this provider supports has write-only
+attributes.
+
+The guide [Secrets](../guides/secrets.md) has the steps to change a secret without a
+gap, and a secret that comes from a secret store.
+
 **The server never returns the secret**, nor whether there is one. When somebody
 changes it on the server, no plan can show that. To be sure of the secret, send
 it again by changing `secret_wo_version`.
@@ -118,18 +124,10 @@ to the server, so that an event that MLflow adds can be used at once.
 
 ## Workspaces
 
-On a server started with `--enable-workspaces` a webhook lives in a workspace
-and is called for the events of that workspace. `workspace` names it; unset, it
-is the workspace of the provider configuration, or the server's `default`
-workspace. The state keeps the workspace, and the provider reads and changes the
-webhook there, whatever the provider is configured for at that moment.
-
-A webhook cannot move. A change of `workspace`, or of the provider's workspace
-while `workspace` is unset, replaces it. When the server does not have the
-workspace the provider was pointed at, the plan fails instead.
-
-A server without workspaces shows `default`. The attribute may be set to
-`default` there; any other name is an error.
+On a server started with `--enable-workspaces` a webhook lives in a workspace and is
+called for the events of that workspace. A webhook cannot move: a change of the
+workspace replaces it. The guide [Workspaces](../guides/workspaces.md) has the rules,
+and what a misspelt workspace does.
 
 ## Administrator rights
 
@@ -142,10 +140,14 @@ a webhook fails with an error that says so.
 ## Import
 
 A webhook is imported by its id. The name is not enough, because several
-webhooks can have the same one. `MlflowClient().list_webhooks()` of MLflow's
-Python client shows the id of each. On a server that runs with workspaces the
+webhooks can have the same one. For the same reason no create fails because the
+webhook is there already: **import it before the first apply**, or the server has two
+and calls the receiver twice. On a server that runs with workspaces the
 workspace can go in front; without it, the webhook is looked for in the
 workspace of the provider configuration.
+
+The guide [Importing existing objects](../guides/importing.md) has the command that
+lists the ids, import blocks and generated configuration.
 
 {{ codefile "shell" "examples/resources/mlflow_webhook/import.sh" }}
 

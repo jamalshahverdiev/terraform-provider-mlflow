@@ -223,6 +223,16 @@ func (s site) experimentWithID(t *testing.T, id string) client.Experiment {
 	return found
 }
 
+// idOf asks the server for the id of an experiment by its name.
+func (s site) idOf(t *testing.T, name string) string {
+	t.Helper()
+	found, err := s.server().GetExperimentByName(t.Context(), name)
+	if err != nil {
+		t.Fatalf("the experiment %q on the server: %v", name, err)
+	}
+	return found.ID
+}
+
 // create makes an experiment behind Terraform's back, and puts it out of
 // the way when the test is over, so that the servers of a lane can serve a
 // second run of the suite.

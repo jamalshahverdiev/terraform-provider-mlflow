@@ -4,31 +4,39 @@ A Terraform and OpenTofu provider for an MLflow server that you run yourself:
 experiments, registered models and their aliases, and webhooks as code, with
 import for everything it manages.
 
-> Work in progress. Nothing is published yet. What exists today is the
-> provider configuration, the resources `mlflow_experiment`,
-> `mlflow_registered_model`, `mlflow_registered_model_alias` and
-> `mlflow_webhook`, and the data sources `mlflow_experiment`,
-> `mlflow_registered_model` and `mlflow_server`.
-
 This is an independent project. It is not affiliated with or endorsed by the
 MLflow project. MLflow is a trademark of LF Projects, LLC.
 
-## Example
+## Installation
+
+> Nothing is published yet. Until the first release, `terraform init` does not
+> find the provider and the links to the registries lead nowhere.
+> [CONTRIBUTING.md](CONTRIBUTING.md#trying-your-build) says how to use a build of
+> your own.
 
 ```terraform
 terraform {
   required_providers {
     mlflow = {
-      source = "jamalshahverdiev/mlflow"
+      source  = "jamalshahverdiev/mlflow"
+      version = "~> 0.1.0"
     }
   }
 }
+```
 
-provider "mlflow" {
-  tracking_uri = "https://mlflow.example.com"
-  username     = "terraform"
-  password     = var.mlflow_password
-}
+`terraform init` or `tofu init` then installs it from the
+[Terraform Registry](https://registry.terraform.io/providers/jamalshahverdiev/mlflow)
+or the [OpenTofu registry](https://search.opentofu.org/provider/jamalshahverdiev/mlflow).
+The [changelog](CHANGELOG.md) says what each release brought.
+
+## Example
+
+```terraform
+# The address of the server and the login come from MLFLOW_TRACKING_URI,
+# MLFLOW_TRACKING_USERNAME and MLFLOW_TRACKING_PASSWORD, as for the mlflow
+# command.
+provider "mlflow" {}
 
 resource "mlflow_experiment" "fraud" {
   name = "fraud-detection"
@@ -42,88 +50,71 @@ resource "mlflow_registered_model" "fraud" {
   name        = "fraud-detection"
   description = "Scores card payments for fraud."
 }
-
-# What loads models:/fraud-detection@champion gets this version, which
-# training code has registered. Promoting another one is a change of the
-# number, reviewed like any other change.
-resource "mlflow_registered_model_alias" "champion" {
-  name    = mlflow_registered_model.fraud.name
-  alias   = "champion"
-  version = 3
-}
-
-# Calls the deployment pipeline when a version is registered or an alias is
-# set. The secret signs the calls and is kept in no plan and no state.
-resource "mlflow_webhook" "deployments" {
-  name = "deployments"
-  url  = "https://ci.example.com/hooks/mlflow"
-
-  events = [
-    { entity = "MODEL_VERSION", action = "CREATED" },
-    { entity = "MODEL_VERSION_ALIAS", action = "CREATED" },
-  ]
-
-  secret_wo         = var.deployments_secret
-  secret_wo_version = 1
-}
 ```
 
-The provider reads the environment variables of MLflow's own client
-(`MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD`
-and the others), so in a shell where the `mlflow` command works an empty
-`provider "mlflow" {}` block is enough. The [docs](docs/index.md) describe
-every attribute, and the [authentication guide](docs/guides/authentication.md)
-every way to log in.
+## What it manages
+
+| Object | Resource | Data source |
+|---|---|---|
+| Experiments | [`mlflow_experiment`](docs/resources/experiment.md) | [`mlflow_experiment`](docs/data-sources/experiment.md) |
+| Registered models | [`mlflow_registered_model`](docs/resources/registered_model.md) | [`mlflow_registered_model`](docs/data-sources/registered_model.md) |
+| Aliases of registered models | [`mlflow_registered_model_alias`](docs/resources/registered_model_alias.md) | in the one of the model |
+| Webhooks | [`mlflow_webhook`](docs/resources/webhook.md) | |
+| The server itself | | [`mlflow_server`](docs/data-sources/server.md) |
+
+An experiment or a registered model that holds data is not destroyed unless the
+configuration says so. The secret of a webhook is in no plan and no state.
 
 ## Compatibility
 
 The provider needs MLflow 3.14.0 or newer and refuses an older server. Every
-change is tested against real servers of MLflow 3.14.0, 3.15.2 and 3.18.1,
-each without authentication, with the basic-auth app, and with the basic-auth
-app and workspaces, on SQLite and on PostgreSQL.
+change is tested against real servers of MLflow 3.14.0, 3.15.2 and 3.18.1:
+without authentication, with the basic-auth app, and with the basic-auth app and
+workspaces, each on SQLite, and the last one on PostgreSQL too.
 
 | CLI | Oldest supported release |
 |---|---|
 | Terraform | 1.17.1 |
 | OpenTofu | 1.13.9 |
 
-The [compatibility guide](docs/guides/compatibility.md) lists what each group
-of objects needs from the server.
+The [compatibility guide](docs/guides/compatibility.md) says what each object
+needs from the server, what happens on a newer server, and what a user without
+administrator rights can manage.
+
+## Documentation
+
+The registries show the documentation of each release. The same pages are in
+this repository: [the provider](docs/index.md) and the guides
+[Authentication](docs/guides/authentication.md),
+[Compatibility](docs/guides/compatibility.md),
+[Importing existing objects](docs/guides/importing.md),
+[Experiments and soft delete](docs/guides/experiments-and-soft-delete.md),
+[Workspaces](docs/guides/workspaces.md) and [Secrets](docs/guides/secrets.md).
+
+## Reporting a problem
+
+[Open an issue](https://github.com/jamalshahverdiev/terraform-provider-mlflow/issues/new/choose);
+the form asks for the versions and the configuration that shows the problem.
+Please leave passwords, tokens and state files out of it. For a vulnerability
+see [SECURITY.md](SECURITY.md).
 
 ## Development
 
-You need Go, Docker with the compose plugin, and Terraform or OpenTofu.
+You need Go, Docker with the compose plugin, Terraform or OpenTofu, and `jq`,
+`curl` and `unzip`, which the scripts of a release and their tests use. `make docs`
+needs Terraform itself.
 
 ```shell
 make build        # the provider binary in bin/
-make lint         # golangci-lint, at the version the Makefile pins
-make test         # unit tests and the tests of the repository itself; no server
+make lint test    # the linter, the unit tests and the tests of the repository; no server
 make docs         # regenerate docs/ after a change to a schema, template or example
+
+make server-up testacc server-down    # the acceptance tests, against MLflow servers in containers
 ```
 
-The acceptance tests drive a real Terraform or OpenTofu against real MLflow
-servers in containers: one without authentication, one with the basic-auth
-app, one with the basic-auth app and workspaces behind a static prefix, and
-one with the basic-auth app and workspaces on PostgreSQL. Next to them runs a
-small receiver for the webhooks the servers call. Each start is an empty
-server.
-
-```shell
-make server-up                 # start the four servers and wait until they are healthy
-make testacc                   # with Terraform
-make testacc TF_CLI=tofu       # with OpenTofu
-make server-down
-```
-
-`MLFLOW_VERSION` selects the MLflow release for both `server-up` and
-`testacc`, for example `make server-up testacc MLFLOW_VERSION=3.15.2`.
-`TESTARGS` is passed to `go test`, for example
-`make testacc TESTARGS='-run TestAccServerDataSource -v'`. A run without it
-is a run of the whole suite: it fails when a test was skipped, or when the
-number of tests that passed is not the one `hack/testacc.sh` expects.
-
-[AGENTS.md](AGENTS.md) is the guide to the code: the layout, what is
-generated, and which test holds which files together.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how a change gets in,
+[AGENTS.md](AGENTS.md) is the guide to the code, and
+[RELEASING.md](RELEASING.md) has the steps of a release.
 
 ## Licence
 

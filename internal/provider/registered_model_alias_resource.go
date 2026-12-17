@@ -97,10 +97,9 @@ func (r *registeredModelAliasResource) Schema(
 			attrWorkspace: workspaceAttribute("Workspace of the registered model, on a server that runs with " +
 				"workspaces. Unset, it is the workspace of the provider configuration, or the server's " +
 				"`default` workspace. For a model that names its workspace, set this to " +
-				"`mlflow_registered_model.<name>.workspace`. The state keeps the workspace, and the alias is " +
-				"always read and changed there. **A change of this attribute, or of the provider's workspace " +
-				"while this attribute is unset, replaces the alias.** A server without workspaces shows " +
-				"`default`, and any other value is an error there."),
+				"`mlflow_registered_model.<name>.workspace`. **A change of this attribute, or of the provider's " +
+				"workspace while this attribute is unset, replaces the alias.** A server without workspaces " +
+				"shows `default` and takes no other value."),
 			attrModelCreationTimestamp: schema.Int64Attribute{
 				Computed: true,
 				MarkdownDescription: "When the registered model of the alias was created, in milliseconds since " +

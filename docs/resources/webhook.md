@@ -62,6 +62,12 @@ and that is in the plan and in the state.
 - A change of `secret_wo` alone does nothing, and no plan shows it.
 - To remove the secret, remove both attributes.
 
+Every release of Terraform and OpenTofu that this provider supports has write-only
+attributes.
+
+The guide [Secrets](../guides/secrets.md) has the steps to change a secret without a
+gap, and a secret that comes from a secret store.
+
 **The server never returns the secret**, nor whether there is one. When somebody
 changes it on the server, no plan can show that. To be sure of the secret, send
 it again by changing `secret_wo_version`.
@@ -144,18 +150,10 @@ to the server, so that an event that MLflow adds can be used at once.
 
 ## Workspaces
 
-On a server started with `--enable-workspaces` a webhook lives in a workspace
-and is called for the events of that workspace. `workspace` names it; unset, it
-is the workspace of the provider configuration, or the server's `default`
-workspace. The state keeps the workspace, and the provider reads and changes the
-webhook there, whatever the provider is configured for at that moment.
-
-A webhook cannot move. A change of `workspace`, or of the provider's workspace
-while `workspace` is unset, replaces it. When the server does not have the
-workspace the provider was pointed at, the plan fails instead.
-
-A server without workspaces shows `default`. The attribute may be set to
-`default` there; any other name is an error.
+On a server started with `--enable-workspaces` a webhook lives in a workspace and is
+called for the events of that workspace. A webhook cannot move: a change of the
+workspace replaces it. The guide [Workspaces](../guides/workspaces.md) has the rules,
+and what a misspelt workspace does.
 
 ## Administrator rights
 
@@ -180,7 +178,7 @@ a webhook fails with an error that says so.
 - `secret_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Secret the server signs its calls with, 1 to 687 bytes: what a server on PostgreSQL stores, where the secret is kept encrypted. It is write-only: it is sent to the server and is in no plan and no state. Needs `secret_wo_version`, and is sent only when the webhook is created or that attribute changes.
 - `secret_wo_version` (Number) A number of your own that stands for the value of `secret_wo`. Terraform cannot see that a write-only value changed, so change this number together with the secret: any other number sends the secret again. Needs `secret_wo`. Removing both from the configuration removes the secret, in place from MLflow 3.16.0 on, and with a replacement of the webhook on an older server, which cannot remove a secret.
 - `status` (String) Whether the server calls the webhook: `ACTIVE`, the default, or `DISABLED`.
-- `workspace` (String) Workspace the webhook lives in, on a server that runs with workspaces: it is called for the events of that workspace. Unset, it is the workspace of the provider configuration, or the server's `default` workspace. The state keeps the workspace, and the webhook is always read and changed there, whatever the provider is configured for at that moment. **A change of this attribute, or of the provider's workspace while this attribute is unset, replaces the webhook.** A server without workspaces shows `default`, and any other value is an error there.
+- `workspace` (String) Workspace the webhook lives in, on a server that runs with workspaces: it is called for the events of that workspace. Unset, it is the workspace of the provider configuration, or the server's `default` workspace. **A change of this attribute, or of the provider's workspace while this attribute is unset, replaces the webhook.** A server without workspaces shows `default` and takes no other value.
 
 ### Read-Only
 
@@ -198,10 +196,14 @@ Required:
 ## Import
 
 A webhook is imported by its id. The name is not enough, because several
-webhooks can have the same one. `MlflowClient().list_webhooks()` of MLflow's
-Python client shows the id of each. On a server that runs with workspaces the
+webhooks can have the same one. For the same reason no create fails because the
+webhook is there already: **import it before the first apply**, or the server has two
+and calls the receiver twice. On a server that runs with workspaces the
 workspace can go in front; without it, the webhook is looked for in the
 workspace of the provider configuration.
+
+The guide [Importing existing objects](../guides/importing.md) has the command that
+lists the ids, import blocks and generated configuration.
 
 ```shell
 # By the id of the webhook. Its name is not enough: several webhooks can have

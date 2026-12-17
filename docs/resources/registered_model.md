@@ -55,6 +55,12 @@ Because of that the provider refuses to destroy a registered model that has a
 version. Set `force_destroy = true` and apply to allow it. The switch is read
 from the state at the time of the destroy, so it has to be applied before.
 
+**A destroy that is refused can still take the aliases.** An
+`mlflow_registered_model_alias` of the same configuration that refers to the model
+is destroyed before the model is asked for. When the model is then refused, its
+versions are all there and those aliases are gone, and code that loads
+`models:/<model>@<alias>` fails. The next `terraform apply` puts them back.
+
 **A change of `workspace` replaces the registered model.** MLflow cannot move
 one. The old model is destroyed as described here, with the same protection,
 and the new one starts without versions.
@@ -107,10 +113,10 @@ already.
 
 ## Limits
 
-MLflow itself accepts longer names, descriptions and tag values than a
-database with columns of a fixed width stores: SQLite keeps them, PostgreSQL
-and MySQL refuse them. The provider validates what every database stores: a
-name of 255 characters, a description and a tag value of 5000.
+MLflow itself accepts longer names, descriptions and tag values than its
+database may store: SQLite keeps them, PostgreSQL refuses them. The provider
+validates what a server on PostgreSQL stores: a name of 255 characters, a
+description and a tag value of 5000.
 
 The name is one character short of its column. MLflow's basic-auth app writes
 the name into a second, narrower column after the model was created, and
@@ -118,31 +124,12 @@ answers a name of 256 characters with an error for a model that then exists.
 
 ## Workspaces
 
-On a server started with `--enable-workspaces` every registered model lives in
-a workspace, and its name is unique there. `workspace` names it; unset, it is
-the workspace of the provider configuration, or the server's `default`
-workspace. The state keeps the workspace, and the provider reads and changes
-the model there, whatever the provider is configured for at that moment.
-
-A registered model cannot move. When the provider is pointed at another
-workspace while `workspace` is unset, the plan therefore shows a replacement:
-the model is not looked for in the new workspace, found missing and created a
-second time. To keep a model where it is, name its workspace in the resource.
-
-Such a replacement follows from the provider's workspace alone, for every
-model that names none. When the server does not have that workspace, as with a
-misspelt `MLFLOW_WORKSPACE`, the plan fails instead: the apply would destroy
-the models and then fail to create them. A workspace that a resource names
-itself is not checked in the plan, because it may be one that the same apply
-creates.
-
-When the workspace of the state no longer exists on the server, reading the
-model is an error and nothing is removed from the state.
-
-A server without workspaces reports the workspace `default` for everything it
-holds, and that is what `workspace` shows there. The attribute may be set to
-`default` on such a server, as a configuration does that Terraform generated
-from an import; any other name is an error.
+On a server started with `--enable-workspaces` every registered model lives in a
+workspace, and its name is unique there. It is the workspace that `workspace` names,
+or else that of the provider. A model cannot move, so **a change of either replaces
+it**, and the new one has no versions. The guide
+[Workspaces](../guides/workspaces.md) has the rules, and what a misspelt workspace
+does.
 
 ## A server that is not there yet
 
@@ -155,23 +142,14 @@ its server for every plan.
 ## Without administrator rights
 
 Under MLflow's basic-auth app, a user who is not an administrator can create
-registered models and manage the ones it created, also under a new name. It
-cannot change or destroy the models of other users: the server answers
-`Permission denied`, also for a model that no longer exists.
+registered models and manage the ones it created, also under a new name, and not
+those of other users. On a server with workspaces it needs a role in the workspace,
+and a model that somebody deleted does not show as gone to it: every plan fails until
+the resource is taken out of the state.
+[Compatibility](../guides/compatibility.md#without-administrator-rights) has the
+details and the way on.
 
-On a server without workspaces such a user can read the models of other users,
-and so import them.
-
-On a server with workspaces such a user needs a role in the workspace first,
-and reads only the models it created or was granted access to. A read of the
-model of another user is answered with `Permission denied`, and so is a read of
-a model that does not exist. A registered model that somebody deleted on the
-server therefore does not show as gone to such a user: every plan of the
-resource fails with that refusal, the plan of a destroy included. The way on is
-out of the state, with `terraform state rm <address>`; after that the model
-can be created again, or imported when it exists. Use the command: OpenTofu
-reads a resource before it forgets it for a `removed` block, and that read is
-refused as well.
+## What a role can stand in the way of
 
 On MLflow 3.18.1 the basic-auth app refuses to rename or delete a registered
 model while a role holds a permission on exactly the name of the model, for
@@ -190,14 +168,14 @@ refuses that name for all of them.
 
 ### Required
 
-- `name` (String) Name of the registered model, unique in its workspace among models and prompts, and case-sensitive. It is what `terraform import` takes. 1 to 255 characters, not only white space, without `/` and `:`; not `.`, nothing that starts with `..`, and not `*`. MLflow itself lets longer names pass, and a server on PostgreSQL or MySQL then fails to store them. **Changing it renames the model in place**: its versions, tags and aliases stay with it.
+- `name` (String) Name of the registered model, unique in its workspace among models and prompts, and case-sensitive. It is what `terraform import` takes. 1 to 255 characters, not only white space, without `/` and `:`; not `.`, nothing that starts with `..`, and not `*`. MLflow itself lets longer names pass, and a server on PostgreSQL then fails to store them. **Changing it renames the model in place**: its versions, tags and aliases stay with it.
 
 ### Optional
 
 - `description` (String) Description of the registered model, 1 to 5000 characters: what a server on PostgreSQL stores. MLflow keeps an empty description as none, so an empty string is an error; leave the attribute out for a model without a description. A description that is removed from the configuration is removed on the server.
 - `force_destroy` (Boolean) Whether the registered model may be destroyed, or replaced, while it has versions. Defaults to `false`: the provider then refuses, because MLflow removes every version with the model, for good. The value is read from the state when the model is destroyed, so set it to `true` and apply before the destroy.
-- `tags` (Map of String) Tags of the registered model. Terraform manages every tag whose key does not start with `mlflow.`: a tag of that kind that is added on the server shows as drift and is removed. Keys that start with `mlflow.` belong to MLflow and its UI: such a tag is managed only when it is in the configuration, and is otherwise left alone and not shown. After an import, a `mlflow.` tag of the configuration is therefore planned as an addition once. Keys that start with `mlflow.prompt.` are refused: they are how MLflow marks a prompt, and one of them would turn the model into a prompt. Keys have 1 to 250 characters, of letters, digits and `_-. :/`; values at most 5000 characters, what a server on PostgreSQL stores. An empty value is kept; a value that is null is an error, because MLflow has no tag without a value.
-- `workspace` (String) Workspace the registered model lives in, on a server that runs with workspaces. Unset, it is the workspace of the provider configuration, or the server's `default` workspace. The state keeps the workspace, and the model is always read and changed there, whatever the provider is configured for at that moment. A registered model cannot move: **a change of this attribute, or of the provider's workspace while this attribute is unset, replaces the model**, which destroys it in the old workspace, with the protection of `force_destroy`, and creates one without versions in the new. A server without workspaces shows `default`, and any other value is an error there.
+- `tags` (Map of String) Tags of the registered model. **A tag that is on the server and not here is removed**, unless its key starts with `mlflow.`: such a tag is managed only when it is here. Keys have 1 to 250 characters, of letters, digits and `_-. :/`, and do not start with `mlflow.prompt.`; values have at most 5000 characters, what a server on PostgreSQL stores, and are not null.
+- `workspace` (String) Workspace the registered model lives in, on a server that runs with workspaces. Unset, it is the workspace of the provider configuration, or the server's `default` workspace. **A change of this attribute, or of the provider's workspace while this attribute is unset, replaces the model**, and the new one has no versions. A server without workspaces shows `default` and takes no other value.
 
 ### Read-Only
 
@@ -209,6 +187,9 @@ A registered model is imported by its name. On a server that runs with
 workspaces the workspace can go in front; without it, the model is looked for
 in the workspace of the provider configuration. Neither the name of a model nor
 the name of a workspace can hold a slash.
+
+The guide [Importing existing objects](../guides/importing.md) has import blocks and
+generated configuration.
 
 ```shell
 # By the name of the registered model.

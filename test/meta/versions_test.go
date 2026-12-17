@@ -34,9 +34,15 @@ var (
 	releaseNumber      = regexp.MustCompile(`\d+\.\d+(?:\.\d+)?`)
 )
 
+// constraintLine is how the version constraint of a provider starts. In a
+// required_providers block it follows the name "mlflow" and is about the
+// provider.
+var constraintLine = regexp.MustCompile(`\n *version *= *"[^"\n]*$`)
+
 // mlflowMentions returns every MLflow release a text names. Numbers that
-// go on as a fourth are an IP address, and the number in "api/2.0" is the
-// version of the API.
+// go on as a fourth are an IP address, the number in "api/2.0" is the
+// version of the API, and a version constraint names a release of the
+// provider.
 func mlflowMentions(text string) []mention {
 	var found []mention
 	lineAt := func(offset int) int { return strings.Count(text[:offset], "\n") + 1 }
@@ -45,7 +51,7 @@ func mlflowMentions(text string) []mention {
 		if rest := text[end:]; len(rest) > 1 && rest[0] == '.' && rest[1] >= '0' && rest[1] <= '9' {
 			continue
 		}
-		if strings.HasSuffix(text[:start], "api/") {
+		if strings.HasSuffix(text[:start], "api/") || constraintLine.MatchString(text[:start]) {
 			continue
 		}
 		found = append(found, mention{release: text[start:end], line: lineAt(start)})
@@ -101,6 +107,7 @@ func TestMlflowReleasesAreFound(t *testing.T) {
 		{"| Objects | In MLflow since | The server also needs |\n|---|---|---|\n| Webhooks | 3.3.0 | a database |", nil},
 		{`export MLFLOW_ACC_PLAIN_URL="http://127.0.0.1:${PLAIN_PORT:-5001}"`, nil},
 		{"      - mlflow\n      - server\n      - --host=0.0.0.0", nil},
+		{"    mlflow = {\n      source  = \"a/mlflow\"\n      version = \"~> 0.1.0\"\n    }", nil},
 		{"MLflow serves it under `/api/3.0/mlflow/server-info`", nil},
 	}
 	for _, tc := range tests {
@@ -126,7 +133,8 @@ func testedReleases() []string {
 func pinningFiles(t *testing.T) []string {
 	t.Helper()
 	return slices.Concat(
-		[]string{"Makefile", "README.md", "AGENTS.md", "CHANGELOG.md"},
+		[]string{"Makefile", "README.md", "AGENTS.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"},
+		walk(t, ".github/ISSUE_TEMPLATE"),
 		workflows(t),
 		walk(t, "test/server"), walk(t, "hack"), walk(t, "docs"), walk(t, "templates"), walk(t, "examples"),
 	)
@@ -394,7 +402,10 @@ func TestDocsNameOnlyVariablesTheProviderReads(t *testing.T) {
 	webhooks := []string{
 		"MLFLOW_WEBHOOK_ALLOWED_SCHEMES", "MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS", "MLFLOW_WEBHOOK_SECRET_ENCRYPTION_KEY",
 	}
-	ofTheServer := append([]string{hosts}, webhooks...)
+	// What `mlflow gc` needs on a server with workspaces, which the guide to
+	// soft delete says.
+	const workspaces = "MLFLOW_ENABLE_WORKSPACES"
+	ofTheServer := append([]string{hosts, workspaces}, webhooks...)
 	development := []string{"MLFLOW_VERSION", "MLFLOW_ACC_SERVERS"}
 	files := map[string][]string{"README.md": development, "AGENTS.md": development, "CHANGELOG.md": nil}
 	for _, path := range slices.Concat(walk(t, "docs"), walk(t, "templates"), walk(t, "examples")) {

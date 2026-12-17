@@ -41,7 +41,7 @@ const promptsShareNames = "MLflow keeps its prompts in the model registry, where
 const grantsBlock = "MLflow's basic-auth app refuses to rename or delete a registered model while a role holds a " +
 	"permission on exactly its name: the permission would otherwise come to apply to another model. The message " +
 	"above names the role. An administrator has to remove that permission of the role, or change it to one that " +
-	"does not name this model, before the model can be renamed or destroyed. Nothing was changed."
+	"does not name this model, before the model can be renamed or destroyed. The registered model was not changed."
 
 // aliasOfPrompt is the error for an alias that a resource is to take under
 // its care and that belongs to a prompt. Prompts have aliases as models

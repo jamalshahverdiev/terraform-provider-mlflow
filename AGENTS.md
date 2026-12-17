@@ -34,9 +34,16 @@ test/server/                  compose.yaml and the auth app's configuration for 
                               receiver.py, which records the webhook deliveries of the servers
 test/meta/                    tests of the repository itself: workflows, pins, docs, examples
 hack/                         server.sh (test servers, and `mlflow gc` inside one), testacc.sh
-                              (acceptance tests)
+                              (acceptance tests), and for a release: release.sh (the changelog and
+                              the tag), archives.sh (checks and tries what was built),
+                              check-install.sh (installs one version as a user does),
+                              publish-release.sh (builds, signs, publishes), verify-release.sh
+                              (waits for the registries)
 tools/                        a module of its own that pins the documentation generator
-.github/workflows/            ci.yml, acceptance.yml, govulncheck.yml
+.github/workflows/            ci.yml, acceptance.yml, govulncheck.yml, and release.yml for a pushed tag
+.goreleaser.yml               what a release is built of; terraform-registry-manifest.json goes with it
+RELEASING.md                  for the owner: the setup, the steps of a release, what to do when one fails
+CONTRIBUTING.md, SECURITY.md  for everybody else; with .github/ISSUE_TEMPLATE/ and the pull request template
 ```
 
 Dependencies point one way: `provider` uses `client` and `capability`;
@@ -70,7 +77,15 @@ here so that the failure is not a surprise.
 | a provider attribute or its environment variable | its `MarkdownDescription` (name the variable), `EnvironmentVariables` in `config.go`, then `make docs` | `TestProviderDocsNameEveryAttributeAndEnvVar`, `TestEnvironmentVariables` |
 | add a data source or resource | `examples/data-sources/<name>/data-source.tf`, or `examples/resources/<name>/resource.tf` and `import.sh`; then `make docs`. The code lives in `internal/provider/<name>_data_source.go` or `<name>_resource.go`, and every operation starts with `data.server(ctx, capability.<Feature>)`. A resource gets its `kind` in `object.go`, and what it shares with the others (`workspaceAttribute`, `planWorkspace`, `importWorkspace`, `tagsAttribute`, `writeTags`) it takes from there and does not copy | `TestEveryResourceHasExamplesAndImport`, `TestEverySchema`, `TestEveryOperationAsksWhatTheServerIs` |
 | add a resource, or rename one of its acceptance tests | its row in `internal/acctest/proofs.go`: the test that holds each of the nine proofs | `TestEveryResourceHasTheNineProofs` |
-| a workflow | pin each action by commit hash with `# vX.Y.Z`, one `uses` to a line; keep `permissions: contents: read`, a timeout on each job, triggers on pull requests, main and schedules only; no secrets, no `continue-on-error`, no `|| true`, and no `if` beyond the ones the test lists | `TestActionsArePinnedByCommit`, `TestWorkflowsAreLeastPrivilegeAndBounded`, `TestWorkflowsCannotPassWithoutChecking` |
+| a workflow | pin each action by commit hash with `# vX.Y.Z`, one `uses` to a line; keep `permissions: contents: read`, a timeout on each job, triggers on pull requests, main and schedules only; no secrets, no `continue-on-error`, no `|| true`, no `if` beyond the ones the test lists, no environment, no expression but the ones the test lists, and none but `matrix.*` inside a script. A key that no workflow had before, such as `shell` or `defaults`, is refused until the types of the test have it: add it there together with a check of what it may say | `TestActionsArePinnedByCommit`, `TestWorkflowsAreLeastPrivilegeAndBounded`, `TestWorkflowsCannotPassWithoutChecking`, `TestWorkflowsReadNoSecret`, `TestNoExpressionOfTheEventReachesAShell`, `TestUnknownKeysOfAWorkflowAreRefused` |
+| `release.yml` | it alone starts for a tag, and its job `publish` alone has `contents: write`, the environment `release`, the two secrets and the token. What each job runs and waits for, and the inputs of its checkout and of setup-go, are spelt out in the test | `TestReleaseWorkflowPublishesOnlyWhatWasChecked` |
+| a key of `.goreleaser.yml` that was not there before | `goreleaserConfig` in the test. Many keys of goreleaser run a command or publish somewhere else, and none of those belongs here | `TestGoreleaserRunsNothingElse` |
+| the newest Terraform or OpenTofu of the acceptance matrix | every other workflow that installs one | `TestWorkflowsInstallTheNewestCLIOfTheMatrix` |
+| the platforms or the file names of a release (`.goreleaser.yml`) | `PLATFORMS` in `hack/archives.sh`, the list in the test, and the number of archives in `RELEASING.md`. The changelog gets a line as for any change, which no test asks for | `TestArchivesAreWhatTheRegistriesRead` |
+| the protocol `main.go` serves, or its variable `version` | `terraform-registry-manifest.json`; the linker flag in `.goreleaser.yml` | `TestManifestNamesTheProtocolThatIsServed`, `TestArchivesAreWhatTheRegistriesRead` |
+| a Makefile target, a script or a secret that `RELEASING.md` names | `RELEASING.md` | `TestReleasingNamesWhatExists` |
+| the commands that tag a release | the block in `RELEASING.md`, joined with `&&`: whatever can refuse the tag runs before the push | `TestReleasingChecksTheTagBeforeThePush` |
+| the step that compares the generated files, in `ci.yml` or `release.yml` | `generatedFilesCheck` in the test | `TestChecksWorkflowKeepsItsChecks`, `TestReleaseWorkflowPublishesOnlyWhatWasChecked` |
 | the acceptance matrix | every lane is one row under `include` with `mlflow`, `cli` and `cli-version`; the job passes all three on | `TestLanesRunWhatTheyDeclare`, `TestEveryTestedReleaseHasALane`, `TestCLIFloorsAgree` |
 | a Makefile target or a script under `hack/` | the workflows that call it; the recipes of `test`, `testacc`, `server-up` and `server-down` are spelt out in a test | `TestWorkflowsCallMakeTargetsThatExist`, `TestScriptsExistAndAreExecutable`, `TestMakefileRunsTheWholeSuite` |
 | add or remove an acceptance test or subtest | `ACCEPTANCE_TESTS` in `hack/testacc.sh`; a full run prints the number | the run itself: `make testacc` fails on another number |
@@ -85,6 +100,11 @@ here so that the failure is not a surprise.
 | an MLflow release named in a page | it has to be a tested one, or the release of a row of the capability table | `TestNothingPinsAnotherMLflowRelease` |
 | the events of a webhook (`knownEvents` in `internal/provider/webhook.go`) | the list in `TestAccWebhookResource_events`, then `make docs` | the acceptance test, which holds its list to the docs and to the server |
 | anything a user can see | a line under `## Unreleased` in `CHANGELOG.md` | `TestChangelogHasAnUnreleasedSection` |
+| the version constraint in the README, or its note that nothing is published yet | nothing: `hack/release.sh prepare` writes the one and takes out the other. No other page or example has a constraint | `TestReadmeSaysWhatIsReleased`, `TestNoVersionConstraintIsWrittenByHand` |
+| a file name or a heading of a page | the links to it. In `docs/` a link goes to another page of `docs/`, relative and with `.md` | `TestLinksLeadSomewhere` |
+| add a page to `docs/` (a guide, a data source, a resource) | a link to it in `templates/index.md.tmpl` and in the README | `TestIndexLinksToEveryPage` |
+| a configuration in the README, on the index page or in the guides to importing, soft delete and secrets | the test that runs it, when a value changes that the test replaces | `TestAccDocs_*` in `internal/provider/docs_test.go` |
+| what the issue forms ask | nothing, but both ask for the versions and for how the server is deployed | `TestIssueFormsAskWhatDecidesABug` |
 | add a data source or resource | its name in the README, and an entry in the changelog that starts with ``- Resource `<name>` `` or ``- Data source `<name>` `` | `TestReadmeAndChangelogNameEveryResource` |
 | add or remove a file of `internal/client/testdata` | its row in the README of that directory | `TestEveryRecordedAnswerIsListed` |
 | imports of `internal/client` or `internal/capability` | keep them free of the framework | `TestClientAndCapabilityStayFreeOfTheFramework` |
@@ -661,6 +681,27 @@ of recorded answers and writes down what it was asked. They cover what no
 real server can be made to do on demand: a lost answer, a refusal in the
 middle of an operation, an id that was given away.
 
+## Pages for users
+
+- Both registries show `docs/` and nothing else of the repository. They resolve
+  a relative link to another page as GitHub does, and strip the `.md`, also on
+  the index page (read in the source of both frontends). A link to a file outside
+  of `docs/` leads nowhere there.
+- A block in `terraform` is a whole configuration: formatted, and valid once its
+  variables are declared. `TestAccDocs_everyConfigurationIsValid` runs each of
+  them. A fragment, or one that needs another provider, is a block in `hcl`, and
+  was run before it was written down.
+- What a resource page says is not repeated in a guide. A guide has the steps that
+  go over several pages, and links. What is the same for several resources is in a
+  guide alone, and their pages link to it: the rules of the workspaces, and what a
+  user without administrator rights can do.
+- The description of an attribute has the rule and its one consequence, such as a
+  replacement. The reasons are in the text of the page.
+- A limit of a database is stated for the one it was seen on, which is PostgreSQL.
+- A page says nothing about objects that the provider does not manage. A row of
+  the capability table for such objects has `NotManaged`, and the compatibility
+  guide leaves it out; the first resource takes the mark away.
+
 ## After a change
 
 1. `make lint test`.
@@ -694,9 +735,45 @@ Dropping the oldest release is the same in reverse: the first entry of
 ## Changes and releases
 
 - One change, one branch, one pull request. The three workflows have to be
-  green: checks (lint, unit tests, generated docs), acceptance (every tested
+  green: checks (lint, unit tests, generated docs, the archives of a release
+  built and installed), acceptance (every tested
   MLflow release, both CLIs at their oldest supported and a current release)
   and vulnerabilities.
 - The changelog is written with the change, not at release time.
-- Nothing is published yet. There is no release workflow in this repository;
-  tags and releases are made by the owner.
+- A release is the pull request that `make release-prepare` writes, and a tag
+  that the owner pushes. `RELEASING.md` has the steps, and what only the owner
+  can do. Nothing else publishes: no Makefile target and no other workflow.
+- A published version cannot be changed or withdrawn. So whatever can be
+  wrong is looked for before the draft is made public, which is the last
+  command of `hack/publish-release.sh`; a new check goes before it. No step
+  changes a release that is public, and no tag is moved.
+- The version is written by `hack/release.sh` alone: as a heading of the
+  changelog, and as the constraint in the README, which is the newest full
+  release and its patches, or the newest pre-release while there is no full one.
+  Tags are `vX.Y.Z` and `vX.Y.Z-(alpha|beta|rc).N`.
+- A full release takes in the sections of its pre-releases, so that its notes
+  hold everything since the last full one.
+- What is released is what was prepared. `hack/release.sh check` refuses a tree
+  in which anything but the changelog and the README changed after the commit
+  that wrote the heading of the release: the notes would not name it. The way
+  on, as after a release that failed before it was published, is to revert the
+  pull request of the release and to prepare again.
+- A build of a tag is reproducible, and `release.yml` relies on it: the job
+  that publishes builds the archives again and publishes them only when they
+  have the checksums of those that were tried. No time, path or host name may
+  get into a build. Neither build uses the cache of the workflows, which any run
+  on `main` can write.
+- A commit can have two tags. goreleaser is told which one it builds
+  (`GORELEASER_CURRENT_TAG`), because it takes the highest one when it is left to
+  itself. Go does the same with the version of the module it writes into a
+  binary, which `-buildvcs=false` switches off: a tag that is added later would
+  otherwise change the files.
+- What a build calls itself is asked of the provider, with its flag `-version`.
+  A search for the version in the file can find that of a dependency.
+- goreleaser ignores `--release-notes` when `changelog.disable` is set, and
+  without that setting it makes notes from the commits. The notes are
+  therefore written by `hack/publish-release.sh`, with the request that makes
+  the release public.
+- The scripts of a release are tested with stand-ins for `git`, `gh`, `gpg`,
+  `goreleaser` and the CLIs, and against a local server in the place of a
+  registry (`release_test.go` and `publish_test.go` in `test/meta`).

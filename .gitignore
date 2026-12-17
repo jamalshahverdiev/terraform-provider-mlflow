@@ -57,9 +57,3 @@ id_ed25519.*
 credentials
 credentials.json
 *.credentials
-
-# Local working notes; never part of the repository
-CONTEXT*.md
-CONTEXT*.MD
-context.txt
-session.txt

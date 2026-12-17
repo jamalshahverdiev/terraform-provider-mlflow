@@ -81,7 +81,7 @@ func (r *experimentResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Required: true,
 				MarkdownDescription: fmt.Sprintf("Name of the experiment, unique in its workspace and "+
 					"case-sensitive. 1 to %d characters: MLflow itself lets longer names pass, and a server on "+
-					"PostgreSQL or MySQL then fails to store them. Changing it renames the experiment.",
+					"PostgreSQL then fails to store them. Changing it renames the experiment.",
 					maxExperimentNameLength),
 				// Characters, as MLflow and its database count them, not bytes.
 				Validators: []validator.String{stringvalidator.UTF8LengthBetween(1, maxExperimentNameLength)},
@@ -89,30 +89,21 @@ func (r *experimentResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			attrArtifactLocation: schema.StringAttribute{
 				Optional: true,
 				Computed: true,
-				MarkdownDescription: "Where the artifacts of the experiment's runs are stored, such as " +
-					"`s3://bucket/prefix`. Unset, the server chooses, and the attribute shows what it chose. " +
-					"MLflow cannot change the location of an existing experiment, so **changing the value " +
-					"replaces the experiment**: the old one is destroyed as described above, and the new one " +
-					"starts without runs. Removing the attribute from the configuration changes nothing. The " +
-					"value must be a URI with a scheme or an absolute path, because the server stores a relative " +
-					"path as a path under its own working directory; the scheme `file` has to be in lower case. " +
-					"A server that runs with workspaces decides the location itself and refuses the attribute, " +
-					"so setting it there is an error.",
+				MarkdownDescription: "Where the artifacts of the experiment's runs are stored: a URI with a " +
+					"scheme, such as `s3://bucket/prefix`, or an absolute path. Unset, the server chooses, and " +
+					"the attribute shows what it chose. **Changing the value replaces the experiment**, and the " +
+					"new one has no runs; removing the attribute changes nothing. On a server that runs with " +
+					"workspaces, setting it is an error.",
 				Validators: []validator.String{artifactLocation{}},
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
-			attrTags: tagsAttribute(fmt.Sprintf("Tags of the experiment. Terraform manages every tag whose key "+
-				"does not start with `mlflow.`: a tag of that kind that is added on the server shows as "+
-				"drift and is removed. Keys that start with `mlflow.` belong to MLflow and its UI, for "+
-				"example `mlflow.note.content`, the description shown in the UI: such a tag is managed only "+
-				"when it is in the configuration, and is otherwise left alone and not shown. After an "+
-				"import, a `mlflow.` tag of the configuration is therefore planned as an addition once. "+
-				"Keys have 1 to %d characters, of letters, digits and `_-. :/`; values at most %d "+
-				"characters, the limit of the oldest supported MLflow release. An empty value is kept; a "+
-				"value that is null is an error, because MLflow has no tag without a value.",
+			attrTags: tagsAttribute(fmt.Sprintf("Tags of the experiment. **A tag that is on the server and not "+
+				"here is removed**, unless its key starts with `mlflow.`: such a tag is managed only when it is "+
+				"here. Keys have 1 to %d characters, of letters, digits and `_-. :/`; values have at most %d "+
+				"characters, the limit of the oldest supported MLflow release, and are not null.",
 				maxTagKeyLength, maxTagValueLength)),
 			attrForceDestroy: schema.BoolAttribute{
 				Optional: true,
@@ -127,12 +118,9 @@ func (r *experimentResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			},
 			attrWorkspace: workspaceAttribute("Workspace the experiment lives in, on a server that runs with workspaces. " +
 				"Unset, it is the workspace of the provider configuration, or the server's `default` " +
-				"workspace. The state keeps the workspace, and the experiment is always read and changed " +
-				"there, whatever the provider is configured for at that moment. An experiment cannot move: " +
-				"**a change of this attribute, or of the provider's workspace while this attribute is " +
-				"unset, replaces the experiment**, which destroys it in the old workspace as described " +
-				"above and creates an empty one in the new. A server without workspaces shows what it " +
-				"reports, `default`, and any other value is an error there."),
+				"workspace. **A change of this attribute, or of the provider's workspace while this attribute " +
+				"is unset, replaces the experiment**, and the new one has no runs. A server without workspaces " +
+				"shows `default` and takes no other value."),
 			attrLifecycleStage: schema.StringAttribute{
 				Computed: true,
 				MarkdownDescription: "`active`, or `deleted` when the experiment was deleted on the server and " +

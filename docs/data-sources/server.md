@@ -39,6 +39,6 @@ check "provider_user_is_admin" {
 - `current_user` (String) User the provider is authenticated as. Null without the basic-auth app, and when the app does not say.
 - `gateway_enabled` (Boolean) Whether the server serves the AI Gateway. Releases without a switch for it serve it whenever the backend store is a database.
 - `is_admin` (Boolean) Whether `current_user` is an administrator of the basic-auth app. `false` without the app, where nobody is restricted.
-- `store_type` (String) Kind of backend store: `SqlStore` for a database, `FileStore` for a directory. Null when the server reports neither. Registered models, webhooks and the AI Gateway need `SqlStore`.
+- `store_type` (String) Kind of backend store: `SqlStore` for a database, `FileStore` for a directory, on which a server starts only when a setting of its own allows it. Null when the server reports neither. Registered models and webhooks need `SqlStore`.
 - `version` (String) MLflow release of the server, such as `3.18.1`; a development build reports the release it leads to. Null when the server does not tell its version to the provider's user.
 - `workspaces_enabled` (Boolean) Whether the server runs with workspaces (`--enable-workspaces`).
