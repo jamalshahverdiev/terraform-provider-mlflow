@@ -1,0 +1,205 @@
+name: Release
+
+# Publishes a release for a pushed tag such as v1.2.3 or v1.2.3-rc.1: the
+# archives of the provider, the registry manifest, the checksums and their
+# signature, as a GitHub release that both registries read. RELEASING.md has
+# the steps before and after it.
+#
+# A registry keeps a version as it was first published. So the order is:
+# check everything, publish once, and then see whether users can install it.
+#
+# The job "Publish" runs in the environment "release", where its two secrets
+# are and where a person approves it: GPG_PRIVATE_KEY, the armored private
+# signing key, and PASSPHRASE, its passphrase.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+# One run for a tag, and never cut off in the middle.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+# The name of the tag reaches the scripts through this variable and is never
+# written into a command. They refuse one that is no version.
+env:
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  check:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      # The checksums of the archives that were tried here. "Publish" builds
+      # them again and publishes nothing with other checksums.
+      sums: ${{ steps.archives.outputs.sums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The history, to see that the tag is on main.
+          fetch-depth: 0
+
+      - name: Check that the tag is on main
+        run: hack/release.sh tagged "$TAG"
+
+      - name: Check that the tree is the release the tag names
+        run: hack/release.sh check "$TAG"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # Any run on main can write the cache, and nothing vouches for what
+          # is in it. What is released is built from the sources.
+          cache: false
+
+      # The documentation generator and the trial of the archives need them.
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+
+      - name: Run tests
+        run: make test
+
+      - name: Generate the docs
+        run: make docs
+
+      # The registries show docs/ as the tag has it.
+      - name: Check generated files are up to date
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short
+            git diff
+            echo "::error::generated files are out of date in the tagged commit"
+            exit 1
+          fi
+
+      - name: Build the archives
+        run: make release-build TAG="$TAG"
+
+      - name: Install the provider from the archives with Terraform
+        run: make release-try TF_CLI=terraform
+
+      - name: Install the provider from the archives with OpenTofu
+        run: make release-try TF_CLI=tofu
+
+      - name: Remember the checksums
+        id: archives
+        run: echo "sums=$(cat dist/*_SHA256SUMS | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+  # The lane of acceptance.yml with the newest tested MLflow, which is the
+  # default of the Makefile, and the newest Terraform, once more on the
+  # commit that is released.
+  acceptance:
+    name: Acceptance tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - name: Start the MLflow servers
+        run: make server-up
+
+      - name: Run the acceptance tests
+        run: make testacc TF_CLI=terraform TF_CLI_VERSION=1.17.3
+
+      - name: Show the server logs
+        if: failure()
+        run: hack/server.sh logs
+
+      - name: Stop the MLflow servers
+        if: always()
+        run: make server-down
+
+  publish:
+    name: Publish
+    needs: [check, acceptance]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Waits for the reviewer of this environment. What is stored in it reaches
+    # the job only after the approval.
+    environment: release
+    permissions:
+      # To create the GitHub release; nothing else is written anywhere.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # The token of this job can write. Only the last step gets it.
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # As in "Check the tag". A changed cache would reach both builds, and
+          # their checksums would agree.
+          cache: false
+
+      # Before the secrets are there: this compiles the code of others.
+      - name: Build goreleaser
+        run: make goreleaser
+
+      # Started again after a failure, it replaces the draft of the earlier
+      # run, and it changes nothing that is public.
+      - name: Build, sign and publish the release
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          PASSPHRASE: ${{ secrets.PASSPHRASE }}
+          GITHUB_TOKEN: ${{ github.token }}
+          CHECKED_SUMS: ${{ needs.check.outputs.sums }}
+        run: hack/publish-release.sh "$TAG"
+
+  # Two jobs, because a registry that is late must not hide that the other one
+  # has the release. Each can be started again by itself.
+  verify-terraform:
+    name: Install from the Terraform Registry
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - name: Wait for the version and install it
+        run: hack/verify-release.sh "$TAG" terraform
+
+  verify-opentofu:
+    name: Install from the OpenTofu registry
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+
+      - name: Wait for the version and install it
+        run: hack/verify-release.sh "$TAG" tofu

@@ -409,6 +409,17 @@ func TestProviderDataServer(t *testing.T) {
 				"backend store is needed; this server reports FileStore",
 		},
 		{
+			// The compatibility guide says so: neither refused nor warned of.
+			name: "a server newer than the newest tested release",
+			data: func(t *testing.T) *providerData {
+				return connect(t, &standIn{version: "99.0.0", serverInfo: database})
+			},
+			feature: capability.WebhookClearing,
+			want: capability.ServerInfo{
+				Version: capability.Version{Major: 99}, StoreType: "SqlStore", WorkspacesEnabled: true, GatewayEnabled: true,
+			},
+		},
+		{
 			name:    "a server that is too old",
 			data:    func(t *testing.T) *providerData { return connect(t, &standIn{version: "3.13.0"}) },
 			feature: capability.Tracking,
@@ -446,7 +457,7 @@ func TestProviderDataServer(t *testing.T) {
 				}
 				return
 			}
-			if diags.HasError() || mlflow != data.client || info != tc.want {
+			if len(diags) != 0 || mlflow != data.client || info != tc.want {
 				t.Errorf("server() = %p, %+v, %s; want the client %p and %+v", mlflow, info, printed(diags), data.client, tc.want)
 			}
 		})

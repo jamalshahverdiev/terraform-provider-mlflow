@@ -1,0 +1,65 @@
+name: Bug
+description: The provider does something wrong, or an error does not help.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Issues are public. Do not paste passwords, tokens, headers, webhook addresses that hold a token, state files or saved plans.** Replace them by invented values.
+  - type: input
+    id: provider
+    attributes:
+      label: Version of the provider
+      description: "`terraform version` or `tofu version` lists it in an initialized directory."
+    validations:
+      required: true
+  - type: input
+    id: cli
+    attributes:
+      label: CLI and its version
+      placeholder: Terraform or OpenTofu, and the number
+    validations:
+      required: true
+  - type: input
+    id: mlflow
+    attributes:
+      label: Version of the MLflow server
+      description: "`curl <address of the server>/version` prints it, with `-u <user>` where the server asks for a login."
+    validations:
+      required: true
+  - type: textarea
+    id: server
+    attributes:
+      label: How the server is deployed
+      description: |
+        The database behind it, the basic-auth app, workspaces, a proxy in front of it, and whether the provider's user is an administrator. The output of this data source says most of it, and holds a user name:
+
+        `data "mlflow_server" "this" {}`
+
+        `output "mlflow" { value = data.mlflow_server.this }`
+      placeholder: |
+        Docker image, PostgreSQL, --app-name basic-auth, behind nginx with TLS
+    validations:
+      required: true
+  - type: textarea
+    id: configuration
+    attributes:
+      label: Configuration
+      description: The smallest one that shows the problem, without secrets.
+      render: terraform
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what you expected
+      description: The command, and its whole output from the first line of the error on. Look through it for secrets before you paste it.
+    validations:
+      required: true
+  - type: checkboxes
+    id: secrets
+    attributes:
+      label: Secrets
+      options:
+        - label: There is no password, token or other secret in this report.
+          required: true

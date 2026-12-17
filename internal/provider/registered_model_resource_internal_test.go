@@ -933,7 +933,7 @@ func TestRegisteredModelUpdate(t *testing.T) {
 				"Cannot rename the registered model", "role 'probe-readers-4353' has READ on registered_model 'probe-held'",
 				"MLflow's basic-auth app refuses to rename or delete a registered model while a role holds a permission on " +
 					"exactly its name",
-				"An administrator has to remove that permission of the role", "Nothing was changed.",
+				"An administrator has to remove that permission of the role", "The registered model was not changed.",
 			},
 			// The message of the server ends with a period of its own.
 			wantAbsent: []string{"before the rename.."},
@@ -1080,7 +1080,7 @@ func TestRegisteredModelDelete(t *testing.T) {
 			wantErrors: []string{
 				"The registered model has versions",
 				`The registered model "probe-model" has at least one version (the newest is version 3) and force_destroy is false.`,
-				"Nothing was changed.", "set force_destroy = true, apply, and destroy again",
+				"The registered model was not changed.", "set force_destroy = true, apply, and destroy again",
 			},
 		},
 		{
@@ -1195,7 +1195,7 @@ func TestRegisteredModelDelete(t *testing.T) {
 			wantErrors: []string{
 				"Cannot delete the registered model", "role 'probe-readers-4353' has READ on registered_model 'probe-held'",
 				"MLflow's basic-auth app refuses to rename or delete a registered model while a role holds a permission",
-				"Nothing was changed.",
+				"The registered model was not changed.",
 			},
 			wantAbsent: []string{"The registered model is still there.", "before the delete.."},
 		},

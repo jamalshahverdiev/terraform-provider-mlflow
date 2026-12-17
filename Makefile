@@ -99,6 +99,42 @@ testacc: ## Acceptance tests against the running test servers (TF_CLI=terraform|
 
 comma := ,
 
+##@ Release
+
+# RELEASING.md has the steps of a release. A pushed tag does the rest, in
+# .github/workflows/release.yml: no target here publishes anything.
+
+.PHONY: release-prepare
+release-prepare: ## Make the section of the release in CHANGELOG.md (VERSION=v1.2.3).
+	hack/release.sh prepare "$(VERSION)"
+
+.PHONY: release-check
+release-check: ## Fail unless the tree is the release a tag names (TAG=v1.2.3).
+	hack/release.sh check "$(TAG)"
+
+.PHONY: release-notes
+release-notes: ## Print the notes of a release (TAG=v1.2.3).
+	@hack/release.sh notes "$(TAG)"
+
+.PHONY: release-config
+release-config: goreleaser ## Verify the configuration of goreleaser.
+	"$(GORELEASER)" check
+
+.PHONY: release-snapshot
+release-snapshot: goreleaser ## Build the archives of a release from the working tree into dist/, unsigned.
+	"$(GORELEASER)" release --snapshot --clean --skip=sign
+
+# The tag is named because one commit can carry two, and goreleaser alone
+# would build the higher one. The check says that it built this one.
+.PHONY: release-build
+release-build: goreleaser ## Build the archives of the tag that is checked out into dist/, unsigned (TAG=v1.2.3).
+	GORELEASER_CURRENT_TAG="$(TAG)" "$(GORELEASER)" release --clean --skip=publish,sign
+	hack/archives.sh check "$(TAG:v%=%)"
+
+.PHONY: release-try
+release-try: ## Check the archives in dist/ and install the provider from them (TF_CLI=terraform|tofu).
+	hack/archives.sh try "$(TF_CLI)"
+
 ##@ Dependencies
 
 ## Location to install dependencies to
@@ -109,10 +145,12 @@ $(LOCALBIN):
 ## Tool Binaries
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
 GOVULNCHECK ?= $(LOCALBIN)/govulncheck
+GORELEASER ?= $(LOCALBIN)/goreleaser
 
 ## Tool Versions
 GOLANGCI_LINT_VERSION ?= v2.15.0
 GOVULNCHECK_VERSION ?= v1.11.0
+GORELEASER_VERSION ?= v2.20.6
 
 .PHONY: golangci-lint
 golangci-lint: $(GOLANGCI_LINT) ## Download golangci-lint locally if necessary.
@@ -123,6 +161,11 @@ $(GOLANGCI_LINT): $(LOCALBIN)
 govulncheck-bin: $(GOVULNCHECK) ## Download govulncheck locally if necessary.
 $(GOVULNCHECK): $(LOCALBIN)
 	$(call go-install-tool,$(GOVULNCHECK),golang.org/x/vuln/cmd/govulncheck,$(GOVULNCHECK_VERSION))
+
+.PHONY: goreleaser
+goreleaser: $(GORELEASER) ## Download goreleaser locally if necessary.
+$(GORELEASER): $(LOCALBIN)
+	$(call go-install-tool,$(GORELEASER),github.com/goreleaser/goreleaser/v2,$(GORELEASER_VERSION))
 
 # Tools are built with at least the toolchain of go.mod, whatever `go` is
 # installed locally: a linter or govulncheck built with an older Go cannot

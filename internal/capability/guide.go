@@ -14,9 +14,12 @@ func Guide() string {
 	for _, version := range tested {
 		fmt.Fprintf(&page, "- MLflow %s\n", version)
 	}
-	fmt.Fprintf(&page, guideCLI, OldestTerraform, OldestOpenTofu)
+	fmt.Fprintf(&page, guideCLI, Newest(), OldestTerraform, OldestOpenTofu)
 	page.WriteString(guideFeatures)
 	for _, row := range table {
+		if row.NotManaged {
+			continue
+		}
 		fmt.Fprintf(&page, "| %s | %s | %s |\n", row.Label, sinceText(row.Since), needsText(row))
 	}
 	page.WriteString(guideWebhooks)
@@ -27,7 +30,8 @@ const guideHeader = `---
 page_title: "Compatibility"
 subcategory: ""
 description: |-
-  The MLflow, Terraform and OpenTofu releases the provider supports, and what each group of objects needs.
+  The MLflow, Terraform and OpenTofu releases the provider supports, what each group of objects needs, and
+  what a user who is not an administrator can manage.
 ---
 
 # Compatibility
@@ -41,22 +45,32 @@ const guideMLflow = `
 The provider needs MLflow %s or newer. It asks the server for its version on
 first use and refuses an older one.
 
-Every change to the provider is tested against real servers of these releases,
-with and without the basic-auth app, with workspaces, on SQLite and on
-PostgreSQL:
+Every change to the provider is tested against real servers of these releases:
+without authentication, with the basic-auth app, and with the basic-auth app and
+workspaces, each on SQLite, and the last one on PostgreSQL too.
 
 `
 
 const guideCLI = `
-Releases in between and newer ones are expected to work. They are not tested
-until this list names them.
+Releases in between are expected to work and are not tested.
+
+**A server newer than %[1]s** is used as if it were %[1]s: the provider neither
+refuses it nor warns. It is not tested until this list names it, so try a
+release of MLflow that is newer than the list on a server of your own first.
+One check is left to such a server: which [events](../resources/webhook.md#events)
+a webhook can have, because a newer release may have more.
+
+A server does not always tell its version: the basic-auth app of some releases
+refuses the question to a user who is not an administrator. The provider then
+goes on without it, and ` + "`version`" + ` of the
+[` + "`mlflow_server`" + `](../data-sources/server.md) data source is null.
 
 ## Terraform and OpenTofu
 
 | CLI | Oldest supported release |
 |---|---|
-| Terraform | %s |
-| OpenTofu | %s |
+| Terraform | %[2]s |
+| OpenTofu | %[3]s |
 
 The acceptance tests run with the oldest supported and with a current release
 of both.
@@ -67,23 +81,64 @@ const guideFeatures = `
 
 A resource or data source whose requirement is not met fails with one
 sentence that names the requirement and what the server reported. The
-` + "`mlflow_server`" + ` data source shows what the provider found.
+[` + "`mlflow_server`" + `](../data-sources/server.md) data source shows what the
+provider found.
 
-| Objects | In MLflow since | The server also needs |
+| Objects | MLflow | The server also needs |
 |---|---|---|
 `
 
 const guideWebhooks = `
 One row is no requirement. Where the server cannot remove the description or
-the secret of a webhook, the plan replaces the ` + "`mlflow_webhook`" + ` resource
-instead.
+the secret of a webhook, the plan replaces the
+[` + "`mlflow_webhook`" + `](../resources/webhook.md) resource instead.
+
+## Without administrator rights
+
+Where the server runs MLflow's basic-auth app, the provider does not have to be
+an administrator. This is what a user who is not one can do, with no further
+permission on a server without workspaces, and with the role ` + "`user`" + ` in the
+workspace on a server with them:
+
+| Experiments, registered models, aliases | Without workspaces | With workspaces |
+|---|---|---|
+| created by this user | everything | everything |
+| of other users | read and import | nothing |
+
+Webhooks need an administrator on both.
+
+What the server refuses is an error that says ` + "`Permission denied`" + ` and names
+the object. Two things follow from the last column:
+
+- The server gives the same refusal for an object that does not exist. One that
+  was removed on the server is therefore not planned to be created again: its
+  plans fail, the plan of a destroy included, until it is taken out of the state with
+  ` + "`terraform state rm <address>`" + `. After that it can be created again, or imported
+  when it exists. Use the command: OpenTofu reads a resource before it forgets it
+  for a ` + "`removed`" + ` block, and that read is refused as well.
+- A user without a role in a workspace can do nothing there. The server makes
+  the roles ` + "`user`" + ` and ` + "`admin`" + ` for each workspace it creates, and none for
+  the workspace ` + "`default`" + `.
+
+An administrator gives a user the role through the API of the server. The first call
+lists the roles of the workspace, the second assigns one by its ` + "`id`" + `:
+
+` + "```shell" + `
+curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/roles/list?workspace=team-a"
+curl --user admin --json '{"username": "terraform", "role_id": 2}' \
+  "$MLFLOW_TRACKING_URI/api/3.0/mlflow/roles/assign"
+` + "```" + `
+
+An alias belongs to its registered model: whoever may change the model may set
+its aliases.
 `
 
+// sinceText leaves out a release that every supported server has reached.
 func sinceText(since Version) string {
-	if since.IsZero() {
+	if !Oldest().Less(since) {
 		return "every supported release"
 	}
-	return since.String()
+	return since.String() + " or newer"
 }
 
 func needsText(row Requirement) string {
@@ -91,19 +146,7 @@ func needsText(row Requirement) string {
 	if row.SQLStore {
 		needs = append(needs, "a database as the backend store")
 	}
-	if row.GatewayEnabled {
-		needs = append(needs, "the AI Gateway enabled")
-	}
-	if row.WorkspacesEnabled {
-		needs = append(needs, "workspaces (`--enable-workspaces`)")
-	}
-	if row.AuthApp {
-		needs = append(needs, "the basic-auth app")
-	}
-	switch {
-	case row.Admin && row.AuthApp:
-		needs = append(needs, "an administrator as the provider's user")
-	case row.Admin:
+	if row.Admin {
 		needs = append(needs, "an administrator as the provider's user where the basic-auth app runs")
 	}
 	if len(needs) == 0 {

@@ -294,20 +294,22 @@ func TestGuide(t *testing.T) {
 		"| Terraform | " + OldestTerraform + " |",
 		"| OpenTofu | " + OldestOpenTofu + " |",
 		"| Experiments | every supported release | nothing more |",
-		"| Registered models and aliases | 2.3.0 | a database as the backend store |",
-		"| Webhooks | 3.3.0 | a database as the backend store; " +
+		"| Registered models and aliases | every supported release | a database as the backend store |",
+		"| Webhooks | every supported release | a database as the backend store; " +
 			"an administrator as the provider's user where the basic-auth app runs |",
-		"| Removing the description or the secret of a webhook in place | 3.16.0 | a database as the backend store; " +
+		"| Removing the description or the secret of a webhook in place | 3.16.0 or newer | a database as the backend store; " +
 			"an administrator as the provider's user where the basic-auth app runs |",
-		"the plan replaces the `mlflow_webhook` resource\ninstead.",
-		"| AI Gateway secrets, model definitions and endpoints | 3.8.0 | " +
-			"a database as the backend store; the AI Gateway enabled |",
-		"| AI Gateway budget policies | 3.11.1 | a database as the backend store; the AI Gateway enabled |",
-		"| Workspaces | 3.10.0 | workspaces (`--enable-workspaces`) |",
-		"| Users, roles and permissions | 3.13.0 | the basic-auth app; an administrator as the provider's user |",
+		"**A server newer than " + Newest().String() + "** is used as if it were " + Newest().String() + ":",
 	} {
 		if !strings.Contains(guide, want) {
 			t.Errorf("the guide lacks the line %q", want)
+		}
+	}
+	// A guide that lists what the provider does not manage sends its reader
+	// looking for a resource that is not there.
+	for _, row := range Table() {
+		if listed := strings.Contains(guide, "| "+row.Label+" |"); listed == row.NotManaged {
+			t.Errorf("the guide lists %q: %t, and the provider manages it: %t", row.Label, listed, !row.NotManaged)
 		}
 	}
 	if !strings.HasPrefix(guide, "---\npage_title: \"Compatibility\"\n") {

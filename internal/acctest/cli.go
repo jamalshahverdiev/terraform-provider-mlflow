@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -37,31 +38,47 @@ const (
 )
 
 // NewCLI builds the provider of this working tree and writes a
-// configuration for it. The block that says where the provider comes from
-// is added.
+// configuration for it, as Write does.
 func NewCLI(t *testing.T, configuration string) CLI {
 	t.Helper()
-	bin, dir := t.TempDir(), t.TempDir()
+	bin := t.TempDir()
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(bin, "terraform-provider-mlflow"), ".")
 	build.Dir = repositoryRoot(t)
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build the provider: %v\n%s", err, output)
 	}
-	// Without the host, which is another one for each CLI.
-	_, source, _ := strings.Cut(provider.Address, "/")
 	settings := filepath.Join(bin, "cli.tfrc")
-	for file, content := range map[string]string{
-		settings: fmt.Sprintf("provider_installation {\n  dev_overrides {\n    %q = %q\n  }\n  direct {}\n}\n", source, bin),
-		filepath.Join(dir, configurationFile): fmt.Sprintf("terraform {\n  required_providers {\n    mlflow = {\n"+
-			"      source = %q\n    }\n  }\n}\n\n%s", source, configuration),
-	} {
-		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	overrides := fmt.Sprintf("provider_installation {\n  dev_overrides {\n    %q = %q\n  }\n  direct {}\n}\n",
+		source(), bin)
+	if err := os.WriteFile(settings, []byte(overrides), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	return CLI{Dir: dir, env: append(os.Environ(),
+	dir := t.TempDir()
+	c := CLI{Dir: dir, env: append(os.Environ(),
 		"TF_CLI_CONFIG_FILE="+settings, "TF_LOG=TRACE", "TF_LOG_PATH="+filepath.Join(dir, TraceFile), "CHECKPOINT_DISABLE=1",
 	)}
+	c.Write(t, configuration)
+	return c
+}
+
+// source is the address of the provider without the host, which is another
+// one for each CLI.
+func source() string {
+	_, source, _ := strings.Cut(provider.Address, "/")
+	return source
+}
+
+// Write replaces the configuration. The block that says where the provider
+// comes from is added when the configuration has none.
+func (c CLI) Write(t *testing.T, configuration string) {
+	t.Helper()
+	if !strings.Contains(configuration, "required_providers") {
+		configuration = fmt.Sprintf("terraform {\n  required_providers {\n    mlflow = {\n"+
+			"      source = %q\n    }\n  }\n}\n\n%s", source(), configuration)
+	}
+	if err := os.WriteFile(filepath.Join(c.Dir, configurationFile), []byte(configuration), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // With returns the CLI with further variables in its environment, each as
@@ -75,13 +92,29 @@ func (c CLI) With(env ...string) CLI {
 // that fails fails the test.
 func (c CLI) Run(t *testing.T, arguments ...string) string {
 	t.Helper()
-	command := exec.CommandContext(t.Context(), os.Getenv(envCLIPath), arguments...)
-	command.Dir, command.Env = c.Dir, c.env
-	output, err := command.CombinedOutput()
+	output, err := c.output(t, arguments)
 	if err != nil {
 		t.Fatalf("%s: %v\n%s", strings.Join(arguments, " "), err, output)
 	}
-	return string(output)
+	return output
+}
+
+// Fails runs a command that has to fail and returns what it printed.
+func (c CLI) Fails(t *testing.T, arguments ...string) string {
+	t.Helper()
+	output, err := c.output(t, arguments)
+	if _, exited := errors.AsType[*exec.ExitError](err); !exited {
+		t.Fatalf("%s did not fail: %v\n%s", strings.Join(arguments, " "), err, output)
+	}
+	return output
+}
+
+func (c CLI) output(t *testing.T, arguments []string) (string, error) {
+	t.Helper()
+	command := exec.CommandContext(t.Context(), os.Getenv(envCLIPath), arguments...)
+	command.Dir, command.Env = c.Dir, c.env
+	output, err := command.CombinedOutput()
+	return string(output), err
 }
 
 // FilesWith returns the files in the directory that hold a text.

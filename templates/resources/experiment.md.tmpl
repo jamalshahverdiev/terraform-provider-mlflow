@@ -52,6 +52,9 @@ The same protection applies, before anything is changed. A user who may not
 restore the experiment cannot destroy it; `removed` with `destroy = false`, or
 `terraform state rm`, takes it out of the state as it is.
 
+The guide [Experiments and soft delete](../guides/experiments-and-soft-delete.md)
+has the steps to get a destroyed experiment back and to remove one for good.
+
 ## An experiment that was deleted on the server
 
 When somebody deletes the experiment in the UI or with the CLI, it stays in the
@@ -93,51 +96,36 @@ spelling than lower case, such as `FILE:///tmp/x`.
 
 A server that runs with workspaces stores the artifacts of every experiment
 under the artifact root of its workspace and refuses a location of the
-experiment's own. Setting `artifact_location` there is an error at plan time.
+experiment's own. Setting `artifact_location` there is an error at plan time,
+also when `terraform plan -generate-config-out` wrote it: delete the line.
 
 ## Workspaces
 
 On a server started with `--enable-workspaces` every experiment lives in a
-workspace. `workspace` names it; unset, it is the workspace of the provider
-configuration, or the server's `default` workspace. The state keeps the
-workspace, and the provider reads and changes the experiment there, whatever
-the provider is configured for at that moment.
-
-An experiment cannot move. When the provider is pointed at another workspace
-while `workspace` is unset, the plan therefore shows a replacement: the
-experiment is not looked for in the new workspace, found missing and created a
-second time. To keep an experiment where it is, name its workspace in the
-resource.
-
-Such a replacement follows from the provider's workspace alone, for every
-experiment that names none. When the server does not have that workspace, as
-with a misspelt `MLFLOW_WORKSPACE`, the plan fails instead: the apply would
-destroy the experiments and then fail to create them. A workspace that a
-resource names itself is not checked in the plan, because it may be one that
-the same apply creates.
-
-When the workspace of the state no longer exists on the server, reading the
-experiment is an error and nothing is removed from the state.
+workspace: the one that `workspace` names, or else that of the provider. An
+experiment cannot move, so **a change of either replaces it**. The guide
+[Workspaces](../guides/workspaces.md) has the rules, and what a misspelt workspace
+does.
 
 ## A server that is not there yet
 
 A configuration may start the MLflow server and create experiments on it in
 one apply. When the server does not answer while the plan is made, the plan of
 an experiment that is yet to be created goes on with a warning, and shows
-`workspace` as known after apply. What the server refuses of the
-configuration, such as a `workspace` other than `default` on a server without
-workspaces, is then
-reported during the apply, before the experiment is created. An experiment
+`workspace` as known after apply. What the server refuses of the configuration,
+such as a `workspace` other than `default` on a server without workspaces, is
+then reported during the apply, before the experiment is created. An experiment
 that is already in the state needs its server for every plan.
 
 ## Without administrator rights
 
 Under MLflow's basic-auth app, a user who is not an administrator can create
-experiments and manage the ones it created. It can read the experiments of
-other users, and so import them, but cannot change or destroy them: the server
-answers `Permission denied`, also for an experiment that no longer exists.
-
-On a server with workspaces such a user needs a role in the workspace first.
+experiments and manage the ones it created, and not those of other users. On a
+server with workspaces it needs a role in the workspace, and an experiment that was
+removed for good does not show as gone to it: every plan fails until the resource is
+taken out of the state.
+[Compatibility](../guides/compatibility.md#without-administrator-rights) has the
+details and the way on.
 
 {{ .SchemaMarkdown | trimspace }}
 
@@ -146,6 +134,9 @@ On a server with workspaces such a user needs a role in the workspace first.
 An experiment is imported by its id. On a server that runs with workspaces the
 workspace can go in front; without it, the experiment is looked for in the
 workspace of the provider configuration.
+
+The guide [Importing existing objects](../guides/importing.md) has import blocks and
+generated configuration.
 
 {{ codefile "shell" "examples/resources/mlflow_experiment/import.sh" }}
 

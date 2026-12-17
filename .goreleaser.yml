@@ -1,0 +1,109 @@
+# What a release consists of, in the layout the Terraform Registry and the
+# OpenTofu registry read: one zip for each platform, the registry manifest,
+# the checksums of both, and a detached signature of the checksums.
+#
+#   make release-config     checks this file
+#   make release-snapshot   builds everything but the signature, from any commit
+#
+# A release is built, signed and published by hack/publish-release.sh, which
+# .github/workflows/release.yml runs. Nothing here changes the tree: there is
+# no hook, and goreleaser refuses a tag whose tree has changes.
+version: 2
+
+# Written out, because the default is read off the remote of the clone.
+project_name: terraform-provider-mlflow
+
+builds:
+  - id: provider
+    main: .
+    binary: "{{ .ProjectName }}_v{{ .Version }}"
+    env:
+      # The binary runs where no C library can be expected.
+      - CGO_ENABLED=0
+    # Without the paths of the machine and with the time of the commit, two
+    # builds of one commit are the same files. The release workflow relies on
+    # it: what it publishes has the checksums of what it tried before.
+    # Go would also write the highest tag of the commit into the binary, which
+    # is another version when the commit has two, and changes the file when a
+    # tag is added later.
+    flags:
+      - -trimpath
+      - -buildvcs=false
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    # The version ends up in the User-Agent that the MLflow server sees.
+    ldflags:
+      - "-s -w -X main.version={{ .Version }}"
+    # Servers and pipelines, machines of developers, and FreeBSD.
+    # hack/archives.sh has the same list and compares it with what was built.
+    targets:
+      - linux_amd64
+      - linux_arm64
+      - linux_arm
+      - darwin_amd64
+      - darwin_arm64
+      - windows_amd64
+      - freebsd_amd64
+
+archives:
+  - id: provider
+    formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      # The licence goes with every copy. Its time is that of the commit, or
+      # two builds would differ.
+      - src: LICENSE
+        info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+
+checksum:
+  name_template: "{{ .ProjectName }}_{{ .Version }}_SHA256SUMS"
+  algorithm: sha256
+  extra_files:
+    - glob: terraform-registry-manifest.json
+      name_template: "{{ .ProjectName }}_{{ .Version }}_manifest.json"
+
+# A binary signature: the registries do not read an armored one. The key and
+# its passphrase are in a directory that hack/publish-release.sh makes for one
+# run, so neither is in the environment of the compiler.
+signs:
+  - artifacts: checksum
+    signature: "${artifact}.sig"
+    cmd: gpg
+    args:
+      - --batch
+      - --pinentry-mode=loopback
+      - "--passphrase-file={{ .Env.GNUPGHOME }}/passphrase"
+      - "--local-user={{ .Env.GPG_FINGERPRINT }}"
+      - "--output=${signature}"
+      - --detach-sign
+      - "${artifact}"
+
+# For a build that is not a release: later than the last tag, and a
+# pre-release, which no version constraint selects.
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot"
+
+release:
+  # Written out, because the default is read off the remote of the clone.
+  github:
+    owner: jamalshahverdiev
+    name: terraform-provider-mlflow
+  name_template: "{{ .Tag }}"
+  # goreleaser leaves a draft, which no registry sees and which a second run
+  # replaces. hack/publish-release.sh compares it with what was built and
+  # makes it public, with the notes, and as the latest release unless it is a
+  # pre-release.
+  draft: true
+  replace_existing_draft: true
+  # A tag with a suffix, such as v1.2.3-rc.1, is a pre-release.
+  prerelease: auto
+  extra_files:
+    - glob: terraform-registry-manifest.json
+      name_template: "{{ .ProjectName }}_{{ .Version }}_manifest.json"
+
+# The notes are the section of the release in CHANGELOG.md and are written by
+# hack/publish-release.sh, never made from commits. With this setting
+# goreleaser ignores --release-notes too, without a word.
+changelog:
+  disable: true

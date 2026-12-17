@@ -67,7 +67,7 @@ func (v positiveDuration) ValidateString(
 
 // The limits MLflow puts on an experiment and its tags. The name is what
 // the database column holds: MLflow's own validation lets 500 characters
-// pass, SQLite stores them, and PostgreSQL and MySQL refuse the 257th. The
+// pass, SQLite stores them, and PostgreSQL refuses the 257th. The
 // value of a tag is what the oldest supported release takes; from MLflow
 // 3.16.0 the server would take 20000.
 const (

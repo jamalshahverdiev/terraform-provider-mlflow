@@ -1,0 +1,167 @@
+---
+page_title: "Importing existing objects"
+subcategory: ""
+description: |-
+  How to bring experiments, registered models, aliases and webhooks that already exist under Terraform: the ids, import blocks, generated configuration, and what to look at afterwards.
+---
+
+# Importing existing objects
+
+Everything this provider manages can be imported. The provider never takes over
+an object on its own. Where the name of an experiment, a registered model or an
+alias is taken, the create fails, and the error gives the import command for the
+object that holds it. The command is missing where the provider's user may not read
+that object, which on a server with workspaces is so for what other users created.
+
+**Import a webhook before the first apply.** The names of webhooks are not unique, so
+nothing fails when the webhook is there already: the apply creates a second one, and
+the server calls the receiver twice.
+
+## The id of each object
+
+| Resource | Id | Example |
+|---|---|---|
+| [`mlflow_experiment`](../resources/experiment.md) | the id of the experiment | `12` |
+| [`mlflow_registered_model`](../resources/registered_model.md) | the name of the model | `fraud-detection` |
+| [`mlflow_registered_model_alias`](../resources/registered_model_alias.md) | the name of the model and the alias | `fraud-detection/champion` |
+| [`mlflow_webhook`](../resources/webhook.md) | the id of the webhook, a UUID | `3f2b8c1e-5d47-4a9b-8e06-9c1d2f7a4b35` |
+
+The MLflow UI shows the id of an experiment in the address of its page. MLflow's
+own command lists all of them:
+
+```shell
+mlflow experiments search
+```
+
+The id of a webhook comes from MLflow's Python client, which returns them in pages.
+Several webhooks can have one name, so look at the address as well:
+
+```shell
+python -c 'from mlflow import MlflowClient
+token, more = None, True
+while more:
+    page = MlflowClient().list_webhooks(page_token=token)
+    for hook in page:
+        print(hook.webhook_id, hook.name, hook.url)
+    token = page.token
+    more = bool(token)'
+```
+
+Both read the same environment variables as the provider, `MLFLOW_TRACKING_URI`
+and the others. On a server with workspaces they show one workspace, the one in
+`MLFLOW_WORKSPACE`, or else `default`.
+
+## Workspaces
+
+On a server that runs with workspaces every id can have the name of a workspace
+in front: `team-a/12`, `team-a/fraud-detection`,
+`team-a/fraud-detection/champion`. Without it, the object is looked for in the
+workspace of the provider configuration. After an import with a workspace in
+front, set `workspace` in the resource to the same name: otherwise the next plan
+wants to replace the object with one in the provider's workspace.
+
+On a server without workspaces, leave it out.
+
+## With import blocks
+
+An import block is part of the configuration, so the import shows in the plan
+before anything happens:
+
+```terraform
+import {
+  to = mlflow_experiment.fraud
+  id = "12"
+}
+
+import {
+  to = mlflow_registered_model.fraud
+  id = "fraud-detection"
+}
+
+import {
+  to = mlflow_registered_model_alias.champion
+  id = "fraud-detection/champion"
+}
+
+import {
+  to = mlflow_webhook.deployments
+  id = "3f2b8c1e-5d47-4a9b-8e06-9c1d2f7a4b35"
+}
+```
+
+Terraform can write the resources for them. The file must not exist yet:
+
+```shell
+terraform plan -generate-config-out=generated.tf
+```
+
+Then, before the apply:
+
+1. Edit `generated.tf`. Replace names that are written out with references, such
+   as `name = mlflow_registered_model.fraud.name` in the alias, so that Terraform
+   knows the order.
+2. On a server with workspaces, delete the line `artifact_location` of each
+   experiment. The server chooses the location there and the provider refuses
+   the attribute, so the command above ends with an error that says so. The file
+   is written all the same.
+3. Run `terraform plan` again. It should show imports and nothing to add, change
+   or destroy.
+4. Run `terraform apply`. The import blocks can be removed afterwards.
+
+An experiment can be imported by its name, with the data source that looks it up.
+Add the tags it has to the resource, or the apply removes them:
+
+```terraform
+data "mlflow_experiment" "churn" {
+  name = "churn-model"
+}
+
+import {
+  to = mlflow_experiment.churn
+  id = data.mlflow_experiment.churn.id
+}
+
+resource "mlflow_experiment" "churn" {
+  name = "churn-model"
+}
+```
+
+## With the command
+
+The resource has to be in the configuration first. Each command changes the state
+at once, without a plan:
+
+```shell
+terraform import mlflow_experiment.fraud 12
+terraform import mlflow_registered_model.fraud fraud-detection
+terraform import mlflow_registered_model_alias.champion fraud-detection/champion
+terraform import mlflow_webhook.deployments 3f2b8c1e-5d47-4a9b-8e06-9c1d2f7a4b35
+```
+
+## What to look at after an import
+
+- **What the configuration leaves out is removed by the next apply**: every tag whose
+  key does not start with `mlflow.`, and the description of a registered model or a
+  webhook. The plan shows them with a minus. Copy them from there into the
+  configuration before you apply, or let Terraform generate it.
+- **`force_destroy` is `false`**, whatever the object holds. Setting it to `true`
+  shows as a change that touches only the state.
+- **Tags under `mlflow.`**, such as the description of an experiment in the UI,
+  are not in the state and not in a generated configuration. Those that you write
+  into the configuration are planned as an addition once.
+- **The location of an experiment** cannot change. Leave `artifact_location` out,
+  or write exactly what the server has: any other value plans a replacement.
+- **A deleted experiment** can be imported, and the next apply restores it. See
+  [Experiments and soft delete](experiments-and-soft-delete.md).
+- **The secret of a webhook** is not imported, and nothing says whether there is
+  one. See [Secrets](secrets.md).
+- **A prompt** lives in the model registry next to the registered models and is
+  refused.
+
+If the plan shows a replacement after an import, stop and compare: the
+configuration says something that the server cannot change on the object.
+
+## OpenTofu
+
+Everything here works with `tofu` in place of `terraform`. The errors of the
+provider always spell the command `terraform import`; the arguments are the same.

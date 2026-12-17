@@ -1,0 +1,41 @@
+name: Feature
+description: Something of an MLflow server that the provider does not manage yet, or could manage better.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Please leave passwords, tokens and addresses of private servers out.
+  - type: textarea
+    id: need
+    attributes:
+      label: What you want to manage, and why
+      description: What you do today instead, in the MLflow UI, with its client or with a script.
+    validations:
+      required: true
+  - type: textarea
+    id: configuration
+    attributes:
+      label: How the configuration could look
+      render: terraform
+  - type: input
+    id: mlflow
+    attributes:
+      label: Version of the MLflow server
+      description: What an object needs depends on it.
+    validations:
+      required: true
+  - type: input
+    id: cli
+    attributes:
+      label: CLI and its version
+      placeholder: Terraform or OpenTofu, and the number
+  - type: input
+    id: provider
+    attributes:
+      label: Version of the provider, if you use it already
+  - type: input
+    id: server
+    attributes:
+      label: How the server is deployed
+      placeholder: The database, the basic-auth app, workspaces, a proxy

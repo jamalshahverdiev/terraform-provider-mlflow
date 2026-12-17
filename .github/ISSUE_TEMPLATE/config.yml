@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Vulnerability
+    url: https://github.com/jamalshahverdiev/terraform-provider-mlflow/security/advisories/new
+    about: Report it privately, not as an issue.
+  - name: A problem of the MLflow server itself
+    url: https://github.com/mlflow/mlflow/issues
+    about: When the MLflow UI or its Python client shows the same problem.

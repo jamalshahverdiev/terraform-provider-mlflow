@@ -76,8 +76,8 @@ func (r *registeredModelResource) Schema(
 				MarkdownDescription: fmt.Sprintf("Name of the registered model, unique in its workspace among "+
 					"models and prompts, and case-sensitive. It is what `terraform import` takes. 1 to %d "+
 					"characters, not only white space, without `/` and `:`; not `.`, nothing that starts with "+
-					"`..`, and not `*`. MLflow itself lets longer names pass, and a server on PostgreSQL or MySQL "+
-					"then fails to store them. **Changing it renames the model in place**: its versions, tags and "+
+					"`..`, and not `*`. MLflow itself lets longer names pass, and a server on PostgreSQL then "+
+					"fails to store them. **Changing it renames the model in place**: its versions, tags and "+
 					"aliases stay with it.", maxModelNameLength),
 				Validators: []validator.String{modelName{}},
 			},
@@ -90,16 +90,11 @@ func (r *registeredModelResource) Schema(
 				// Characters, as MLflow and its database count them, not bytes.
 				Validators: []validator.String{stringvalidator.UTF8LengthBetween(1, maxModelDescriptionLength)},
 			},
-			attrTags: tagsAttribute(fmt.Sprintf("Tags of the registered model. Terraform manages every tag whose "+
-				"key does not start with `mlflow.`: a tag of that kind that is added on the server shows as "+
-				"drift and is removed. Keys that start with `mlflow.` belong to MLflow and its UI: such a tag is "+
-				"managed only when it is in the configuration, and is otherwise left alone and not shown. After "+
-				"an import, a `mlflow.` tag of the configuration is therefore planned as an addition once. Keys "+
-				"that start with `%s` are refused: they are how MLflow marks a prompt, and one of them would "+
-				"turn the model into a prompt. Keys have 1 to %d characters, of letters, digits and `_-. :/`; "+
-				"values at most %d characters, what a server on PostgreSQL stores. An empty value is kept; a "+
-				"value that is null is an error, because MLflow has no tag without a value.",
-				client.PromptTagPrefix, maxTagKeyLength, maxTagValueLength), notPromptTag{}),
+			attrTags: tagsAttribute(fmt.Sprintf("Tags of the registered model. **A tag that is on the server and "+
+				"not here is removed**, unless its key starts with `mlflow.`: such a tag is managed only when it "+
+				"is here. Keys have 1 to %d characters, of letters, digits and `_-. :/`, and do not start with "+
+				"`%s`; values have at most %d characters, what a server on PostgreSQL stores, and are not null.",
+				maxTagKeyLength, client.PromptTagPrefix, maxTagValueLength), notPromptTag{}),
 			attrForceDestroy: schema.BoolAttribute{
 				Optional: true,
 				Computed: true,
@@ -111,12 +106,9 @@ func (r *registeredModelResource) Schema(
 			},
 			attrWorkspace: workspaceAttribute("Workspace the registered model lives in, on a server that runs " +
 				"with workspaces. Unset, it is the workspace of the provider configuration, or the server's " +
-				"`default` workspace. The state keeps the workspace, and the model is always read and changed " +
-				"there, whatever the provider is configured for at that moment. A registered model cannot " +
-				"move: **a change of this attribute, or of the provider's workspace while this attribute is " +
-				"unset, replaces the model**, which destroys it in the old workspace, with the protection of " +
-				"`force_destroy`, and creates one without versions in the new. A server without workspaces " +
-				"shows `default`, and any other value is an error there."),
+				"`default` workspace. **A change of this attribute, or of the provider's workspace while this " +
+				"attribute is unset, replaces the model**, and the new one has no versions. A server without " +
+				"workspaces shows `default` and takes no other value."),
 			attrCreationTimestamp: schema.Int64Attribute{
 				Computed: true,
 				MarkdownDescription: "When the registered model was created, in milliseconds since the Unix " +
@@ -593,8 +585,8 @@ func (r *registeredModelResource) Delete(
 		resp.Diagnostics.AddError("The registered model has versions",
 			fmt.Sprintf("The registered model %q has at least one version (the newest is version %d) and "+
 				"force_destroy is false. Destroying a registered model, which a replacement does too, removes "+
-				"every version of it and its aliases for good; MLflow keeps nothing to restore. Nothing was "+
-				"changed.\n\nTo destroy it all the same, set force_destroy = true, apply, and destroy again.",
+				"every version of it and its aliases for good; MLflow keeps nothing to restore. The registered "+
+				"model was not changed.\n\nTo destroy it all the same, set force_destroy = true, apply, and destroy again.",
 				name, current.LatestVersion))
 		return
 	}

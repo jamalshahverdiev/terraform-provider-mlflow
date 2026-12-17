@@ -2,7 +2,8 @@
 page_title: "Compatibility"
 subcategory: ""
 description: |-
-  The MLflow, Terraform and OpenTofu releases the provider supports, and what each group of objects needs.
+  The MLflow, Terraform and OpenTofu releases the provider supports, what each group of objects needs, and
+  what a user who is not an administrator can manage.
 ---
 
 # Compatibility
@@ -14,16 +15,26 @@ description: |-
 The provider needs MLflow 3.14.0 or newer. It asks the server for its version on
 first use and refuses an older one.
 
-Every change to the provider is tested against real servers of these releases,
-with and without the basic-auth app, with workspaces, on SQLite and on
-PostgreSQL:
+Every change to the provider is tested against real servers of these releases:
+without authentication, with the basic-auth app, and with the basic-auth app and
+workspaces, each on SQLite, and the last one on PostgreSQL too.
 
 - MLflow 3.14.0
 - MLflow 3.15.2
 - MLflow 3.18.1
 
-Releases in between and newer ones are expected to work. They are not tested
-until this list names them.
+Releases in between are expected to work and are not tested.
+
+**A server newer than 3.18.1** is used as if it were 3.18.1: the provider neither
+refuses it nor warns. It is not tested until this list names it, so try a
+release of MLflow that is newer than the list on a server of your own first.
+One check is left to such a server: which [events](../resources/webhook.md#events)
+a webhook can have, because a newer release may have more.
+
+A server does not always tell its version: the basic-auth app of some releases
+refuses the question to a user who is not an administrator. The provider then
+goes on without it, and `version` of the
+[`mlflow_server`](../data-sources/server.md) data source is null.
 
 ## Terraform and OpenTofu
 
@@ -39,19 +50,55 @@ of both.
 
 A resource or data source whose requirement is not met fails with one
 sentence that names the requirement and what the server reported. The
-`mlflow_server` data source shows what the provider found.
+[`mlflow_server`](../data-sources/server.md) data source shows what the
+provider found.
 
-| Objects | In MLflow since | The server also needs |
+| Objects | MLflow | The server also needs |
 |---|---|---|
 | Experiments | every supported release | nothing more |
-| Registered models and aliases | 2.3.0 | a database as the backend store |
-| Webhooks | 3.3.0 | a database as the backend store; an administrator as the provider's user where the basic-auth app runs |
-| Removing the description or the secret of a webhook in place | 3.16.0 | a database as the backend store; an administrator as the provider's user where the basic-auth app runs |
-| AI Gateway secrets, model definitions and endpoints | 3.8.0 | a database as the backend store; the AI Gateway enabled |
-| AI Gateway budget policies | 3.11.1 | a database as the backend store; the AI Gateway enabled |
-| Workspaces | 3.10.0 | workspaces (`--enable-workspaces`) |
-| Users, roles and permissions | 3.13.0 | the basic-auth app; an administrator as the provider's user |
+| Registered models and aliases | every supported release | a database as the backend store |
+| Webhooks | every supported release | a database as the backend store; an administrator as the provider's user where the basic-auth app runs |
+| Removing the description or the secret of a webhook in place | 3.16.0 or newer | a database as the backend store; an administrator as the provider's user where the basic-auth app runs |
 
 One row is no requirement. Where the server cannot remove the description or
-the secret of a webhook, the plan replaces the `mlflow_webhook` resource
-instead.
+the secret of a webhook, the plan replaces the
+[`mlflow_webhook`](../resources/webhook.md) resource instead.
+
+## Without administrator rights
+
+Where the server runs MLflow's basic-auth app, the provider does not have to be
+an administrator. This is what a user who is not one can do, with no further
+permission on a server without workspaces, and with the role `user` in the
+workspace on a server with them:
+
+| Experiments, registered models, aliases | Without workspaces | With workspaces |
+|---|---|---|
+| created by this user | everything | everything |
+| of other users | read and import | nothing |
+
+Webhooks need an administrator on both.
+
+What the server refuses is an error that says `Permission denied` and names
+the object. Two things follow from the last column:
+
+- The server gives the same refusal for an object that does not exist. One that
+  was removed on the server is therefore not planned to be created again: its
+  plans fail, the plan of a destroy included, until it is taken out of the state with
+  `terraform state rm <address>`. After that it can be created again, or imported
+  when it exists. Use the command: OpenTofu reads a resource before it forgets it
+  for a `removed` block, and that read is refused as well.
+- A user without a role in a workspace can do nothing there. The server makes
+  the roles `user` and `admin` for each workspace it creates, and none for
+  the workspace `default`.
+
+An administrator gives a user the role through the API of the server. The first call
+lists the roles of the workspace, the second assigns one by its `id`:
+
+```shell
+curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/roles/list?workspace=team-a"
+curl --user admin --json '{"username": "terraform", "role_id": 2}' \
+  "$MLFLOW_TRACKING_URI/api/3.0/mlflow/roles/assign"
+```
+
+An alias belongs to its registered model: whoever may change the model may set
+its aliases.

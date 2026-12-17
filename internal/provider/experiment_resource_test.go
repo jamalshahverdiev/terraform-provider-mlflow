@@ -947,6 +947,55 @@ func TestAccExperimentResource_notOwned(t *testing.T) {
 	})
 }
 
+// On a server with workspaces a user who is not an administrator manages the
+// experiments it created and cannot even read any other: one of somebody
+// else is refused in the same words as one that does not exist, which is
+// why an experiment that is gone does not read as gone there.
+func TestAccExperimentResource_memberOfAWorkspace(t *testing.T) {
+	inPlaces(t, asMember(), func(t *testing.T, s site) {
+		name, foreign := acctest.RandomName("experiment"), acctest.RandomName("experiment")
+		owned := s.create(t, foreign)
+		const refusal = "The server refuses this to the provider's user."
+		refused := func(id string) resource.TestStep {
+			return resource.TestStep{
+				Config:        s.experiment(name),
+				ResourceName:  experimentAddress,
+				ImportState:   true,
+				ImportStateId: s.importID(id),
+				ExpectError:   acctest.ErrorPattern(refusal),
+			}
+		}
+
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: acctest.ProviderFactories(),
+			CheckDestroy:             s.checkDestroyed,
+			Steps: []resource.TestStep{
+				refused(owned),
+				refused("999999"),
+				{
+					Config: s.experiment(name, `tags = { team = "a" }`),
+					ConfigStateChecks: []statecheck.StateCheck{
+						s.serverHolds(experimentAddress, held{name: name, tags: map[string]string{"team": "a"}}),
+					},
+				},
+				{
+					Config:           s.experiment(name, `tags = { team = "b" }`),
+					ConfigPlanChecks: preApply(planned(plancheck.ResourceActionUpdate)),
+					ConfigStateChecks: []statecheck.StateCheck{
+						s.serverHolds(experimentAddress, held{name: name, tags: map[string]string{"team": "b"}}),
+					},
+				},
+				{
+					ResourceName:      experimentAddress,
+					ImportState:       true,
+					ImportStateIdFunc: func(*terraform.State) (string, error) { return s.importID(s.idOf(t, name)), nil },
+					ImportStateVerify: true,
+				},
+			},
+		})
+	})
+}
+
 // The example of the docs has to work as it is printed there.
 func TestAccExperimentResource_example(t *testing.T) {
 	example, err := os.ReadFile("../../examples/resources/mlflow_experiment/resource.tf")

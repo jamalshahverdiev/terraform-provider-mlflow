@@ -165,11 +165,9 @@ func (r *webhookResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			},
 			attrWorkspace: workspaceAttribute("Workspace the webhook lives in, on a server that runs with " +
 				"workspaces: it is called for the events of that workspace. Unset, it is the workspace of the " +
-				"provider configuration, or the server's `default` workspace. The state keeps the workspace, and " +
-				"the webhook is always read and changed there, whatever the provider is configured for at that " +
-				"moment. **A change of this attribute, or of the provider's workspace while this attribute is " +
-				"unset, replaces the webhook.** A server without workspaces shows `default`, and any other value " +
-				"is an error there."),
+				"provider configuration, or the server's `default` workspace. **A change of this attribute, or of " +
+				"the provider's workspace while this attribute is unset, replaces the webhook.** A server without " +
+				"workspaces shows `default` and takes no other value."),
 			attrCreationTimestamp: schema.Int64Attribute{
 				Computed:            true,
 				MarkdownDescription: "When the webhook was created, in milliseconds since the Unix epoch.",
