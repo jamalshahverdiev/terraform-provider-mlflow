@@ -110,7 +110,7 @@ func (c *Client) CreateRun(ctx context.Context, experimentID string) (string, er
 		return "", err
 	}
 	if out.Run.Info.ID == "" {
-		return "", errors.New(r.method + " " + r.path + `: the answer has no "run_id"`)
+		return "", unexpected(r, errors.New(`the answer has no "run_id"`))
 	}
 	return out.Run.Info.ID, nil
 }
@@ -147,7 +147,7 @@ func (c *Client) CreateLoggedModel(ctx context.Context, experimentID string) (st
 		return "", err
 	}
 	if out.Model.Info.ID == "" {
-		return "", errors.New(r.method + " " + r.path + `: the answer has no "model_id"`)
+		return "", unexpected(r, errors.New(`the answer has no "model_id"`))
 	}
 	return out.Model.Info.ID, nil
 }

@@ -82,6 +82,19 @@ sends and not against what its source suggests.
 | `model-version-create.json` | `POST model-versions/create` with the source `s3://bucket/path/model` and no run | 200 | 3.18.1 |
 | `model-version-get.json` | `GET model-versions/get` | 200 | 3.18.1 |
 | `model-version-not-found.json` | `GET model-versions/get` of a version the model does not have; also for a deleted version, for a model that does not exist, and the answer of a second `DELETE model-versions/delete` | 404 | 3.18.1 |
+| `webhook-create.json` | `POST webhooks` with a description, two events and a secret; `GET webhooks/<id>` answers the same. The events come back sorted, and nothing says that there is a secret | 200 | 3.18.1 |
+| `webhook-get-minimal.json` | `GET webhooks/<id>` of a webhook without a description | 200 | 3.18.1 |
+| `webhook-update.json` | `PATCH webhooks/<id>` with every setting | 200 | 3.18.1 |
+| `webhook-list.json` | `GET webhooks?max_results=1` on a server with two webhooks | 200 | 3.18.1 |
+| `webhook-list-last.json` | the same with the `page_token` of `webhook-list.json` | 200 | 3.18.1 |
+| `webhook-not-found.json` | `GET webhooks/<id>` with an id nothing has; `PATCH`, `DELETE` and `POST webhooks/<id>/test` answer in the same words, and so does a webhook of another workspace | 404 | 3.18.1 |
+| `webhook-invalid-scheme.json` | `POST webhooks` with the URL `ftp://example.com`, on a server that allows `http` and `https` | 400 | 3.18.1 |
+| `webhook-invalid-event.json` | `POST webhooks` with the entity `REGISTERED_MODEL` and the action `UPDATED` | 400 | 3.18.1 |
+| `webhook-unknown-event.html` | `POST webhooks` with the entity `NOTHING`; also with an action the server does not know, and with a name in lower case | 500 | 3.18.1 |
+| `webhook-url-too-long-postgres.json` | `POST webhooks` with a URL of 501 characters, PostgreSQL | 400 | 3.18.1 |
+| `webhook-secret-unreadable.json` | `GET webhooks/<id>` of a webhook with a secret, after a restart of a server without `MLFLOW_WEBHOOK_SECRET_ENCRYPTION_KEY`; `PATCH`, `DELETE`, the test and the list answer the same | 500 | 3.18.1 |
+| `webhook-test.json` | `POST webhooks/<id>/test`, delivered | 200 | 3.18.1 |
+| `webhook-test-failed.json` | `POST webhooks/<id>/test` of a webhook whose address nothing listens at, after seven seconds | 200 | 3.18.1 |
 
 `DELETE /api/3.0/mlflow/workspaces/<name>` answers 204 without a body, so
 there is no file for it.
@@ -96,6 +109,13 @@ for every write to a model it does not own, and for a write to a model that
 does not exist. For `GET model-versions/get` of a model that does not exist
 such a user gets `model-version-not-found.json` from 3.14.0 and 3.15.2 and
 `forbidden.txt` from 3.18.1.
+
+The calls about webhooks were sent to 3.14.0, 3.15.2, 3.16.0 and 3.18.1, with
+the same answers but for one thing: before 3.16.0 a `PATCH` with an empty
+description or an empty secret answers 200 and keeps both, and a `PATCH`
+without a status sets the webhook to `ACTIVE`. Under the auth app every call
+about a webhook, the list included, is answered with `forbidden.txt` to a user
+who is not an administrator, on every release.
 
 The servers label the plain-text and the HTML answers alike as
 `text/html; charset=utf-8`, the version at `GET /version` included. The one

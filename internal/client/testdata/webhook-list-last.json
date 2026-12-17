@@ -1,0 +1,19 @@
+{
+  "webhooks": [
+    {
+      "webhook_id": "362a60ac-5a8e-45d8-bc97-981bd4f29d21",
+      "name": "probe-renamed",
+      "description": " ",
+      "url": "https://example.org/x",
+      "events": [
+        {
+          "entity": "PROMPT",
+          "action": "CREATED"
+        }
+      ],
+      "status": "DISABLED",
+      "creation_timestamp": 1797528322058,
+      "last_updated_timestamp": 1797528322217
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "webhook": {
+    "webhook_id": "5e7168e2-8bd4-4f04-a635-513eb02bd4d3",
+    "name": "probe-plain",
+    "url": "https://example.com/hook",
+    "events": [
+      {
+        "entity": "REGISTERED_MODEL",
+        "action": "CREATED"
+      }
+    ],
+    "status": "ACTIVE",
+    "creation_timestamp": 1797528322122,
+    "last_updated_timestamp": 1797528322122
+  }
+}

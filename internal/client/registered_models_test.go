@@ -218,6 +218,8 @@ func TestCreateRegisteredModel(t *testing.T) {
 				t.Errorf("CreateRegisteredModel() = %+v, %v; want an error with %q", got, err, tc.wantErr)
 			case tc.wantErr != "" && got.Name != "":
 				t.Errorf("CreateRegisteredModel() returns the model %q with an error", got.Name)
+			case tc.wantErr != "" && IsAmbiguousWrite(err) != (tc.answer.status == http.StatusOK):
+				t.Errorf("IsAmbiguousWrite(%v) = %t", err, IsAmbiguousWrite(err))
 			}
 			requests := server.seenRequests()
 			if sent := requests[len(requests)-1]; sent.body != tc.wantBody {

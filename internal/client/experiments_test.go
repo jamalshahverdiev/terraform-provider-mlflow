@@ -358,6 +358,8 @@ func TestCreateExperiment(t *testing.T) {
 				t.Errorf("CreateExperiment() = %q, %v; want an error with %q", id, err, tc.wantErr)
 			case tc.wantErr != "" && id != "":
 				t.Errorf("CreateExperiment() returns the id %q with an error", id)
+			case tc.wantErr != "" && IsAmbiguousWrite(err) != (tc.answer.status == http.StatusOK):
+				t.Errorf("IsAmbiguousWrite(%v) = %t", err, IsAmbiguousWrite(err))
 			}
 			requests := server.seenRequests()
 			if sent := requests[len(requests)-1]; sent.body != tc.wantBody {
