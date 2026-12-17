@@ -82,7 +82,7 @@ type experimentAnswer struct {
 // JSON and is not this would otherwise read as an experiment without an id.
 func (a experimentAnswer) experiment(r request) (Experiment, error) {
 	if a.Experiment == nil || a.Experiment.ID == "" {
-		return Experiment{}, errors.New(r.method + " " + r.path + `: the answer has no "experiment" with an id`)
+		return Experiment{}, unexpected(r, errors.New(`the answer has no "experiment" with an id`))
 	}
 	found := Experiment{
 		ID:               a.Experiment.ID,
@@ -124,7 +124,7 @@ func (c *Client) CreateExperiment(
 		return "", err
 	}
 	if out.ID == "" {
-		return "", errors.New(r.method + " " + r.path + `: the answer has no "experiment_id"`)
+		return "", unexpected(r, errors.New(`the answer has no "experiment_id"`))
 	}
 	return out.ID, nil
 }

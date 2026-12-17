@@ -90,7 +90,7 @@ func (c *Client) call(ctx context.Context, r request, out any) error {
 		return nil
 	}
 	if err := answer.decode(out); err != nil {
-		return fmt.Errorf("%s %s: %w", r.method, r.path, err)
+		return unexpected(r, err)
 	}
 	return nil
 }

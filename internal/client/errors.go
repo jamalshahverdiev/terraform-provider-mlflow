@@ -21,6 +21,7 @@ const (
 	codePermissionDenied       = "PERMISSION_DENIED"
 	codeFeatureDisabled        = "FEATURE_DISABLED"
 	codeTemporarilyUnavailable = "TEMPORARILY_UNAVAILABLE"
+	codeInternalError          = "INTERNAL_ERROR"
 )
 
 // APIError is an answer of the server that is not a success.
@@ -243,6 +244,22 @@ func IsInvalidParameter(err error) bool {
 	return hasCode(err, codeInvalidParameter)
 }
 
+// IsUnexplained reports MLflow's INTERNAL_ERROR without a message: an error
+// of a library under the server that has no text of its own. It is the
+// answer about a webhook whose secret the server cannot decrypt.
+func IsUnexplained(err error) bool {
+	apiErr, ok := errors.AsType[*APIError](err)
+	return ok && apiErr.Code == codeInternalError && apiErr.Message == ""
+}
+
+// IsCrash reports the 500 page of the web framework: an error that not even
+// MLflow's own handling of errors caught. The page gives no reason; only
+// the log of the server does.
+func IsCrash(err error) bool {
+	apiErr, ok := errors.AsType[*APIError](err)
+	return ok && IsNotMLflow(err) && apiErr.Status == http.StatusInternalServerError
+}
+
 // IsFeatureDisabled reports that the server runs without the feature the
 // call belongs to. MLflow says so with its own error code, and for the
 // routes about workspaces with a 503 in plain text.
@@ -287,7 +304,8 @@ func IsRedirect(err error) bool {
 
 // IsAmbiguousWrite reports that a write may or may not have been applied:
 // no answer arrived, or the answer does not say (502, 503, 504; see
-// retryable for why MLflow's own 503 is among them). The client does not
+// retryable for why MLflow's own 503 is among them), or it is a success in
+// words that are not MLflow's (AnswerError). The client does not
 // send such a write again. Before the caller reports the failure it has to
 // ask the server what it holds: after a create, look the object up by its
 // name, or the next run is told that the object the provider made itself
@@ -295,6 +313,9 @@ func IsRedirect(err error) bool {
 func IsAmbiguousWrite(err error) bool {
 	if requestErr, ok := errors.AsType[*RequestError](err); ok {
 		return requestErr.isWrite()
+	}
+	if answerErr, ok := errors.AsType[*AnswerError](err); ok {
+		return answerErr.isWrite()
 	}
 	apiErr, ok := errors.AsType[*APIError](err)
 	return ok && apiErr.mayBeApplied()
@@ -350,5 +371,40 @@ func (e *RequestError) Error() string {
 }
 
 func (e *RequestError) Unwrap() error {
+	return e.Err
+}
+
+// AnswerError says that the answer has the status of a success and is not
+// what MLflow answers to the call: the login page of a proxy, for example,
+// or JSON without the id of what was created. Whoever wrote it, it does not
+// tell whether MLflow got the request, so a write that is answered like this
+// may have been applied.
+type AnswerError struct {
+	Method string
+	Path   string
+	Err    error
+	// reads says that the request changed nothing although it was no GET.
+	reads bool
+}
+
+// unexpected is the AnswerError of a request.
+func unexpected(r request, err error) error {
+	return &AnswerError{Method: r.method, Path: r.path, Err: err, reads: r.reads}
+}
+
+// isWrite reports whether the request may have changed something.
+func (e *AnswerError) isWrite() bool {
+	return e.Method != http.MethodGet && !e.reads
+}
+
+func (e *AnswerError) Error() string {
+	text := fmt.Sprintf("%s %s: %v", e.Method, e.Path, e.Err)
+	if e.isWrite() {
+		text += appliedAllTheSame
+	}
+	return text
+}
+
+func (e *AnswerError) Unwrap() error {
 	return e.Err
 }

@@ -64,6 +64,17 @@ func workspaceOf(scoped *client.Client, info capability.ServerInfo) string {
 	return effectiveWorkspace(scoped)
 }
 
+// importIDIn is the id `terraform import` takes for an object that is id in
+// its workspace: with the workspace in front on a server that has
+// workspaces, so that the command works whatever workspace the provider is
+// configured for.
+func importIDIn(info capability.ServerInfo, workspace, id string) string {
+	if info.WorkspacesEnabled {
+		return workspace + "/" + id
+	}
+	return id
+}
+
 // workspaceOrigin is where the workspace of a request came from. An error
 // about a workspace the server does not have says it after the error
 // itself, and with it what there is to correct.
@@ -113,13 +124,12 @@ func namedOrProvider(own types.String, named workspaceOrigin) workspaceOrigin {
 // workspace, what only the server can tell: whether there are workspaces
 // at all, and with them which workspace an object without one in its
 // configuration belongs to. configured is the workspace attribute of the
-// configuration. withWorkspaces, when there is one, is called with the
-// client once the server is known to run with workspaces, for what a
-// resource has to check about its own attributes there.
+// configuration. known, when there is one, is called once the server has
+// said what it is, for what else a resource has to settle with that.
 func planWorkspace(
 	ctx context.Context, data *providerData, what kind, feature capability.Feature,
 	req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse, configured types.String,
-	withWorkspaces func(mlflow *client.Client),
+	known func(mlflow *client.Client, info capability.ServerInfo),
 ) {
 	if req.Plan.Raw.IsNull() || !data.configured() {
 		// A destroy plans nothing. Without a client the provider block
@@ -144,14 +154,14 @@ func planWorkspace(
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if known != nil {
+		known(mlflow, info)
+	}
 	if !info.WorkspacesEnabled {
 		if detail, refused := withoutWorkspaces(configured, mlflow); refused {
 			resp.Diagnostics.AddAttributeError(path.Root(attrWorkspace), withoutWorkspacesSummary, detail)
 		}
 		return
-	}
-	if withWorkspaces != nil {
-		withWorkspaces(mlflow)
 	}
 	if !configured.IsNull() {
 		return
@@ -241,7 +251,7 @@ func importWorkspace(
 // importedBy names what the import ID of a kind is without a workspace.
 func importedBy(what kind) string {
 	switch what {
-	case experimentKind:
+	case experimentKind, webhookKind:
 		return "its id"
 	case aliasKind:
 		return "the name of its model and its own"

@@ -47,6 +47,10 @@ type composeFile struct {
 		Profiles    []string          `yaml:"profiles"`
 		Ports       []string          `yaml:"ports"`
 		Volumes     []string          `yaml:"volumes"`
+		Image       string            `yaml:"image"`
+		DependsOn   map[string]struct {
+			Condition string `yaml:"condition"`
+		} `yaml:"depends_on"`
 	} `yaml:"services"`
 }
 
@@ -278,6 +282,72 @@ func TestTestServersAreReachedAsTheyAreStarted(t *testing.T) {
 		if cache, set := settings["auth_cache_ttl_seconds"]; set == server.ChecksEveryLogin() {
 			t.Errorf("the auth app of %q keeps checked passwords (auth_cache_ttl_seconds = %q, set: %t), and its "+
 				"name promises that it checks every request: %t", server, cache, set, server.ChecksEveryLogin())
+		}
+	}
+}
+
+// receiverPort is the line of test/server/receiver.py with the port the
+// receiver listens on.
+var receiverPort = regexp.MustCompile(`(?m)^PORT = (\d+)$`)
+
+// TestReceiverIsWhereTheServersAndTheTestsLookForIt: the receiver of the
+// webhooks has two addresses, one for the test servers and one for the
+// tests, and four files that each know a part of them: the receiver, the
+// compose file, internal/acctest and hack/testacc.sh. It is no server of a
+// lane, so every server has to start it, whichever of them a run has. And
+// it runs the image of the servers, so that a run pulls nothing for it.
+func TestReceiverIsWhereTheServersAndTheTestsLookForIt(t *testing.T) {
+	t.Parallel()
+	compose := readCompose(t)
+	receiver, found := compose.Services["receiver"]
+	if !found {
+		t.Fatal("test/server/compose.yaml has no service \"receiver\"")
+	}
+	listens := receiverPort.FindStringSubmatch(read(t, "test/server/receiver.py"))
+	if listens == nil {
+		t.Fatal("test/server/receiver.py has no line `PORT = <number>`")
+	}
+	port := listens[1]
+
+	// The servers call it by its name on their network. A name that is
+	// wrong would cost every delivery seven seconds before it fails.
+	t.Run("the address inside", func(t *testing.T) {
+		source := read(t, "internal/acctest/receiver.go")
+		if want := `const receiverInside = "http://receiver:` + port + `"`; !strings.Contains(source, want) {
+			t.Errorf("internal/acctest/receiver.go lacks %s", want)
+		}
+	})
+	t.Run("the address outside", func(t *testing.T) {
+		published := regexp.MustCompile(`^127\.0\.0\.1:(\$\{RECEIVER_PORT:-\d+\}):` + port + `$`)
+		if len(receiver.Ports) != 1 || !published.MatchString(receiver.Ports[0]) {
+			t.Fatalf("the receiver publishes %v, want its port %s on 127.0.0.1:${RECEIVER_PORT:-<default>}", receiver.Ports, port)
+		}
+		want := "\nexport MLFLOW_ACC_RECEIVER_URL=\"http://127.0.0.1:" + published.FindStringSubmatch(receiver.Ports[0])[1] + "\"\n"
+		if !strings.Contains(read(t, "hack/testacc.sh"), want) {
+			t.Errorf("hack/testacc.sh does not give the tests the address the receiver is published at: %s", strings.TrimSpace(want))
+		}
+	})
+	t.Run("the program", func(t *testing.T) {
+		if want := []string{"python", "/receiver.py"}; !slices.Equal(receiver.Command, want) ||
+			!slices.Contains(receiver.Volumes, "./receiver.py:/receiver.py:ro") {
+			t.Errorf("the receiver runs %v with %v mounted, want test/server/receiver.py", receiver.Command, receiver.Volumes)
+		}
+	})
+	for _, server := range acctest.Servers() {
+		service := compose.Services[string(server)]
+		if service.DependsOn["receiver"].Condition != "service_started" {
+			t.Errorf("the service %q does not start the receiver (depends_on: receiver: condition: service_started)", server)
+		}
+		if service.Image != receiver.Image {
+			t.Errorf("the receiver runs the image %q and the server %q runs %q; a run would pull one more", receiver.Image, server, service.Image)
+		}
+		// Without plain http and an address of the compose network the
+		// servers refuse a webhook to the receiver.
+		if schemes := service.Environment["MLFLOW_WEBHOOK_ALLOWED_SCHEMES"]; !slices.Equal(strings.Split(schemes, ","), []string{"http", "https"}) {
+			t.Errorf("the server %q calls webhooks under the schemes %q, want http and https", server, schemes)
+		}
+		if private := service.Environment["MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS"]; private != "true" {
+			t.Errorf("the server %q has MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS=%q, want true", server, private)
 		}
 	}
 }

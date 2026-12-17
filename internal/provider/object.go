@@ -21,6 +21,9 @@ type kind struct {
 	// moved is what a sentence about a workspace says may have been moved
 	// out of it.
 	moved string
+	// adminOnly says that the basic-auth app lets nobody but an
+	// administrator near objects of this kind, so that nobody owns one.
+	adminOnly bool
 }
 
 // The kinds of objects the provider manages.
@@ -36,6 +39,10 @@ var (
 	aliasKind = kind{
 		typeName: "mlflow_registered_model_alias", noun: "alias",
 		keeper: "a registered model", keepers: "registered models", moved: "its registered model",
+	}
+	webhookKind = kind{
+		typeName: "mlflow_webhook", noun: "webhook",
+		keeper: "a webhook", keepers: "webhooks", moved: "the webhook", adminOnly: true,
 	}
 )
 
@@ -79,6 +86,9 @@ func (k kind) explain(err error, origin workspaceOrigin) string {
 	switch {
 	case client.IsWorkspaceMissing(err):
 		return sentence(err.Error()) + "\n\n" + k.originText(origin)
+	case client.IsPermissionDenied(err) && k.adminOnly:
+		return sentence(err.Error()) + "\n\nThe server refuses this to the provider's user. MLflow's basic-auth app " +
+			"lets only an administrator read, create, change or delete " + k.keepers + "."
 	case client.IsPermissionDenied(err):
 		text := sentence(err.Error()) + "\n\nThe server refuses this to the provider's user. Under MLflow's " +
 			"basic-auth app a user who is not an administrator can change only the " + k.keepers + " it created or " +

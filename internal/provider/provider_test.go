@@ -151,6 +151,7 @@ func TestEverySchema(t *testing.T) {
 	for _, registered := range []string{
 		"data source mlflow_server", "data source mlflow_experiment", "resource mlflow_experiment",
 		"data source mlflow_registered_model", "resource mlflow_registered_model", "resource mlflow_registered_model_alias",
+		"resource mlflow_webhook",
 	} {
 		if !names[registered] {
 			t.Errorf("the %s is not registered", registered)
@@ -215,6 +216,8 @@ func (p *protocol) object(schema *tfprotov6.Schema, values map[string]any) *tfpr
 				elements[key] = tftypes.NewValue(tftypes.String, element)
 			}
 			attributes[name] = tftypes.NewValue(attributeType, elements)
+		case events:
+			attributes[name] = tftypes.NewValue(attributeType, typed.elements(attributeType.(tftypes.Set).ElementType))
 		default:
 			attributes[name] = tftypes.NewValue(attributeType, value)
 		}

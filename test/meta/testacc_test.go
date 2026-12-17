@@ -274,6 +274,7 @@ func TestTestaccSetsUpTheRun(t *testing.T) {
 				"MLFLOW_VERSION=3.15.2\n", "MLFLOW_ACC_SERVERS=plain,auth,authws,authws-pg\n",
 				"MLFLOW_ACC_PLAIN_URL=http://127.0.0.1:5001\n", "MLFLOW_ACC_AUTH_URL=http://127.0.0.1:5002\n",
 				"MLFLOW_ACC_AUTHWS_URL=http://127.0.0.1:5003/mlflow\n", "MLFLOW_ACC_AUTHWS_PG_URL=http://127.0.0.1:5004\n",
+				"MLFLOW_ACC_RECEIVER_URL=http://127.0.0.1:5005\n",
 				wholeSuite,
 			},
 			wantNot: []string{"TF_ACC_PROVIDER_HOST", "MLFLOW_TRACKING_", "MLFLOW_WORKSPACE", "a part of the suite"},
@@ -282,6 +283,7 @@ func TestTestaccSetsUpTheRun(t *testing.T) {
 			name: "tofu, other ports, fewer servers, more arguments", cli: "tofu", banner: "OpenTofu v" + capability.OldestOpenTofu,
 			env: []string{
 				"MLFLOW_ACC_SERVERS=plain,auth", "PLAIN_PORT=6001", "AUTH_PORT=6002", "AUTHWS_PORT=6003", "AUTHWS_PG_PORT=6004",
+				"RECEIVER_PORT=6005",
 			},
 			args: []string{"-run", "TestAccServerDataSource", "-v"},
 			want: []string{
@@ -290,6 +292,7 @@ func TestTestaccSetsUpTheRun(t *testing.T) {
 				"MLFLOW_ACC_SERVERS=plain,auth\n",
 				"MLFLOW_ACC_PLAIN_URL=http://127.0.0.1:6001\n", "MLFLOW_ACC_AUTH_URL=http://127.0.0.1:6002\n",
 				"MLFLOW_ACC_AUTHWS_URL=http://127.0.0.1:6003/mlflow\n", "MLFLOW_ACC_AUTHWS_PG_URL=http://127.0.0.1:6004\n",
+				"MLFLOW_ACC_RECEIVER_URL=http://127.0.0.1:6005\n",
 				"a run of a part of the suite: the number of tests is not checked\n",
 				"go run ./internal/acctest/tally\n",
 			},

@@ -46,7 +46,12 @@ sentence that names the requirement and what the server reported. The
 | Experiments | every supported release | nothing more |
 | Registered models and aliases | 2.3.0 | a database as the backend store |
 | Webhooks | 3.3.0 | a database as the backend store; an administrator as the provider's user where the basic-auth app runs |
+| Removing the description or the secret of a webhook in place | 3.16.0 | a database as the backend store; an administrator as the provider's user where the basic-auth app runs |
 | AI Gateway secrets, model definitions and endpoints | 3.8.0 | a database as the backend store; the AI Gateway enabled |
 | AI Gateway budget policies | 3.11.1 | a database as the backend store; the AI Gateway enabled |
 | Workspaces | 3.10.0 | workspaces (`--enable-workspaces`) |
 | Users, roles and permissions | 3.13.0 | the basic-auth app; an administrator as the provider's user |
+
+One row is no requirement. Where the server cannot remove the description or
+the secret of a webhook, the plan replaces the `mlflow_webhook` resource
+instead.

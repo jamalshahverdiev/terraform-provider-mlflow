@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -989,6 +990,46 @@ func TestCallDecodesAndReportsWhatItCannotRead(t *testing.T) {
 	}
 	if err := c.call(t.Context(), request{method: "GET", path: "/api/2.0/mlflow/bad"}, nil); err != nil {
 		t.Errorf("call() without a target must not read the body: %v", err)
+	}
+}
+
+// A success that is not in MLflow's words does not tell whether MLflow got
+// the request. For a write that is the same as an answer that was lost; a
+// search changes nothing, whatever its method.
+func TestAnUnreadableAnswerToAWriteIsAmbiguous(t *testing.T) {
+	t.Parallel()
+	routes := plainServer(t)
+	for _, method := range []string{"GET", "POST"} {
+		routes[method+" /api/2.0/mlflow/thing"] = reply{status: 200, body: "<html><title>Sign in</title></html>"}
+	}
+	server := newFake(t, routes)
+	c, _ := newTestClient(t, server.URL)
+	for _, tc := range []struct {
+		name string
+		sent request
+		want bool
+	}{
+		{name: "a read", sent: request{method: "GET"}},
+		{name: "a search", sent: request{method: "POST", reads: true}},
+		{name: "a write", sent: request{method: "POST"}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.sent.path = "/api/2.0/mlflow/thing"
+			before := server.count(tc.sent.method, tc.sent.path)
+			err := c.call(t.Context(), tc.sent, &struct{}{})
+			if _, ok := errors.AsType[*json.SyntaxError](err); !ok {
+				t.Fatalf("call() = %v, want the error of the JSON below it", err)
+			}
+			if got := IsAmbiguousWrite(err); got != tc.want {
+				t.Errorf("IsAmbiguousWrite(%v) = %t, want %t", err, got, tc.want)
+			}
+			if said := strings.Contains(err.Error(), "may have applied"); said != tc.want {
+				t.Errorf("the error says that the request may have been applied: %t; %v", said, err)
+			}
+			if got := server.count(tc.sent.method, tc.sent.path) - before; got != 1 {
+				t.Errorf("the request was sent %d times, want once", got)
+			}
+		})
 	}
 }
 

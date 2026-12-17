@@ -164,6 +164,11 @@ func TestCheck(t *testing.T) {
 		},
 		{name: "webhooks on the first release with them", info: at(Version{3, 3, 0}), feature: Webhooks},
 		{
+			name: "removing a webhook's secret on the last release that cannot", info: at(Version{3, 15, 2}), feature: WebhookClearing,
+			want: "Removing the description or the secret of a webhook in place: MLflow 3.16.0 or newer is needed; this server reports 3.15.2",
+		},
+		{name: "removing a webhook's secret on the first release that can", info: at(Version{3, 16, 0}), feature: WebhookClearing},
+		{
 			name: "webhooks on a file store", info: fileStore, feature: Webhooks,
 			want: "Webhooks: a database as the backend store is needed; this server reports FileStore",
 		},
@@ -255,7 +260,7 @@ func TestCheck(t *testing.T) {
 
 func TestTableRows(t *testing.T) {
 	t.Parallel()
-	want := []Feature{Tracking, Registry, Webhooks, Gateway, GatewayBudgets, Workspaces, Auth}
+	want := []Feature{Tracking, Registry, Webhooks, WebhookClearing, Gateway, GatewayBudgets, Workspaces, Auth}
 	rows := Table()
 	if len(rows) != len(want) {
 		t.Fatalf("the table has %d rows, want %d", len(rows), len(want))
@@ -292,6 +297,9 @@ func TestGuide(t *testing.T) {
 		"| Registered models and aliases | 2.3.0 | a database as the backend store |",
 		"| Webhooks | 3.3.0 | a database as the backend store; " +
 			"an administrator as the provider's user where the basic-auth app runs |",
+		"| Removing the description or the secret of a webhook in place | 3.16.0 | a database as the backend store; " +
+			"an administrator as the provider's user where the basic-auth app runs |",
+		"the plan replaces the `mlflow_webhook` resource\ninstead.",
 		"| AI Gateway secrets, model definitions and endpoints | 3.8.0 | " +
 			"a database as the backend store; the AI Gateway enabled |",
 		"| AI Gateway budget policies | 3.11.1 | a database as the backend store; the AI Gateway enabled |",

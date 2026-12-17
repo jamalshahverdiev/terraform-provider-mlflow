@@ -1,0 +1,1 @@
+{"error_code": "INVALID_PARAMETER_VALUE", "message": "Invalid action 'updated' for entity 'registered_model'. Valid actions are: ['created']", "sqlstate": "KAM00", "error_class": "INVALID_PARAMETER_VALUE"}

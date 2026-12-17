@@ -22,14 +22,16 @@ internal/capability/          the table of what each group of objects needs from
                               tested MLflow releases, the oldest supported CLIs, and the guide rendered from them
 internal/acctest/             what the acceptance tests share: the lane, the servers, provider blocks,
                               a second client, random names, users and workspaces for one test, the
-                              table of the nine proofs every resource owes
+                              table of the nine proofs every resource owes, the inbox for webhook
+                              deliveries (receiver.go), and the CLI run as a user runs it (cli.go)
 internal/acctest/tally/       counts what a run of the acceptance tests did; hack/testacc.sh pipes into it
 examples/                     provider/provider.tf, data-sources/<name>/data-source.tf,
                               resources/<name>/resource.tf and import.sh
 templates/                    index.md.tmpl, guides/*.md.tmpl and resources/<name>.md.tmpl for the
                               documentation generator
 docs/                         generated; what the registries publish
-test/server/                  compose.yaml and the auth app's configuration for the test servers
+test/server/                  compose.yaml and the auth app's configuration for the test servers, and
+                              receiver.py, which records the webhook deliveries of the servers
 test/meta/                    tests of the repository itself: workflows, pins, docs, examples
 hack/                         server.sh (test servers, and `mlflow gc` inside one), testacc.sh
                               (acceptance tests)
@@ -75,10 +77,13 @@ here so that the failure is not a surprise.
 | which servers the acceptance tests run | nothing: CI always runs all four | `TestLanesDeclareAllServers`, `TestWorkflowsCannotPassWithoutChecking` |
 | add a test server | `Servers()` and what its name promises in `internal/acctest/lane.go`, `ALL_SERVERS` and its address in `hack/testacc.sh`, the default of `hack/server.sh up` and its `gc`, `MLFLOW_ACC_SERVERS` in the Makefile, the service in `test/server/compose.yaml` | `TestLanesDeclareAllServers`, `TestMakefileRunsTheWholeSuite`, `TestTestaccSetsUpTheRun`, `TestServerScriptRemovesAnExperimentForGood`, `TestComposeServersAreWhatTheirNamesPromise` |
 | what a server of `test/server/compose.yaml` is started with (database, static prefix, administrator) | `gc` in `hack/server.sh`, which gives the same to `mlflow gc` | `TestServerScriptRemovesAnExperimentForGood` |
+| the receiver of the webhooks: its port, its name on the network of the servers, its program | `receiver.py`, `compose.yaml`, `receiverInside` in `internal/acctest/receiver.go`, the address in `hack/testacc.sh` | `TestReceiverIsWhereTheServersAndTheTestsLookForIt` |
 | the port or the static prefix of a test server, its administrator, or the configuration of its auth app (`test/server/*.ini`) | the address in `hack/testacc.sh`; `AdminUsername`, `AdminPassword` and `ChecksEveryLogin` in `internal/acctest/lane.go` | `TestTestServersAreReachedAsTheyAreStarted` |
 | the provider's address | `Address` in `internal/provider/provider.go`, then the examples, the README and `make docs` | `TestProviderAddressIsTheSameEverywhere` |
 | a Terraform or OpenTofu release named in the README, the changelog or the docs | it has to be one the acceptance matrix runs | `TestNothingNamesAnotherCLIRelease` |
-| an `MLFLOW_` variable named in the README, the changelog or the docs | it has to be one the provider reads | `TestDocsNameOnlyVariablesTheProviderReads` |
+| an `MLFLOW_` variable named in the README, the changelog or the docs | it has to be one the provider reads, or one of the few settings of the server that the test lists, which the test servers are started with | `TestDocsNameOnlyVariablesTheProviderReads` |
+| an MLflow release named in a page | it has to be a tested one, or the release of a row of the capability table | `TestNothingPinsAnotherMLflowRelease` |
+| the events of a webhook (`knownEvents` in `internal/provider/webhook.go`) | the list in `TestAccWebhookResource_events`, then `make docs` | the acceptance test, which holds its list to the docs and to the server |
 | anything a user can see | a line under `## Unreleased` in `CHANGELOG.md` | `TestChangelogHasAnUnreleasedSection` |
 | add a data source or resource | its name in the README, and an entry in the changelog that starts with ``- Resource `<name>` `` or ``- Data source `<name>` `` | `TestReadmeAndChangelogNameEveryResource` |
 | add or remove a file of `internal/client/testdata` | its row in the README of that directory | `TestEveryRecordedAnswerIsListed` |
@@ -243,6 +248,52 @@ here so that the failure is not a surprise.
 - **A requirement is checked against the capability table**
   (`capability.Check`), which gives one sentence naming the requirement and
   what the server reported.
+- **What an older server cannot do is planned, never sent in vain.** Before
+  MLflow 3.16.0 an update cannot take the description or the secret away from
+  a webhook: the server answers with a success and keeps both. The row
+  `capability.WebhookClearing` says from which release on it can, and for an
+  older server, or one that does not tell its release, the plan is a
+  replacement (`planReplacementToClear`). Whether a value that is not known
+  yet turns out to be null no plan can tell, and an apply cannot turn its
+  update into a replacement, so the plan warns of it (`warnOfOpenReplacement`).
+- **A replacement says what it may lose without a trace.** The server does not
+  tell whether a webhook has a secret, and the state knows only of one that the
+  configuration gave it. A plan that replaces a webhook whose state and
+  configuration have no `secret_wo_version`, for whatever reason, warns that
+  the new one will not sign its calls (`warnOfLostSecret`).
+- **A secret is a write-only attribute, `<x>_wo`, with a number
+  `<x>_wo_version`.** The code reads the value from the configuration and from
+  nowhere else, sends it on a create and when the version changed, and at no
+  other time. The state keeps the version. The two attributes need each other,
+  and a version whose secret turns out to be null at the apply is an error
+  before anything is sent. After an import the state has no version, so a
+  secret in the configuration is planned and sent. When an update was not
+  confirmed, or not read back, the state keeps the old version: the next apply
+  sends the secret again.
+- **What has no unique name is never looked up by one.** The id of a webhook is
+  in the answer to its create and nowhere else. When that answer is lost, the
+  error lists the webhooks with exactly the settings that were asked for, each
+  with its time of creation and its import command, and the provider takes over
+  none of them, not even a single one (`unconfirmedWebhook`). A list without
+  such a webhook does not prove that the create was not applied: when a proxy
+  gave up, the server may still be at work on it. The error says so, and does
+  not say to apply again.
+- **A success that is not in MLflow's words is no success.** The login page of
+  a proxy, or JSON without the id of the new object, is a `client.AnswerError`.
+  To a write it is the same as an answer that was lost
+  (`client.IsAmbiguousWrite`).
+- **An update of a webhook sends what changed, and always the status**
+  (`client.WebhookChange`). The server checks a URL whenever an update carries
+  one, and resolves its host: with the URL in every update a webhook whose
+  receiver is gone could not be disabled any more. The status is the one
+  setting that must not be left out: before MLflow 3.16.0 an update without it
+  makes a disabled webhook active again.
+- **The list of events is closed for the releases that were tested and open for
+  newer ones.** The server answers an event it does not know with a 500 page in
+  the middle of an apply, so the plan refuses one for a server that is no newer
+  than the newest tested release (`planEvents`). A newer server may have more,
+  and decides itself; when it refuses, the error names the events the tested
+  releases have. The spelling in upper case is validated everywhere.
 - Comments say why. Tests are table-driven and cover the error paths. No
   dead code and nothing left for later.
 
@@ -433,6 +484,51 @@ Registered models, versions and aliases:
   The two older releases rename and delete, and the permission keeps the
   old name.
 
+Webhooks:
+
+- A webhook has a UUID for its id. Names are not unique, the server gives no
+  way to look one up by its name, and a delete is for good. The list
+  (`GET webhooks`) has the newest first, in pages of at most 1000, and is
+  `{}` when there is none.
+- The name is letters of ASCII, digits, `.`, `_` and `-`, starts and ends with
+  a letter or digit, and has at most 63 characters, although the message of the
+  server says "less than 63". The URL is stored byte for byte. PostgreSQL
+  stores a URL of 500 characters, a description of 1000 and a secret of 687
+  bytes, whose encrypted form fills a column of 1000; one more is `BAD_REQUEST`
+  with the words of the database.
+- The events come back sorted, each a pair of an entity and an action in upper
+  case. A pair the server does not have is a 400 with the valid actions. A name
+  it does not know, or one in lower case, is the 500 page of the web framework
+  (`IsCrash`). An unknown status is stored as `ACTIVE`. The tested releases all
+  have the same events.
+- An empty description is stored as none. From MLflow 3.16.0 on, seen on 3.16.0
+  itself, `PATCH` with an empty description or secret removes it, and one
+  without a status keeps the status. Before, an empty value changes nothing, and
+  a `PATCH` without a status sets the webhook to `ACTIVE`. Every other field
+  that a `PATCH` leaves out stays as it is, on every tested release.
+- No answer says whether a webhook has a secret. `POST webhooks/<id>/test` makes
+  the server call the webhook at once, also when it is disabled, and the
+  signature of that call is the one way to see the secret:
+  `X-MLflow-Signature: v1,<base64>` is the HMAC-SHA256 of the delivery id, the
+  timestamp and the raw body, joined by periods. Without a secret the header is
+  absent. A receiver that fails is tried four times, which takes seven seconds.
+  The calls for real events come from a list of webhooks that the server keeps
+  for a minute, so no test looks at those after a change.
+- The server encrypts the secrets with a key. Without
+  `MLFLOW_WEBHOOK_SECRET_ENCRYPTION_KEY` every worker process makes its own when
+  it starts. Every call about a webhook whose secret it cannot decrypt, the
+  delete and the list included, is then answered with `INTERNAL_ERROR` as a 500
+  with an empty message (`IsUnexplained`), and no webhook is called for an event
+  that such a webhook listens for. With the default number of workers this
+  happens right after the create.
+- By default the server calls only `https` and only public addresses, and
+  resolves the host when the webhook is created and on every `PATCH` that has
+  the URL in it, changed or not. Every refusal, the one of a host that does not
+  resolve included, is a 400 with a sentence that can be passed on.
+- Webhooks live in a workspace, and their answers do not name it. Under the auth
+  app every call about one is a 403 for a user who is not an administrator, on
+  every tested release.
+
 ## Tests
 
 | Command | What it runs | Needs |
@@ -495,6 +591,8 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
   one after another are through. A test that needs a server to itself is
   therefore not one of them, and names a single place. Call `acctest.Use`
   before `t.Parallel`.
+- A webhook can be managed by an administrator only, so its tests run in the
+  places of `asAdministrator`, and one test shows what any other user is told.
 - A user who is not an administrator on the server with workspaces is a
   place of its own (`asMember` in `places_test.go`, with
   `target.Member(t, workspace)`): the server refuses such a user to read
@@ -528,6 +626,22 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
   removes their artifacts too, and fails on a run whose artifacts are in a
   store the container cannot reach: a test that leaves a deleted run behind
   keeps its experiment in the location the server chose, never in `s3://`.
+- A secret is proven by what it does. `acctest.NewInbox(t)` gives a test an
+  address at the receiver of the test servers, `s.delivered` makes the server
+  call the webhook now and returns the call, and `SignedWith` checks its
+  signature. Every delivery goes to the receiver: one that fails blocks the
+  only worker of the server for seven seconds. A webhook of a test listens for
+  events that no test causes (`quietEvent`), or the server calls it for what a
+  test beside it does. That a secret is in no file is
+  looked for in what the framework writes (`acctest.FilesOfTestWith`) and once
+  with the provider as a program of its own and `TF_LOG=TRACE`
+  (`acctest.NewCLI`), because the framework runs the provider inside the test,
+  where that log does not exist. The search also looks into values in base64,
+  which is how a state keeps the private data of a resource. A search for
+  something that must not be there first shows that it finds something that is.
+- What differs between the releases of the lanes is decided from the declared
+  release and the capability table, as `clearingAction` does, and never from
+  what the server reports: every lane then proves the behaviour of its kind.
 - A server that the apply itself starts is `target.StartedLater(t)`: a
   proxy that answers 502 until the test says that the server is up.
 - What a test creates behind Terraform's back it puts out of the way again,

@@ -72,13 +72,17 @@ type Feature string
 
 // The features of the table, in the order the guide prints them.
 const (
-	Tracking       Feature = "tracking"
-	Registry       Feature = "registry"
-	Webhooks       Feature = "webhooks"
-	Gateway        Feature = "gateway"
-	GatewayBudgets Feature = "gateway_budgets"
-	Workspaces     Feature = "workspaces"
-	Auth           Feature = "auth"
+	Tracking Feature = "tracking"
+	Registry Feature = "registry"
+	Webhooks Feature = "webhooks"
+	// WebhookClearing is taking the description or the secret away from a
+	// webhook. An older server answers such an update with a success and
+	// keeps both.
+	WebhookClearing Feature = "webhook_clearing"
+	Gateway         Feature = "gateway"
+	GatewayBudgets  Feature = "gateway_budgets"
+	Workspaces      Feature = "workspaces"
+	Auth            Feature = "auth"
 )
 
 // Requirement is one row of the table: what a feature needs from the server.
@@ -106,6 +110,10 @@ var table = []Requirement{
 	{Feature: Tracking, Label: "Experiments"},
 	{Feature: Registry, Label: "Registered models and aliases", Since: Version{Major: 2, Minor: 3}, SQLStore: true},
 	{Feature: Webhooks, Label: "Webhooks", Since: Version{Major: 3, Minor: 3}, SQLStore: true, Admin: true},
+	{
+		Feature: WebhookClearing, Label: "Removing the description or the secret of a webhook in place",
+		Since: Version{Major: 3, Minor: 16}, SQLStore: true, Admin: true,
+	},
 	{
 		Feature: Gateway, Label: "AI Gateway secrets, model definitions and endpoints",
 		Since: Version{Major: 3, Minor: 8}, SQLStore: true, GatewayEnabled: true,

@@ -173,8 +173,8 @@ func (r *experimentResource) ModifyPlan(
 		return
 	}
 	planWorkspace(ctx, r.data, experimentKind, capability.Tracking, req, resp, config.Workspace,
-		func(mlflow *client.Client) {
-			if !isSet(config.ArtifactLocation) {
+		func(mlflow *client.Client, info capability.ServerInfo) {
+			if !info.WorkspacesEnabled || !isSet(config.ArtifactLocation) {
 				return
 			}
 			resp.Diagnostics.AddAttributeError(path.Root(attrArtifactLocation),

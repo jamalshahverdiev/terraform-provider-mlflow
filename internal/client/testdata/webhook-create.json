@@ -1,0 +1,21 @@
+{
+  "webhook": {
+    "webhook_id": "362a60ac-5a8e-45d8-bc97-981bd4f29d21",
+    "name": "probe-hook",
+    "description": "A webhook for the probes.",
+    "url": "https://Example.com/Hook?b=2&a=1#Frag",
+    "events": [
+      {
+        "entity": "MODEL_VERSION_TAG",
+        "action": "SET"
+      },
+      {
+        "entity": "REGISTERED_MODEL",
+        "action": "CREATED"
+      }
+    ],
+    "status": "ACTIVE",
+    "creation_timestamp": 1797528322058,
+    "last_updated_timestamp": 1797528322058
+  }
+}

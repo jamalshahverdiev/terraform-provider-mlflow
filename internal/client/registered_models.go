@@ -78,7 +78,7 @@ type registeredModelAnswer struct {
 // JSON and is not this would otherwise read as a model without a name.
 func (a registeredModelAnswer) model(r request) (RegisteredModel, error) {
 	if a.Model == nil || a.Model.Name == "" {
-		return RegisteredModel{}, errors.New(r.method + " " + r.path + `: the answer has no "registered_model" with a name`)
+		return RegisteredModel{}, unexpected(r, errors.New(`the answer has no "registered_model" with a name`))
 	}
 	found := RegisteredModel{
 		Name:                 a.Model.Name,
@@ -257,7 +257,7 @@ type modelVersionAnswer struct {
 
 func (a modelVersionAnswer) version(r request) (ModelVersion, error) {
 	if a.Version == nil || a.Version.Version < 1 {
-		return ModelVersion{}, errors.New(r.method + " " + r.path + `: the answer has no "model_version" with a version`)
+		return ModelVersion{}, unexpected(r, errors.New(`the answer has no "model_version" with a version`))
 	}
 	return ModelVersion{Name: a.Version.Name, Version: int64(a.Version.Version), Source: a.Version.Source}, nil
 }

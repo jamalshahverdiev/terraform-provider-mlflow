@@ -126,6 +126,17 @@ const (
 // configuration is the one of the last step that had one.
 func StateRm(t *testing.T, marker, address string) {
 	t.Helper()
+	command := exec.CommandContext(t.Context(), os.Getenv(envCLIPath), "state", "rm", address)
+	command.Dir = workingDirectory(t, marker)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("state rm %s: %v\n%s", address, err, output)
+	}
+}
+
+// workingDirectory finds the directory in which the framework runs the CLI
+// for the test whose configuration holds a text that no other one does.
+func workingDirectory(t *testing.T, marker string) string {
+	t.Helper()
 	base := os.Getenv(envTempDir)
 	if base == "" {
 		base = os.TempDir()
@@ -147,11 +158,16 @@ func StateRm(t *testing.T, marker, address string) {
 		t.Fatalf("%d working directories below %s hold a configuration with %q, want one: %v",
 			len(found), base, marker, found)
 	}
-	command := exec.CommandContext(t.Context(), os.Getenv(envCLIPath), "state", "rm", address)
-	command.Dir = found[0]
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("state rm %s: %v\n%s", address, err, output)
-	}
+	return found[0]
+}
+
+// FilesOfTestWith returns the files of the running test that hold a text:
+// the state, its backup, the plan, whatever Terraform wrote into the
+// working directory the framework made. The configuration is left out, the
+// copy in the plan included. The directory is found as in StateRm.
+func FilesOfTestWith(t *testing.T, marker, text string) []string {
+	t.Helper()
+	return filesWith(t, workingDirectory(t, marker), text)
 }
 
 // repositoryRoot finds the repository from the place of this file, because

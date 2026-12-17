@@ -89,6 +89,31 @@ its line to "Unreleased"; a release turns that section into its notes.
     apply. With `create_before_destroy` on the alias it does not: the apply
     fails with the import command for the alias, which the server has moved
     with the model.
+- Resource `mlflow_webhook`: a URL the server calls when something happens in
+  the model registry, with its events, description, status, secret and, on a
+  server with workspaces, its workspace. Import by the id of the webhook, or by
+  `<workspace>/<id>`; names are not unique.
+  - The secret is a write-only attribute, `secret_wo`: it is sent to the
+    server and is in no plan and no state. It is sent when the webhook is
+    created and when `secret_wo_version` changes. The server never returns it,
+    so a change of the secret on the server is not seen.
+  - Removing the description or the secret from the configuration removes it on
+    the server, in place from MLflow 3.16.0 on. An older server cannot do that,
+    and the plan replaces the webhook. A plan that replaces a webhook without
+    `secret_wo` warns that a secret set on the server is lost with it.
+  - An update sends only what changed, so a webhook can be disabled or renamed
+    when the host of its URL no longer resolves.
+  - A webhook that is `DISABLED` stays so through every update, also on the
+    MLflow releases that would make it active again.
+  - An event that no supported release has is an error of the plan. On a server
+    that is newer than the tested releases the server decides.
+  - A create whose answer was lost, or is not one of MLflow, is never taken for
+    a success on a guess: the error lists the webhooks it could have made, each
+    with its import command, or says to look again before the next apply.
+  - A server that cannot decrypt the secret of a webhook gives no reason for its
+    error; the provider names the cause and the setting of the server.
+  - Under the basic-auth app only an administrator can manage webhooks, and the
+    plan of any other user says so.
 - Data source `mlflow_registered_model`: a registered model looked up by its
   name, with its description, every tag, its aliases with their versions,
   its highest version and its workspace.

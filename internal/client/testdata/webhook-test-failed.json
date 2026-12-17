@@ -1,0 +1,6 @@
+{
+  "result": {
+    "success": false,
+    "error_message": "Failed to test webhook: ConnectionError(MaxRetryError('_SSRFProtectedHTTPConnectionPool(host=\\'127.0.0.1\\', port=9): Max retries exceeded with url: / (Caused by NewConnectionError(\"_SSRFProtectedHTTPConnection(host=\\'127.0.0.1\\', port=9): Failed to establish a new connection: [Errno 111] Connection refused\"))'))"
+  }
+}
