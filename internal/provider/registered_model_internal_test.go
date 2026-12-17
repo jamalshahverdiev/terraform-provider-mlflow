@@ -357,11 +357,11 @@ func TestValidateRegistryConfig(t *testing.T) {
 func TestRegistryImportIDs(t *testing.T) {
 	t.Parallel()
 	with, without := capability.ServerInfo{WorkspacesEnabled: true}, capability.ServerInfo{}
-	if got := modelImportID(with, "team-a", "fraud-detection"); got != "team-a/fraud-detection" {
+	if got := importIDIn(with, "team-a", "fraud-detection"); got != "team-a/fraud-detection" {
 		t.Errorf("a model with workspaces: %q", got)
 	}
 	// A server without workspaces takes no workspace in an import ID.
-	if got := modelImportID(without, client.DefaultWorkspace, "fraud-detection"); got != "fraud-detection" {
+	if got := importIDIn(without, client.DefaultWorkspace, "fraud-detection"); got != "fraud-detection" {
 		t.Errorf("a model without workspaces: %q", got)
 	}
 	if got := aliasImportID(with, "team-a", "fraud-detection", "champion"); got != "team-a/fraud-detection/champion" {

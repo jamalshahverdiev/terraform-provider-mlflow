@@ -88,6 +88,22 @@ var proofs = map[string]map[Proof]string{
 		ProofDestroy:      aliasBasic,
 		ProofRecreate:     aliasBasic,
 	},
+	"mlflow_webhook": {
+		ProofCreate:     webhookBasic,
+		ProofIdempotent: webhookBasic,
+		ProofImport:     webhookBasic,
+		ProofUpdate:     webhookBasic,
+		// The workspace is the one attribute that cannot change, so the
+		// proof is made on the server with workspaces. Without them nothing
+		// replaces a webhook on a release that can clear its description
+		// and its secret; on an older one TestAccWebhookResource_clearing
+		// sees the replacement on every server.
+		ProofReplace:      "TestAccWebhookResource_replace",
+		ProofDriftChanged: webhookDrift,
+		ProofDriftDeleted: webhookDrift,
+		ProofDestroy:      webhookBasic,
+		ProofRecreate:     webhookBasic,
+	},
 }
 
 // The tests that hold more than one proof.
@@ -98,6 +114,8 @@ const (
 	modelDrift      = "TestAccRegisteredModelResource_drift"
 	aliasBasic      = "TestAccRegisteredModelAliasResource_basic"
 	aliasDrift      = "TestAccRegisteredModelAliasResource_drift"
+	webhookBasic    = "TestAccWebhookResource_basic"
+	webhookDrift    = "TestAccWebhookResource_drift"
 )
 
 // ProofsOf returns the tests that hold the proofs of a resource, by proof.

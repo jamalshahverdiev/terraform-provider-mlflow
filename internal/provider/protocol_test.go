@@ -59,6 +59,9 @@ type scripted struct {
 	// auth makes the server one that runs the basic-auth app, with the
 	// provider as its administrator.
 	auth bool
+	// nonAdmin makes the provider's user on such a server one who is no
+	// administrator.
+	nonAdmin bool
 	// storeType is the kind of store the server reports; a database when
 	// empty.
 	storeType string
@@ -136,7 +139,11 @@ func (s *scripted) next(r *http.Request, body string) answer {
 		return ok(fmt.Sprintf(`{"store_type":%q,"workspaces_enabled":%t}`, storeType, s.workspaces))
 	case "GET /api/2.0/mlflow/users/current":
 		if s.auth {
-			return ok(recorded(s.t, "users-current.json"))
+			current := recorded(s.t, "users-current.json")
+			if s.nonAdmin {
+				current = strings.Replace(current, `"is_admin":true`, `"is_admin":false`, 1)
+			}
+			return ok(current)
 		}
 		return answer{status: http.StatusNotFound, body: recorded(s.t, "missing-route.html")}
 	}
@@ -195,9 +202,33 @@ func (s *scripted) configured(more map[string]any) *protocol {
 }
 
 // attributes is an object of a schema as Go values: string, bool, int64,
-// map[string]string, map[string]int64 for a map of numbers, nil for null
-// and unknown{} for a value that is not known yet.
+// map[string]string, map[string]int64 for a map of numbers, events for the
+// events of a webhook, nil for null and unknown{} for a value that is not
+// known yet.
 type attributes map[string]any
+
+// events is a set of events, each as "ENTITY ACTION". An event of which one
+// half is "?" has a half that is not known yet, and "null" is no event.
+type events []string
+
+func (e events) elements(objectType tftypes.Type) []tftypes.Value {
+	elements := make([]tftypes.Value, len(e))
+	for i, event := range e {
+		if event == "null" {
+			elements[i] = tftypes.NewValue(objectType, nil)
+			continue
+		}
+		half := func(text string) tftypes.Value {
+			if text == "?" {
+				return tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+			}
+			return tftypes.NewValue(tftypes.String, text)
+		}
+		entity, action, _ := strings.Cut(event, " ")
+		elements[i] = tftypes.NewValue(objectType, map[string]tftypes.Value{"entity": half(entity), "action": half(action)})
+	}
+	return elements
+}
 
 // encode builds the value Terraform sends; nil stands for no object at
 // all, as in the prior state of a create.
@@ -268,6 +299,21 @@ func goValue(t *testing.T, value tftypes.Value) any {
 			out[key], _ = number.Int64()
 		}
 		return out
+	case value.Type().Is(tftypes.Set{}):
+		var elements []tftypes.Value
+		must(t, value.As(&elements))
+		out := events{}
+		for _, element := range elements {
+			if !element.IsFullyKnown() {
+				out = append(out, "?")
+				continue
+			}
+			event := goValue(t, element).(map[string]string)
+			out = append(out, event["entity"]+" "+event["action"])
+		}
+		// A set has no order; the comparison needs one.
+		slices.Sort(out)
+		return out
 	default:
 		var elements map[string]tftypes.Value
 		must(t, value.As(&elements))
@@ -290,10 +336,14 @@ func must(t *testing.T, err error) {
 
 // proposed merges a configuration with a prior state the way Terraform
 // does before it asks the provider for a plan: what the configuration
-// sets, and for an attribute the provider computes what the state holds.
+// sets, and for an attribute the provider computes what the state holds. A
+// write-only value stays in the configuration.
 func proposed(schema *tfprotov6.Schema, prior, config attributes) attributes {
 	merged := attributes{}
 	for _, attribute := range schema.Block.Attributes {
+		if attribute.WriteOnly {
+			continue
+		}
 		if value, set := config[attribute.Name]; set && value != nil {
 			merged[attribute.Name] = value
 		} else if attribute.Computed && prior != nil {
@@ -449,6 +499,8 @@ func (p *protocol) validateResource(typeName string, config attributes) []*tfpro
 	resp, err := p.server.ValidateResourceConfig(p.t.Context(), &tfprotov6.ValidateResourceConfigRequest{
 		TypeName: typeName,
 		Config:   p.object(p.schema.ResourceSchemas[typeName], config),
+		// Both CLIs have write-only attributes, and say so.
+		ClientCapabilities: &tfprotov6.ValidateResourceConfigClientCapabilities{WriteOnlyAttributesAllowed: true},
 	})
 	must(p.t, err)
 	return resp.Diagnostics

@@ -307,3 +307,92 @@ func (v notPromptTag) ValidateString(ctx context.Context, req validator.StringRe
 			fmt.Sprintf("The key %q %s.", req.ConfigValue.ValueString(), v.Description(ctx)))
 	}
 }
+
+// The limits of a webhook. The server validates the length of the name. The
+// others are what the columns of a database hold, which PostgreSQL enforces
+// and SQLite does not. The secret is stored encrypted: 687 bytes are the
+// most whose encrypted form fits the 1000 characters of its column, and a
+// character outside ASCII takes more than one.
+const (
+	maxWebhookNameLength        = 63
+	maxWebhookURLLength         = 500
+	maxWebhookDescriptionLength = 1000
+	maxWebhookSecretBytes       = 687
+)
+
+// webhookNamePattern is the rule of the server, which is narrower than its
+// words: the letters are those of ASCII.
+var webhookNamePattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$`)
+
+// webhookName accepts what MLflow accepts as the name of a webhook.
+type webhookName struct{}
+
+func (webhookName) Description(context.Context) string {
+	return fmt.Sprintf("must have 1 to %d characters, only the letters a to z and A to Z, digits, periods (.), "+
+		"underscores (_) and dashes (-), and must start and end with a letter or a digit", maxWebhookNameLength)
+}
+
+func (v webhookName) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v webhookName) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	name := req.ConfigValue.ValueString()
+	if len(name) > maxWebhookNameLength || !webhookNamePattern.MatchString(name) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid webhook name",
+			fmt.Sprintf("The name %q %s.", name, v.Description(ctx)))
+	}
+}
+
+// notBlank refuses a text of nothing but white space, and looks at nothing
+// else: the server stores the URL of a webhook byte for byte and decides
+// itself which addresses it calls.
+type notBlank struct{}
+
+func (notBlank) Description(context.Context) string {
+	return "must not be empty or only white space"
+}
+
+func (v notBlank) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v notBlank) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	if strings.IndexFunc(req.ConfigValue.ValueString(), func(r rune) bool { return !pythonSpace(r) }) < 0 {
+		resp.Diagnostics.AddAttributeError(req.Path, "Empty value", "The value "+v.Description(ctx)+".")
+	}
+}
+
+// eventNamePattern is the spelling of the names in MLflow's API.
+var eventNamePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+// eventName accepts whatever is spelt like the entity or the action of an
+// event. Which names and which pairs there are depends on the release of
+// the server, so that is settled in the plan. The spelling does not: MLflow
+// shows the names in lower case in places, and answers them with an error
+// page when they are sent that way.
+type eventName struct{}
+
+func (eventName) Description(context.Context) string {
+	return "must be in upper case, with underscores between words, such as MODEL_VERSION"
+}
+
+func (v eventName) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v eventName) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	if !eventNamePattern.MatchString(req.ConfigValue.ValueString()) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid event",
+			fmt.Sprintf("The name %q %s.", req.ConfigValue.ValueString(), v.Description(ctx)))
+	}
+}

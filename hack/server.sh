@@ -2,6 +2,7 @@
 # Starts and stops the MLflow servers the acceptance tests run against.
 #
 #   hack/server.sh up [service...]     start (default: plain auth authws authws-pg) and wait until healthy
+#                                      (the receiver of their webhooks starts with any of them)
 #   hack/server.sh down                stop and remove them
 #   hack/server.sh logs [service...]   show their logs
 #   hack/server.sh gc <service> <id>   remove a deleted experiment for good, as `mlflow gc` does on a real server

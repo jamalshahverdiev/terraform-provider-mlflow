@@ -6,9 +6,9 @@ import for everything it manages.
 
 > Work in progress. Nothing is published yet. What exists today is the
 > provider configuration, the resources `mlflow_experiment`,
-> `mlflow_registered_model` and `mlflow_registered_model_alias`, and the data
-> sources `mlflow_experiment`, `mlflow_registered_model` and `mlflow_server`;
-> webhooks follow.
+> `mlflow_registered_model`, `mlflow_registered_model_alias` and
+> `mlflow_webhook`, and the data sources `mlflow_experiment`,
+> `mlflow_registered_model` and `mlflow_server`.
 
 This is an independent project. It is not affiliated with or endorsed by the
 MLflow project. MLflow is a trademark of LF Projects, LLC.
@@ -51,6 +51,21 @@ resource "mlflow_registered_model_alias" "champion" {
   alias   = "champion"
   version = 3
 }
+
+# Calls the deployment pipeline when a version is registered or an alias is
+# set. The secret signs the calls and is kept in no plan and no state.
+resource "mlflow_webhook" "deployments" {
+  name = "deployments"
+  url  = "https://ci.example.com/hooks/mlflow"
+
+  events = [
+    { entity = "MODEL_VERSION", action = "CREATED" },
+    { entity = "MODEL_VERSION_ALIAS", action = "CREATED" },
+  ]
+
+  secret_wo         = var.deployments_secret
+  secret_wo_version = 1
+}
 ```
 
 The provider reads the environment variables of MLflow's own client
@@ -89,8 +104,9 @@ make docs         # regenerate docs/ after a change to a schema, template or exa
 The acceptance tests drive a real Terraform or OpenTofu against real MLflow
 servers in containers: one without authentication, one with the basic-auth
 app, one with the basic-auth app and workspaces behind a static prefix, and
-one with the basic-auth app and workspaces on PostgreSQL. Each start is an
-empty server.
+one with the basic-auth app and workspaces on PostgreSQL. Next to them runs a
+small receiver for the webhooks the servers call. Each start is an empty
+server.
 
 ```shell
 make server-up                 # start the four servers and wait until they are healthy

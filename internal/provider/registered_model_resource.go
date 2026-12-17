@@ -240,7 +240,7 @@ func modelCreateFailure(
 		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("%s\n\nThe provider then looked for the registered "+
 			"model that holds the name %q, and that failed too: %s", what.explain(cause, origin), name, err))
 	}
-	command := what.importCommand(modelImportID(info, workspaceOf(scoped, info), name))
+	command := what.importCommand(importIDIn(info, workspaceOf(scoped, info), name))
 	switch {
 	case holder.IsPrompt():
 		return diag.NewErrorDiagnostic("The name belongs to a prompt", fmt.Sprintf(
@@ -312,7 +312,7 @@ func (r *registeredModelResource) Read(ctx context.Context, req resource.ReadReq
 		// takes over what it did not create: it leaves the state, the plan
 		// shows a create, and that create says what is in the way.
 		resp.Diagnostics.AddWarning("The registered model was replaced on the server",
-			replacedOnServer(state, model, modelImportID(info, workspaceOf(scoped, info), name)))
+			replacedOnServer(state, model, importIDIn(info, workspaceOf(scoped, info), name)))
 		resp.State.RemoveResource(ctx)
 		return
 	case model.IsPrompt():

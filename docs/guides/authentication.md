@@ -48,7 +48,8 @@ export MLFLOW_TRACKING_PASSWORD=...
 
 The provider also works for a user who is not an administrator. What that
 user may read and change is decided by the permissions it holds on the
-server.
+server. Webhooks are the exception: MLflow lets only an administrator manage
+them.
 
 The basic-auth app does not accept tokens. A `token` sent to it is refused
 like a missing password.

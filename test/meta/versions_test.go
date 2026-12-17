@@ -2,11 +2,13 @@ package meta
 
 import (
 	"maps"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/acctest"
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/capability"
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/provider"
 )
@@ -130,20 +132,38 @@ func pinningFiles(t *testing.T) []string {
 	)
 }
 
+// boundaries returns the releases between the tested ones at which the
+// table of capabilities says that MLflow changed. The docs name them to say
+// from which release on something works.
+func boundaries() []string {
+	var releases []string
+	for _, row := range capability.Table() {
+		if capability.Oldest().Less(row.Since) {
+			releases = append(releases, row.Since.String())
+		}
+	}
+	return releases
+}
+
 // TestNothingPinsAnotherMLflowRelease: the tested releases are named in
 // one Go table. Every other place that names an MLflow release has to name
 // one of them, or a new release would be tested in one place and documented
-// in another.
+// in another. A text may also name a release at which the same table says
+// that something changed; what is run may not.
 func TestNothingPinsAnotherMLflowRelease(t *testing.T) {
 	t.Parallel()
 	tested := testedReleases()
 	mentions := 0
 	for _, path := range pinningFiles(t) {
+		allowed := tested
+		if filepath.Ext(path) == ".md" || strings.HasSuffix(path, ".md.tmpl") {
+			allowed = slices.Concat(tested, boundaries())
+		}
 		for _, found := range mlflowMentions(read(t, path)) {
 			mentions++
-			if !slices.Contains(tested, found.release) {
-				t.Errorf("%s:%d names MLflow %s, which is not one of the tested releases %v",
-					path, found.line, found.release, tested)
+			if !slices.Contains(allowed, found.release) {
+				t.Errorf("%s:%d names MLflow %s, which is not one of the releases %v",
+					path, found.line, found.release, allowed)
 			}
 		}
 	}
@@ -308,6 +328,11 @@ func TestCLIMentionsAreFound(t *testing.T) {
 	}
 }
 
+// writeOnlyNote is what the documentation generator puts on the page of
+// every resource with a write-only attribute. The release in it is not the
+// repository's to choose, and both supported CLIs are newer.
+const writeOnlyNote = "are supported in Terraform 1.11 and later."
+
 // TestNothingNamesAnotherCLIRelease: what the README, the changelog and the
 // docs say about Terraform and OpenTofu releases has to be a release the
 // acceptance tests run: the oldest supported one or another lane of the
@@ -333,7 +358,11 @@ func TestNothingNamesAnotherCLIRelease(t *testing.T) {
 			}
 		}
 		for _, path := range files {
-			for _, found := range cliMentions(read(t, path), tc.name, tc.other, "MLflow") {
+			content := read(t, path)
+			if strings.HasPrefix(path, "docs/") {
+				content = strings.ReplaceAll(content, writeOnlyNote, "")
+			}
+			for _, found := range cliMentions(content, tc.name, tc.other, "MLflow") {
 				mentions++
 				if !slices.Contains(known, found.release) {
 					t.Errorf("%s:%d names %s %s; the oldest supported release is %s and the acceptance tests run %v",
@@ -352,12 +381,20 @@ var mlflowVariable = regexp.MustCompile(`\bMLFLOW_[A-Z0-9_]+\b`)
 // TestDocsNameOnlyVariablesTheProviderReads: a variable the provider does
 // not read, such as a misspelt one, would send a user looking for a setting
 // that does nothing. The README and the development guide also name the
-// variables of the test servers. One variable is a setting of the MLflow
-// server itself, which an error of the provider tells the user to change.
+// variables of the test servers. Some variables are settings of the MLflow
+// server itself, which an error of the provider or the page of a resource
+// tells the user to change.
 func TestDocsNameOnlyVariablesTheProviderReads(t *testing.T) {
 	t.Parallel()
 	provided := slices.Collect(maps.Values(provider.EnvironmentVariables()))
-	const ofTheServer = "MLFLOW_SERVER_ALLOWED_HOSTS"
+	const hosts = "MLFLOW_SERVER_ALLOWED_HOSTS"
+	// What a server needs before it can call a webhook, and keep its
+	// secret. The test servers are started with each of them, which is what
+	// shows that MLflow reads it under this name.
+	webhooks := []string{
+		"MLFLOW_WEBHOOK_ALLOWED_SCHEMES", "MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS", "MLFLOW_WEBHOOK_SECRET_ENCRYPTION_KEY",
+	}
+	ofTheServer := append([]string{hosts}, webhooks...)
 	development := []string{"MLFLOW_VERSION", "MLFLOW_ACC_SERVERS"}
 	files := map[string][]string{"README.md": development, "AGENTS.md": development, "CHANGELOG.md": nil}
 	for _, path := range slices.Concat(walk(t, "docs"), walk(t, "templates"), walk(t, "examples")) {
@@ -369,7 +406,7 @@ func TestDocsNameOnlyVariablesTheProviderReads(t *testing.T) {
 		for _, match := range mlflowVariable.FindAllStringIndex(content, -1) {
 			variable := content[match[0]:match[1]]
 			named[variable] = true
-			if variable == ofTheServer {
+			if slices.Contains(ofTheServer, variable) {
 				continue
 			}
 			if !slices.Contains(provided, variable) && !slices.Contains(also, variable) {
@@ -378,10 +415,25 @@ func TestDocsNameOnlyVariablesTheProviderReads(t *testing.T) {
 			}
 		}
 	}
-	// The guide must go on naming what the error names, and the reverse.
+	// The pages must go on naming what the errors name, and the reverse.
+	if key := "MLFLOW_WEBHOOK_SECRET_ENCRYPTION_KEY"; !strings.Contains(read(t, "internal/provider/webhook.go"), key) {
+		t.Errorf("the error about a secret the server cannot decrypt does not name %s", key)
+	}
 	for _, path := range []string{"internal/client/server.go", "templates/guides/authentication.md.tmpl"} {
-		if !strings.Contains(read(t, path), ofTheServer) {
-			t.Errorf("%s does not name %s", path, ofTheServer)
+		if !strings.Contains(read(t, path), hosts) {
+			t.Errorf("%s does not name %s", path, hosts)
+		}
+	}
+	page, compose := read(t, "templates/resources/webhook.md.tmpl"), readCompose(t)
+	for _, variable := range webhooks {
+		if !strings.Contains(page, "`"+variable+"`") {
+			t.Errorf("the page of mlflow_webhook does not name %s", variable)
+		}
+		for _, server := range acctest.Servers() {
+			if compose.Services[string(server)].Environment[variable] == "" {
+				t.Errorf("the test server %q runs without %s, which the page of mlflow_webhook tells users to set",
+					server, variable)
+			}
 		}
 	}
 	// And every variable the provider reads is told to the user somewhere.

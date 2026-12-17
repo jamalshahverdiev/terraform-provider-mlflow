@@ -19,6 +19,7 @@ func Guide() string {
 	for _, row := range table {
 		fmt.Fprintf(&page, "| %s | %s | %s |\n", row.Label, sinceText(row.Since), needsText(row))
 	}
+	page.WriteString(guideWebhooks)
 	return page.String()
 }
 
@@ -70,6 +71,12 @@ sentence that names the requirement and what the server reported. The
 
 | Objects | In MLflow since | The server also needs |
 |---|---|---|
+`
+
+const guideWebhooks = `
+One row is no requirement. Where the server cannot remove the description or
+the secret of a webhook, the plan replaces the ` + "`mlflow_webhook`" + ` resource
+instead.
 `
 
 func sinceText(since Version) string {

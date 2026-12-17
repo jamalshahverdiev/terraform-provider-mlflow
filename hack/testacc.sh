@@ -28,7 +28,7 @@ ALL_SERVERS=plain,auth,authws,authws-pg
 # the whole suite. `go test` is as content with tests that were skipped as
 # with tests that passed, so the run is counted: with another number, or
 # with a single skip, it fails. Change the number together with the tests.
-ACCEPTANCE_TESTS=304
+ACCEPTANCE_TESTS=366
 
 usage() {
   echo "usage: $0 <terraform|tofu> [go test arguments...]" >&2
@@ -80,6 +80,9 @@ export MLFLOW_ACC_AUTH_URL="http://127.0.0.1:${AUTH_PORT:-5002}"
 # The static prefix test/server/compose.yaml starts this server with.
 export MLFLOW_ACC_AUTHWS_URL="http://127.0.0.1:${AUTHWS_PORT:-5003}/mlflow"
 export MLFLOW_ACC_AUTHWS_PG_URL="http://127.0.0.1:${AUTHWS_PG_PORT:-5004}"
+# Where the tests read what the servers delivered to webhooks. It starts
+# with any of the servers and is none of them.
+export MLFLOW_ACC_RECEIVER_URL="http://127.0.0.1:${RECEIVER_PORT:-5005}"
 
 # The provider reads the variables of MLflow's own client. What a
 # developer's shell holds for another server must not leak into the tests.

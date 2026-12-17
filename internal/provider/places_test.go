@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,6 +49,26 @@ func allPlaces() map[acctest.Server][]place {
 			{name: "own-workspace", server: acctest.AuthWS, ownWorkspace: true},
 		},
 	}
+}
+
+// asAdministrator returns the places of allPlaces where the provider is not a
+// user without administrator rights: the ones a webhook can be managed in.
+func asAdministrator() map[acctest.Server][]place {
+	places := allPlaces()
+	for server, onServer := range places {
+		places[server] = slices.DeleteFunc(onServer, func(where place) bool { return where.nonAdmin })
+	}
+	return places
+}
+
+// onePlaceEach returns, of places, the last one of each server: the one that
+// asks the most, such as a workspace of the test's own.
+func onePlaceEach(places map[acctest.Server][]place) map[acctest.Server][]place {
+	one := map[acctest.Server][]place{}
+	for server, onServer := range places {
+		one[server] = onServer[len(onServer)-1:]
+	}
+	return one
 }
 
 // asMember is one more place: the server with workspaces, for a user who is

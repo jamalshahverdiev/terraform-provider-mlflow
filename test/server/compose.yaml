@@ -9,6 +9,10 @@
 #            prefix /mlflow, as behind a proxy that shares its host name
 #   authws-pg  as authws without the prefix, on PostgreSQL (profile "pg")
 #
+# Next to them runs the receiver, to which the servers deliver webhooks and
+# from which the tests read what arrived (receiver.py). It starts with any of
+# the servers.
+#
 # auth and authws keep a password they have checked for a minute
 # (basic_auth.ini). authws-pg checks every request, as MLflow does by default
 # (basic_auth_pg.ini).
@@ -18,8 +22,14 @@ x-healthcheck: &healthcheck
   timeout: 3s
   retries: 60
 
+# The image of the servers. The receiver needs nothing but its Python.
+x-image: &image ghcr.io/mlflow/mlflow:v${MLFLOW_VERSION:?set MLFLOW_VERSION, for example 3.18.1}-full
+
 x-mlflow: &mlflow
-  image: ghcr.io/mlflow/mlflow:v${MLFLOW_VERSION:?set MLFLOW_VERSION, for example 3.18.1}-full
+  image: *image
+  depends_on: &with-receiver
+    receiver:
+      condition: service_started
   tmpfs:
     - /data
   healthcheck:
@@ -30,6 +40,9 @@ x-environment: &environment
   MLFLOW_FLASK_SERVER_SECRET_KEY: test-flask-secret-key
   MLFLOW_CRYPTO_KEK_PASSPHRASE: test-kek-passphrase
   MLFLOW_WEBHOOK_SECRET_ENCRYPTION_KEY: dGVycmFmb3JtLXByb3ZpZGVyLW1sZmxvdy10ZXN0cyE=
+  # The receiver is reached over plain http, at an address of the compose
+  # network. MLflow allows neither by default.
+  MLFLOW_WEBHOOK_ALLOWED_SCHEMES: "http,https"
   MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS: "true"
   # The job runner starts eight consumer processes of about 250 MB each.
   # Nothing the provider manages needs it.
@@ -41,6 +54,20 @@ x-auth-environment: &auth-environment
   MLFLOW_AUTH_ADMIN_PASSWORD: admin-password-1234
 
 services:
+  receiver:
+    image: *image
+    volumes:
+      - ./receiver.py:/receiver.py:ro
+    ports:
+      - "127.0.0.1:${RECEIVER_PORT:-5005}:8080"
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=2)"]
+    # Python as the first process of a container gets no default action for
+    # the signal that stops it; without this a stop waits ten seconds.
+    init: true
+    command: ["python", "/receiver.py"]
+
   plain:
     <<: *mlflow
     environment: *environment
@@ -116,6 +143,7 @@ services:
     <<: *mlflow
     profiles: ["pg"]
     depends_on:
+      <<: *with-receiver
       postgres:
         condition: service_healthy
     environment:

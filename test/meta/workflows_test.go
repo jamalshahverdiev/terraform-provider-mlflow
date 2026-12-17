@@ -604,11 +604,13 @@ func TestLanesDeclareAllServers(t *testing.T) {
 		}
 	}
 	// And the other way round: a service that is a test server is one the
-	// lanes know. What is left serves another service.
+	// lanes know. What is left serves the servers: the database of one, and
+	// the receiver of their webhooks.
+	helpers := []string{"postgres", "receiver"}
 	for _, service := range services {
-		if !slices.Contains(acctest.Servers(), acctest.Server(service)) && service != "postgres" {
+		if !slices.Contains(acctest.Servers(), acctest.Server(service)) && !slices.Contains(helpers, service) {
 			t.Errorf("test/server/compose.yaml has the service %q, which is no test server of internal/acctest "+
-				"and not the database of one", service)
+				"and none of %v", service, helpers)
 		}
 	}
 }

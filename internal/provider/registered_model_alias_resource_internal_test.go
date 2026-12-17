@@ -1138,6 +1138,7 @@ func TestRegistryPlansWithoutAServer(t *testing.T) {
 	}{
 		{modelType, "registered model", modelProbe(nil), attributes{"name": probeModel}},
 		{aliasType, "alias", aliasProbe(nil), attributes{"name": probeModel, "alias": "champion", "version": int64(2)}},
+		{webhookType, "webhook", webhookProbe(nil), webhookConfig(nil)},
 	}
 	for _, kind := range kinds {
 		t.Run(kind.typeName+": a destroy", func(t *testing.T) {

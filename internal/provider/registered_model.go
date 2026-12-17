@@ -10,21 +10,11 @@ import (
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/client"
 )
 
-// modelImportID is the id `terraform import` takes for a registered model:
-// with the workspace in front on a server that has workspaces, so that the
-// command works whatever workspace the provider is configured for.
-func modelImportID(info capability.ServerInfo, workspace, name string) string {
-	if info.WorkspacesEnabled {
-		return workspace + "/" + name
-	}
-	return name
-}
-
 // aliasImportID is the id `terraform import` takes for an alias: the name
 // of its model and its own, behind the workspace on a server that has
 // workspaces.
 func aliasImportID(info capability.ServerInfo, workspace, name, alias string) string {
-	return modelImportID(info, workspace, name) + "/" + alias
+	return importIDIn(info, workspace, name) + "/" + alias
 }
 
 // inTheWorkspace ends a sentence about where something was looked for. A
