@@ -1,0 +1,33 @@
+{
+  "endpoints": [
+    {
+      "endpoint_id": "e-2fe2fc03c87b41769b27c258e5937b61",
+      "name": "probe-endpoint",
+      "created_at": 1797584280291,
+      "last_updated_at": 1797584280291,
+      "model_mappings": [
+        {
+          "mapping_id": "m-b3ae5e297ab844f1a87631938076fb84",
+          "endpoint_id": "e-2fe2fc03c87b41769b27c258e5937b61",
+          "model_definition_id": "d-fa8a4681a913415aba442ed50a241f26",
+          "model_definition": {
+            "model_definition_id": "d-fa8a4681a913415aba442ed50a241f26",
+            "name": "probe-second",
+            "secret_id": "s-2f152b669e8c4d0085c6d15b68a6cb5b",
+            "secret_name": "probe-openai",
+            "provider": "openai",
+            "model_name": "probe-model-name",
+            "created_at": 1797584280164,
+            "last_updated_at": 1797584280164
+          },
+          "weight": 1.0,
+          "created_at": 1797584280291,
+          "linkage_type": "PRIMARY"
+        }
+      ],
+      "created_by": "",
+      "last_updated_by": "",
+      "usage_tracking": false
+    }
+  ]
+}

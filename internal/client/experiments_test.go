@@ -197,6 +197,13 @@ func failures(t *testing.T) []failure {
 			is:     IsInvalidState, isNot: IsAmbiguousWrite, once: true,
 		},
 		{
+			// A 501 that is a refusal: the gateway of the server is switched
+			// off, and stays so however often it is asked.
+			name:   "the server does not serve the route as it is started",
+			answer: reply{status: http.StatusNotImplemented, body: testdata(t, "gateway-disabled.json")},
+			is:     IsNotImplemented, isNot: IsNotFound, once: true,
+		},
+		{
 			name:   "the auth app refuses the user, in plain text",
 			answer: reply{status: http.StatusForbidden, body: testdata(t, "forbidden.txt")},
 			is:     IsPermissionDenied, isNot: IsNotFound, once: true,

@@ -1,0 +1,12 @@
+{
+  "model_definition": {
+    "model_definition_id": "d-31d3bfcc91c94976a106546c48f9ef35",
+    "name": "probe-model-renamed",
+    "secret_id": "s-2f152b669e8c4d0085c6d15b68a6cb5b",
+    "secret_name": "probe-openai",
+    "provider": "openai",
+    "model_name": "probe-other-model-name",
+    "created_at": 1797584279879,
+    "last_updated_at": 1797584280150
+  }
+}

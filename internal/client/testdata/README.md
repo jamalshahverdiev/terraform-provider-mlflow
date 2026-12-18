@@ -21,6 +21,7 @@ sends and not against what its source suggests.
 | `host-refused.txt` | any API request with a `Host` header the server does not accept, here `mlflow.example.com` | 403 | 3.18.1 |
 | `forbidden.txt` | `GET users/get` as a user who is not an administrator | 403 | 3.18.1 |
 | `server-info-<release>.json` | `GET server-info` | 200 | as named |
+| `server-info-gateway-off.json` | `GET server-info` of a server started with `MLFLOW_ENABLE_AI_GATEWAY=false` | 200 | 3.18.1 |
 | `users-current.json` | `GET users/current` as the administrator, auth app | 200 | 3.18.1 |
 | `experiment-create.json` | `POST experiments/create` | 200 | 3.18.1 |
 | `experiment-get.json` | `GET experiments/get` of an experiment with two tags, one of them empty, and an artifact location of its own | 200 | 3.18.1 |
@@ -95,6 +96,26 @@ sends and not against what its source suggests.
 | `webhook-secret-unreadable.json` | `GET webhooks/<id>` of a webhook with a secret, after a restart of a server without `MLFLOW_WEBHOOK_SECRET_ENCRYPTION_KEY`; `PATCH`, `DELETE`, the test and the list answer the same | 500 | 3.18.1 |
 | `webhook-test.json` | `POST webhooks/<id>/test`, delivered | 200 | 3.18.1 |
 | `webhook-test-failed.json` | `POST webhooks/<id>/test` of a webhook whose address nothing listens at, after seven seconds | 200 | 3.18.1 |
+| `gateway-secret-create.json` | `POST /api/3.0/mlflow/gateway/secrets/create` with a provider, a value of two keys and an `auth_config`; `GET gateway/secrets/get` answers the same. The value comes back as `masked_values`: the first three and the last four characters of each | 200 | 3.18.1 |
+| `gateway-secret-get-minimal.json` | `GET gateway/secrets/get` of a secret without a provider and an `auth_config`, whose one value has five characters | 200 | 3.18.1 |
+| `gateway-secret-update.json` | `POST gateway/secrets/update` of the first secret with a value of one other key and an `auth_config` of one key: both maps are replaced as a whole | 200 | 3.18.1 |
+| `gateway-secret-list.json` | `GET gateway/secrets/list` on a server with these two secrets | 200 | 3.18.1 |
+| `gateway-secret-not-found.json` | `GET gateway/secrets/get` with an id nothing has; `POST gateway/secrets/update` and `DELETE gateway/secrets/delete` answer in the same words, and so do `POST gateway/model-definitions/create` and `update` for a `secret_id` nothing has | 404 | 3.18.1 |
+| `gateway-secret-already-exists.json` | `POST gateway/secrets/create` with a name in use | 400 | 3.18.1 |
+| `gateway-secret-api-base-refused.json` | `POST gateway/secrets/update` with the `auth_config` `{"api_base": "http://example.com/v1"}`; 3.14.0, 3.15.2 and 3.16.1 store it | 400 | 3.18.1 |
+| `gateway-secret-name-too-long-postgres.json` | `POST gateway/secrets/create` with a name of 256 characters, PostgreSQL | 400 | 3.18.1 |
+| `gateway-model-definition-create.json` | `POST gateway/model-definitions/create`; `GET gateway/model-definitions/get` answers the same | 200 | 3.18.1 |
+| `gateway-model-definition-update.json` | `POST gateway/model-definitions/update` with another name, secret, provider and model name | 200 | 3.18.1 |
+| `gateway-model-definition-get-without-secret.json` | `GET gateway/model-definitions/get` after `DELETE gateway/secrets/delete` of the secret it used, which the server did not refuse | 200 | 3.18.1 |
+| `gateway-model-definition-list.json` | `GET gateway/model-definitions/list?secret_id=<id>` for a secret that two model definitions use | 200 | 3.18.1 |
+| `gateway-model-definition-not-found.json` | `GET gateway/model-definitions/get` with an id nothing has; `POST gateway/model-definitions/update` and `DELETE gateway/model-definitions/delete` answer in the same words | 404 | 3.18.1 |
+| `gateway-model-definition-already-exists.json` | `POST gateway/model-definitions/create` with a name in use; `POST gateway/model-definitions/update` to such a name answers in the same words | 400 | 3.18.1 |
+| `gateway-model-definition-in-use.json` | `DELETE gateway/model-definitions/delete` of a model definition that an endpoint uses | 500 | 3.18.1 |
+| `gateway-model-definition-name-too-long-postgres.json` | `POST gateway/model-definitions/create` with a name of 256 characters, PostgreSQL | 400 | 3.18.1 |
+| `gateway-endpoint-create.json` | `POST gateway/endpoints/create` with one model definition as `PRIMARY` and `usage_tracking` `false` | 200 | 3.18.1 |
+| `gateway-endpoint-list.json` | `GET gateway/endpoints/list` on a server with that endpoint | 200 | 3.18.1 |
+| `gateway-endpoint-not-found.json` | `DELETE gateway/endpoints/delete` of an endpoint that was deleted | 404 | 3.18.1 |
+| `gateway-disabled.json` | every route under `/api/3.0/mlflow/gateway/` on a server started with `MLFLOW_ENABLE_AI_GATEWAY=false`: the thirteen calls of the client, with whatever method and body | 501 | 3.18.1 |
 
 `DELETE /api/3.0/mlflow/workspaces/<name>` answers 204 without a body, so
 there is no file for it.
@@ -117,6 +138,23 @@ without a status sets the webhook to `ACTIVE`. Under the auth app every call
 about a webhook, the list included, is answered with `forbidden.txt` to a user
 who is not an administrator, on every release.
 
+The calls about gateway secrets, model definitions and endpoints were sent to
+3.14.0, 3.15.2 and 3.18.1, with the same answers but for three things. The order
+of the keys of `masked_values` is not stable. The messages of PostgreSQL differ
+as described below. And a server before 3.17.0 neither checks an `api_base` nor
+takes an `auth_config` away: there `{"api_base": ""}` is stored as it is, where
+a server from 3.17.0 on drops the empty address and stores what is left of the
+map, also when that is nothing. Both were seen on 3.16.1 and on 3.17.0, which
+are the last release of the one kind and the first of the other.
+The writes of the gateway that return nothing, which are its three deletes,
+answer `{}`, which is `empty.json`, and so does a list without an entry. Each
+delete takes its id from a JSON body: sent in the query, it is answered as
+missing. Under the auth app a user who is not an administrator gets
+`forbidden.txt` for every write to a secret or a model definition of somebody
+else, for a model definition that names the secret of somebody else, and for the
+delete of what does not exist; on a server with workspaces also for every read
+of those.
+
 The servers label the plain-text and the HTML answers alike as
 `text/html; charset=utf-8`, the version at `GET /version` included. The one
 exception is the answer of the host check, which is `text/plain`.
@@ -127,4 +165,7 @@ line, 3.18.1 one that does not. The client cuts both before the statement.
 
 The password hash in `user-already-exists-3.14.0.json` belongs to a
 throwaway account of a test server. The file is kept because it shows why
-the client cuts such a message before the statement.
+the client cuts such a message before the statement. For the same reason
+`gateway-secret-name-too-long-postgres.json` is kept as it came: its statement
+has the start of the encrypted form of a value that was the word `short`, under
+the passphrase of the test servers.
