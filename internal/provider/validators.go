@@ -529,3 +529,98 @@ func (v authConfig) ValidateMap(ctx context.Context, req validator.MapRequest, r
 			"The value "+v.Description(ctx)+".")
 	}
 }
+
+// maxEndpointNameLength is the longest name a server on PostgreSQL stores
+// for an endpoint. MLflow itself sets no limit.
+const maxEndpointNameLength = 255
+
+// endpointNamePattern is MLflow's own rule for the name of an endpoint. The
+// letters are those of ASCII, and unlike the name of a webhook it may start
+// and end with any of the signs.
+var endpointNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// endpointName accepts what MLflow and a database with columns of a fixed
+// width accept as the name of an endpoint. The name is a part of the
+// address that applications call the endpoint at.
+type endpointName struct{}
+
+func (endpointName) Description(context.Context) string {
+	return fmt.Sprintf("must have 1 to %d characters, only the letters a to z and A to Z, digits, periods (.), "+
+		"underscores (_) and dashes (-)", maxEndpointNameLength)
+}
+
+func (v endpointName) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v endpointName) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	name := req.ConfigValue.ValueString()
+	if len(name) > maxEndpointNameLength || !endpointNamePattern.MatchString(name) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid endpoint name",
+			fmt.Sprintf("The name %q %s.", name, v.Description(ctx)))
+	}
+}
+
+// experimentIDPattern is the id of an experiment as a server with a database
+// gives it out: a number, without a sign and without leading zeros.
+var experimentIDPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
+
+// experimentNumber accepts the id of an experiment as a server gives it out
+// whose store is a database, the one kind of server that has the AI
+// Gateway. MLflow reads the experiment of an endpoint as a number. The two
+// older tested releases answer anything else with the status of a fault of
+// the server, and a number that is written another way, such as "007", is
+// stored as the number: the state would not be what the plan said.
+type experimentNumber struct{}
+
+func (experimentNumber) Description(context.Context) string {
+	return "must be the id of an experiment as the server gives it out: a number, in digits only and without " +
+		"leading zeros"
+}
+
+func (v experimentNumber) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v experimentNumber) ValidateString(
+	ctx context.Context, req validator.StringRequest, resp *validator.StringResponse,
+) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	if id := req.ConfigValue.ValueString(); !experimentIDPattern.MatchString(id) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid experiment id",
+			fmt.Sprintf("The value %q %s.", id, v.Description(ctx)))
+	}
+}
+
+// choiceName accepts whatever is spelt like one of the names MLflow gives
+// the values of a setting that is a choice. Which names there are depends
+// on the release of the server, so that is settled in the plan. The
+// spelling does not: every release answers a name in lower case as one it
+// does not know.
+type choiceName struct {
+	// example is one valid name, for the sentence of the error.
+	example string
+}
+
+func (v choiceName) Description(context.Context) string {
+	return "must be in upper case, with underscores between words, such as " + v.example
+}
+
+func (v choiceName) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v choiceName) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	if !eventNamePattern.MatchString(req.ConfigValue.ValueString()) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid value",
+			fmt.Sprintf("The value %q %s.", req.ConfigValue.ValueString(), v.Description(ctx)))
+	}
+}

@@ -1,31 +1,74 @@
 {
   "endpoint": {
-    "endpoint_id": "e-2fe2fc03c87b41769b27c258e5937b61",
+    "endpoint_id": "e-26de4026fc9943249e5b5996aa37af82",
     "name": "probe-endpoint",
-    "created_at": 1797584280291,
-    "last_updated_at": 1797584280291,
+    "created_at": 1797597085920,
+    "last_updated_at": 1797597085920,
     "model_mappings": [
       {
-        "mapping_id": "m-b3ae5e297ab844f1a87631938076fb84",
-        "endpoint_id": "e-2fe2fc03c87b41769b27c258e5937b61",
-        "model_definition_id": "d-fa8a4681a913415aba442ed50a241f26",
+        "mapping_id": "m-2b9ea67ffc144e5ebd8ee320c45f0f58",
+        "endpoint_id": "e-26de4026fc9943249e5b5996aa37af82",
+        "model_definition_id": "d-167d1d5548bb4dee8dcb56cc515c2f21",
         "model_definition": {
-          "model_definition_id": "d-fa8a4681a913415aba442ed50a241f26",
-          "name": "probe-second",
-          "secret_id": "s-2f152b669e8c4d0085c6d15b68a6cb5b",
+          "model_definition_id": "d-167d1d5548bb4dee8dcb56cc515c2f21",
+          "name": "probe-primary",
+          "secret_id": "s-e08f3cc65889401587244c4d4d22bd78",
           "secret_name": "probe-openai",
           "provider": "openai",
           "model_name": "probe-model-name",
-          "created_at": 1797584280164,
-          "last_updated_at": 1797584280164
+          "created_at": 1797597085890,
+          "last_updated_at": 1797597085890
+        },
+        "weight": 0.7,
+        "created_at": 1797597085920,
+        "linkage_type": "PRIMARY"
+      },
+      {
+        "mapping_id": "m-32815e0e06fe42d087edb41357e46079",
+        "endpoint_id": "e-26de4026fc9943249e5b5996aa37af82",
+        "model_definition_id": "d-a57be3b6ab1e4c44a31c907d4dc63715",
+        "model_definition": {
+          "model_definition_id": "d-a57be3b6ab1e4c44a31c907d4dc63715",
+          "name": "probe-second",
+          "secret_id": "s-e08f3cc65889401587244c4d4d22bd78",
+          "secret_name": "probe-openai",
+          "provider": "openai",
+          "model_name": "probe-model-name",
+          "created_at": 1797597085899,
+          "last_updated_at": 1797597085899
+        },
+        "weight": 0.3,
+        "created_at": 1797597085920,
+        "linkage_type": "PRIMARY"
+      },
+      {
+        "mapping_id": "m-70ed44b438b64be4a54d71fca14522dd",
+        "endpoint_id": "e-26de4026fc9943249e5b5996aa37af82",
+        "model_definition_id": "d-fa5e194d245140cdab8b05a9222c70bd",
+        "model_definition": {
+          "model_definition_id": "d-fa5e194d245140cdab8b05a9222c70bd",
+          "name": "probe-fallback",
+          "secret_id": "s-e08f3cc65889401587244c4d4d22bd78",
+          "secret_name": "probe-openai",
+          "provider": "openai",
+          "model_name": "probe-model-name",
+          "created_at": 1797597085905,
+          "last_updated_at": 1797597085905
         },
         "weight": 1.0,
-        "created_at": 1797584280291,
-        "linkage_type": "PRIMARY"
+        "created_at": 1797597085920,
+        "linkage_type": "FALLBACK",
+        "fallback_order": 1
       }
     ],
     "created_by": "",
     "last_updated_by": "",
-    "usage_tracking": false
+    "routing_strategy": "REQUEST_BASED_TRAFFIC_SPLIT",
+    "fallback_config": {
+      "strategy": "SEQUENTIAL",
+      "max_attempts": 2
+    },
+    "experiment_id": "1",
+    "usage_tracking": true
   }
 }

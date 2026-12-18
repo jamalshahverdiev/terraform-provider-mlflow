@@ -1,0 +1,1 @@
+{"error_code": "RESOURCE_DOES_NOT_EXIST", "message": "Model definition 'd-167d1d5548bb4dee8dcb56cc515c2f21' is not attached to endpoint 'e-53dc981f5c0443e3bb66c0785fba3c3a'", "sqlstate": "KAM00", "error_class": "RESOURCE_NOT_FOUND"}

@@ -130,11 +130,42 @@ var proofs = map[string]map[Proof]string{
 		// All four arguments change in place. The workspace is the one
 		// attribute that cannot, so the proof is made on the server with
 		// workspaces.
-		ProofReplace:      "TestAccGatewayModelDefinitionResource_replace",
+		ProofReplace:      gatewayReplace,
 		ProofDriftChanged: gatewayDrift,
 		ProofDriftDeleted: gatewayDrift,
 		ProofDestroy:      gatewayBasic,
 		ProofRecreate:     gatewayBasic,
+	},
+	// An endpoint and the budget policies of a server go through their lives
+	// in one test too, with the data sources of the gateway.
+	"mlflow_gateway_endpoint": {
+		ProofCreate:     endpointsBasic,
+		ProofIdempotent: endpointsBasic,
+		ProofImport:     endpointsBasic,
+		ProofUpdate:     endpointsBasic,
+		// An endpoint is replaced for what no update takes away from it: its
+		// experiment, here, and its routing strategy. The test of the
+		// workspaces replaces it for the third reason.
+		ProofReplace:      "TestAccGatewayEndpointResource_usageTracking",
+		ProofDriftChanged: endpointsDrift,
+		ProofDriftDeleted: endpointsDrift,
+		ProofDestroy:      endpointsBasic,
+		ProofRecreate:     endpointsBasic,
+	},
+	"mlflow_gateway_budget_policy": {
+		ProofCreate:     endpointsBasic,
+		ProofIdempotent: endpointsBasic,
+		ProofImport:     endpointsBasic,
+		ProofUpdate:     endpointsBasic,
+		// The unit of a budget is the one attribute besides the workspace
+		// that cannot change, and the tested releases know one unit: no
+		// server of a lane can be asked for another. So the proof is made
+		// with the workspace, and a unit test holds the plan for the unit.
+		ProofReplace:      gatewayReplace,
+		ProofDriftChanged: endpointsDrift,
+		ProofDriftDeleted: endpointsDrift,
+		ProofDestroy:      endpointsBasic,
+		ProofRecreate:     endpointsBasic,
 	},
 }
 
@@ -150,6 +181,9 @@ const (
 	webhookDrift    = "TestAccWebhookResource_drift"
 	gatewayBasic    = "TestAccGatewayResources_basic"
 	gatewayDrift    = "TestAccGatewayResources_drift"
+	gatewayReplace  = "TestAccGatewayResources_replace"
+	endpointsBasic  = "TestAccGatewayEndpoints_basic"
+	endpointsDrift  = "TestAccGatewayEndpoints_drift"
 )
 
 // ProofsOf returns the tests that hold the proofs of a resource, by proof.

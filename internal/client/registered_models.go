@@ -194,7 +194,7 @@ func (c *Client) SetRegisteredModelTag(ctx context.Context, name, key, value str
 	return c.call(ctx, request{
 		method:     http.MethodPost,
 		path:       api2 + "/registered-models/set-tag",
-		body:       map[string]string{fieldName: name, fieldKey: key, "value": value},
+		body:       map[string]string{fieldName: name, fieldKey: key, fieldValue: value},
 		idempotent: true,
 	}, nil)
 }

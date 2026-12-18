@@ -78,6 +78,8 @@ choose, and that is in the plan and in the state.
 - A change of `secret_value_wo` alone does nothing, and no plan shows it.
 - The map is sent as a whole. A key that is no longer in it is gone from the
   server after the next change of the number.
+- An endpoint that was called before goes on with the old value for up to a
+  minute; see [When a change reaches the calls](../guides/ai-gateway.md#when-a-change-reaches-the-calls).
 
 The guide [Secrets](../guides/secrets.md) has the pattern with a variable and
 with a secret store. Every release of Terraform and OpenTofu that this provider
@@ -100,7 +102,8 @@ state. The server replaces the whole map on every change.
 From MLflow 3.17.0 on the server looks at the entry `api_base`. By default it
 accepts only an `https` address whose host resolves to a public IP address, and
 the provider passes its reason on when it refuses one. An older server checks
-nothing.
+nothing. The guide [AI Gateway](../guides/ai-gateway.md#the-server) has the two
+settings of the server that widen what it accepts.
 
 ## Removing auth_config
 

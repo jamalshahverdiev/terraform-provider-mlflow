@@ -89,8 +89,13 @@ const (
 	// gateway secret. An older server has no request that does it.
 	GatewaySecretClearing Feature = "gateway_secret_clearing"
 	GatewayBudgets        Feature = "gateway_budgets"
-	Workspaces            Feature = "workspaces"
-	Auth                  Feature = "auth"
+	// GatewayBudgetEndpointScope is a budget policy for one endpoint, and
+	// GatewayBudgetUserScope one for one user of the basic-auth app. An
+	// older server answers either scope as a name it does not know.
+	GatewayBudgetEndpointScope Feature = "gateway_budget_endpoint_scope"
+	GatewayBudgetUserScope     Feature = "gateway_budget_user_scope"
+	Workspaces                 Feature = "workspaces"
+	Auth                       Feature = "auth"
 )
 
 // Requirement is one row of the table: what a feature needs from the server.
@@ -127,7 +132,7 @@ var table = []Requirement{
 		Since: Version{Major: 3, Minor: 16}, SQLStore: true, Admin: true,
 	},
 	{
-		Feature: Gateway, Label: "AI Gateway secrets and model definitions",
+		Feature: Gateway, Label: "AI Gateway secrets, model definitions and endpoints",
 		Since: Version{Major: 3, Minor: 8}, SQLStore: true, GatewayEnabled: true,
 	},
 	{
@@ -136,7 +141,15 @@ var table = []Requirement{
 	},
 	{
 		Feature: GatewayBudgets, Label: "AI Gateway budget policies",
-		Since: Version{Major: 3, Minor: 11, Patch: 1}, SQLStore: true, GatewayEnabled: true, NotManaged: true,
+		Since: Version{Major: 3, Minor: 11, Patch: 1}, SQLStore: true, GatewayEnabled: true, Admin: true,
+	},
+	{
+		Feature: GatewayBudgetEndpointScope, Label: "AI Gateway budget policies for one endpoint",
+		Since: Version{Major: 3, Minor: 15}, SQLStore: true, GatewayEnabled: true, Admin: true,
+	},
+	{
+		Feature: GatewayBudgetUserScope, Label: "AI Gateway budget policies for one user",
+		Since: Version{Major: 3, Minor: 16}, SQLStore: true, GatewayEnabled: true, AuthApp: true, Admin: true,
 	},
 	{
 		Feature: Workspaces, Label: "Workspaces",

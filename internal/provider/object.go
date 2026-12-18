@@ -22,8 +22,11 @@ type kind struct {
 	// out of it.
 	moved string
 	// adminOnly says that the basic-auth app lets nobody but an
-	// administrator near objects of this kind, so that nobody owns one.
+	// administrator manage objects of this kind, so that nobody owns one.
 	adminOnly bool
+	// readByAll says that the basic-auth app lets every user read objects
+	// of a kind that is adminOnly, and refuses the rest.
+	readByAll bool
 }
 
 // The kinds of objects the provider manages.
@@ -52,7 +55,25 @@ var (
 		typeName: "mlflow_gateway_model_definition", noun: "model definition",
 		keeper: "a model definition", keepers: "model definitions", moved: "the model definition",
 	}
+	gatewayEndpointKind = kind{
+		typeName: "mlflow_gateway_endpoint", noun: "endpoint",
+		keeper: "an endpoint", keepers: "endpoints", moved: "the endpoint",
+	}
+	budgetPolicyKind = kind{
+		typeName: "mlflow_gateway_budget_policy", noun: "budget policy",
+		keeper: "a budget policy", keepers: "budget policies", moved: "the budget policy",
+		adminOnly: true, readByAll: true,
+	}
 )
+
+// administered names what the basic-auth app keeps for an administrator, for
+// a kind that is adminOnly.
+func (k kind) administered() string {
+	if k.readByAll {
+		return "create, change or delete"
+	}
+	return "read, create, change or delete"
+}
 
 // importCommand is the command that puts an existing object under a
 // resource of this kind. The provider is not told the address of the
@@ -96,7 +117,7 @@ func (k kind) explain(err error, origin workspaceOrigin) string {
 		return sentence(err.Error()) + "\n\n" + k.originText(origin)
 	case client.IsPermissionDenied(err) && k.adminOnly:
 		return sentence(err.Error()) + "\n\nThe server refuses this to the provider's user. MLflow's basic-auth app " +
-			"lets only an administrator read, create, change or delete " + k.keepers + "."
+			"lets only an administrator " + k.administered() + " " + k.keepers + "."
 	case client.IsPermissionDenied(err):
 		text := sentence(err.Error()) + "\n\nThe server refuses this to the provider's user. Under MLflow's " +
 			"basic-auth app a user who is not an administrator can change only the " + k.keepers + " it created or " +

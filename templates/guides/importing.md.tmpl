@@ -2,20 +2,20 @@
 page_title: "Importing existing objects"
 subcategory: ""
 description: |-
-  How to bring experiments, registered models, aliases, webhooks, gateway secrets and model definitions that already exist under Terraform: the ids, import blocks, generated configuration, and what to look at afterwards.
+  How to bring experiments, registered models, aliases, webhooks and the objects of the AI Gateway that already exist under Terraform: the ids, import blocks, generated configuration, and what to look at afterwards.
 ---
 
 # Importing existing objects
 
 Everything this provider manages can be imported. The provider never takes over
 an object on its own. Where the name of an experiment, a registered model, an
-alias, a gateway secret or a model definition is taken, the create fails, and the
+alias, a gateway secret, a model definition or an endpoint is taken, the create fails, and the
 error gives the import command for the object that holds it. The command is missing where the provider's user may not read
 that object, which on a server with workspaces is so for what other users created.
 
-**Import a webhook before the first apply.** The names of webhooks are not unique, so
-nothing fails when the webhook is there already: the apply creates a second one, and
-the server calls the receiver twice.
+**Import a webhook and a budget policy before the first apply.** Neither has a name
+that is unique, so nothing fails when one is there already: the apply creates a second
+one, and the server calls the receiver of the webhook twice.
 
 ## The id of each object
 
@@ -27,6 +27,8 @@ the server calls the receiver twice.
 | [`mlflow_webhook`](../resources/webhook.md) | the id of the webhook, a UUID | `3f2b8c1e-5d47-4a9b-8e06-9c1d2f7a4b35` |
 | [`mlflow_gateway_secret`](../resources/gateway_secret.md) | the id of the secret | `s-3f2b8c1e5d474a9b8e069c1d2f7a4b35` |
 | [`mlflow_gateway_model_definition`](../resources/gateway_model_definition.md) | the id of the model definition | `d-3f2b8c1e5d474a9b8e069c1d2f7a4b35` |
+| [`mlflow_gateway_endpoint`](../resources/gateway_endpoint.md) | the id of the endpoint | `e-3f2b8c1e5d474a9b8e069c1d2f7a4b35` |
+| [`mlflow_gateway_budget_policy`](../resources/gateway_budget_policy.md) | the id of the budget policy | `bp-3f2b8c1e5d474a9b8e069c1d2f7a4b35` |
 
 The MLflow UI shows the id of an experiment in the address of its page. MLflow's
 own command lists all of them:
@@ -53,12 +55,15 @@ Both read the same environment variables as the provider, `MLFLOW_TRACKING_URI`
 and the others. On a server with workspaces they show one workspace, the one in
 `MLFLOW_WORKSPACE`, or else `default`.
 
-The ids of gateway secrets and model definitions come from the API of the server,
-which lists each kind with one request. Each entry has its id and its name:
+The ids of the objects of the AI Gateway come from the API of the server, which
+lists each kind with one request. Each entry has its id, and its name where it
+has one:
 
 ```shell
 curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/gateway/secrets/list"
 curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/gateway/model-definitions/list"
+curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/gateway/endpoints/list"
+curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/gateway/budgets/list"
 ```
 
 On a server with workspaces the requests show the default workspace, and another
@@ -110,6 +115,16 @@ import {
   to = mlflow_gateway_model_definition.gpt_4o_mini
   id = "d-3f2b8c1e5d474a9b8e069c1d2f7a4b35"
 }
+
+import {
+  to = mlflow_gateway_endpoint.chat
+  id = "e-3f2b8c1e5d474a9b8e069c1d2f7a4b35"
+}
+
+import {
+  to = mlflow_gateway_budget_policy.monthly_alert
+  id = "bp-3f2b8c1e5d474a9b8e069c1d2f7a4b35"
+}
 ```
 
 Terraform can write the resources for them. The file must not exist yet:
@@ -121,9 +136,10 @@ terraform plan -generate-config-out=generated.tf
 Then, before the apply:
 
 1. Edit `generated.tf`. Replace names and ids that are written out with
-   references, such as `name = mlflow_registered_model.fraud.name` in the alias
-   and `secret_id = mlflow_gateway_secret.openai.id` in the model definition, so
-   that Terraform knows the order.
+   references, such as `name = mlflow_registered_model.fraud.name` in the alias,
+   `secret_id = mlflow_gateway_secret.openai.id` in the model definition and
+   `model_definition_id = mlflow_gateway_model_definition.gpt_4o_mini.id` in the
+   endpoint, so that Terraform knows the order.
 2. On a server with workspaces, delete the line `artifact_location` of each
    experiment. The server chooses the location there and the provider refuses
    the attribute, so the command above ends with an error that says so. The file
@@ -168,6 +184,8 @@ terraform import mlflow_registered_model_alias.champion fraud-detection/champion
 terraform import mlflow_webhook.deployments 3f2b8c1e-5d47-4a9b-8e06-9c1d2f7a4b35
 terraform import mlflow_gateway_secret.openai s-3f2b8c1e5d474a9b8e069c1d2f7a4b35
 terraform import mlflow_gateway_model_definition.gpt_4o_mini d-3f2b8c1e5d474a9b8e069c1d2f7a4b35
+terraform import mlflow_gateway_endpoint.chat e-3f2b8c1e5d474a9b8e069c1d2f7a4b35
+terraform import mlflow_gateway_budget_policy.monthly_alert bp-3f2b8c1e5d474a9b8e069c1d2f7a4b35
 ```
 
 ## What to look at after an import
@@ -190,6 +208,10 @@ terraform import mlflow_gateway_model_definition.gpt_4o_mini d-3f2b8c1e5d474a9b8
 - **The value of a gateway secret** is not imported either, and the first apply
   after the import sends the one of the configuration. The plan shows that as a
   change of `secret_value_wo_version`. See [Secrets](secrets.md#after-an-import).
+- **An endpoint with usage tracking** names an experiment. One that was created
+  with MLflow's defaults has the experiment `gateway/<name>`, which the server
+  made for it: write its id into `experiment_id`, or import it as an
+  `mlflow_experiment` and refer to that.
 - **A prompt** lives in the model registry next to the registered models and is
   refused.
 

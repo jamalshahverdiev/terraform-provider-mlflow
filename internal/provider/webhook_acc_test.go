@@ -11,6 +11,7 @@ import (
 
 	tfjson "github.com/hashicorp/terraform-json"
 	framework "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -168,26 +169,42 @@ func eventsInState(value any) []string {
 // of a tested release.
 func documentedEvents(t *testing.T) []string {
 	t.Helper()
-	var managed framework.SchemaResponse
-	for _, build := range provider.New("test")().Resources(t.Context()) {
-		candidate := build()
-		var metadata framework.MetadataResponse
-		candidate.Metadata(t.Context(), framework.MetadataRequest{ProviderTypeName: "mlflow"}, &metadata)
-		if metadata.TypeName == webhookType {
-			candidate.Schema(t.Context(), framework.SchemaRequest{}, &managed)
-		}
-	}
-	events, ok := managed.Schema.Attributes["events"]
-	if !ok {
-		t.Fatalf("the provider has no %s with events", webhookType)
-	}
-	matches := documentedEvent.FindAllStringSubmatch(events.GetMarkdownDescription(), -1)
+	matches := documentedEvent.FindAllStringSubmatch(describedAs(t, webhookType, "events"), -1)
 	names := make([]string, len(matches))
 	for i, match := range matches {
 		names[i] = match[1]
 	}
 	slices.Sort(names)
 	return names
+}
+
+// describedAs returns what the docs say of an attribute of a resource: its
+// description in the schema, which the generator prints. A second name is
+// an attribute of the object the first one is.
+func describedAs(t *testing.T, typeName, attribute string, nested ...string) string {
+	t.Helper()
+	var managed framework.SchemaResponse
+	for _, build := range provider.New("test")().Resources(t.Context()) {
+		candidate := build()
+		var metadata framework.MetadataResponse
+		candidate.Metadata(t.Context(), framework.MetadataRequest{ProviderTypeName: "mlflow"}, &metadata)
+		if metadata.TypeName == typeName {
+			candidate.Schema(t.Context(), framework.SchemaRequest{}, &managed)
+		}
+	}
+	described, ok := managed.Schema.Attributes[attribute]
+	for _, name := range nested {
+		object, isObject := described.(schema.SingleNestedAttribute)
+		if !ok || !isObject {
+			t.Fatalf("the provider has no %s with an object %s", typeName, attribute)
+		}
+		described, ok = object.Attributes[name]
+		attribute += "." + name
+	}
+	if !ok {
+		t.Fatalf("the provider has no %s with %s", typeName, attribute)
+	}
+	return described.GetMarkdownDescription()
 }
 
 // documentedEvent is how a description writes an event.

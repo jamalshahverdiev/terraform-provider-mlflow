@@ -1,9 +1,9 @@
 # Terraform provider for MLflow
 
 A Terraform and OpenTofu provider for an MLflow server that you run yourself:
-experiments, registered models and their aliases, webhooks, and the secrets and
-model definitions of the AI Gateway as code, with import for everything it
-manages.
+experiments, registered models and their aliases, webhooks, and the secrets,
+model definitions, endpoints and budget policies of the AI Gateway as code, with
+import for everything it manages.
 
 This is an independent project. It is not affiliated with or endorsed by the
 MLflow project. MLflow™ is a trademark of LF Projects, LLC.
@@ -56,8 +56,10 @@ resource "mlflow_registered_model" "fraud" {
 | Registered models | [`mlflow_registered_model`](docs/resources/registered_model.md) | [`mlflow_registered_model`](docs/data-sources/registered_model.md) |
 | Aliases of registered models | [`mlflow_registered_model_alias`](docs/resources/registered_model_alias.md) | in the one of the model |
 | Webhooks | [`mlflow_webhook`](docs/resources/webhook.md) | |
-| Secrets of the AI Gateway | [`mlflow_gateway_secret`](docs/resources/gateway_secret.md) | |
-| Model definitions of the AI Gateway | [`mlflow_gateway_model_definition`](docs/resources/gateway_model_definition.md) | |
+| Secrets of the AI Gateway | [`mlflow_gateway_secret`](docs/resources/gateway_secret.md) | [`mlflow_gateway_secret`](docs/data-sources/gateway_secret.md) |
+| Model definitions of the AI Gateway | [`mlflow_gateway_model_definition`](docs/resources/gateway_model_definition.md) | [`mlflow_gateway_model_definition`](docs/data-sources/gateway_model_definition.md) |
+| Endpoints of the AI Gateway | [`mlflow_gateway_endpoint`](docs/resources/gateway_endpoint.md) | [`mlflow_gateway_endpoint`](docs/data-sources/gateway_endpoint.md) |
+| Budget policies of the AI Gateway | [`mlflow_gateway_budget_policy`](docs/resources/gateway_budget_policy.md) | |
 | The server itself | | [`mlflow_server`](docs/data-sources/server.md) |
 
 An experiment or a registered model that holds data is not destroyed unless the
@@ -88,7 +90,8 @@ this repository: [the provider](docs/index.md) and the guides
 [Compatibility](docs/guides/compatibility.md),
 [Importing existing objects](docs/guides/importing.md),
 [Experiments and soft delete](docs/guides/experiments-and-soft-delete.md),
-[Workspaces](docs/guides/workspaces.md) and [Secrets](docs/guides/secrets.md).
+[Workspaces](docs/guides/workspaces.md), [Secrets](docs/guides/secrets.md) and
+[AI Gateway](docs/guides/ai-gateway.md).
 
 ## Reporting a problem
 

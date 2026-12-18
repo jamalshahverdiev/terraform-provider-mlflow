@@ -17,6 +17,7 @@ const (
 	gatewaySecretsPath          = api3 + "/gateway/secrets/"
 	gatewayModelDefinitionsPath = api3 + "/gateway/model-definitions/"
 	gatewayEndpointsPath        = api3 + "/gateway/endpoints/"
+	gatewayBudgetsPath          = api3 + "/gateway/budgets/"
 )
 
 // The parameters by which the routes of the gateway take the id of an
@@ -285,81 +286,4 @@ func (c *Client) ListGatewayModelDefinitions(ctx context.Context, secretID strin
 	}
 	err := c.call(ctx, request{method: http.MethodGet, path: gatewayModelDefinitionsPath + "list", query: query}, &out)
 	return out.ModelDefinitions, err
-}
-
-// GatewayEndpoint is an endpoint of the AI Gateway, as far as the provider
-// looks at one: which model definitions it uses.
-type GatewayEndpoint struct {
-	// ID is "e-" and 32 hexadecimal digits.
-	ID   string `json:"endpoint_id"`
-	Name string `json:"name"`
-	// ModelMappings has one entry for each model definition of the endpoint.
-	ModelMappings []GatewayModelMapping `json:"model_mappings"`
-}
-
-// GatewayModelMapping ties a model definition to an endpoint.
-type GatewayModelMapping struct {
-	ModelDefinitionID string `json:"model_definition_id"`
-}
-
-// Uses reports whether the endpoint calls a model definition.
-func (e GatewayEndpoint) Uses(modelDefinitionID string) bool {
-	return slices.ContainsFunc(e.ModelMappings, func(mapping GatewayModelMapping) bool {
-		return mapping.ModelDefinitionID == modelDefinitionID
-	})
-}
-
-// ListGatewayEndpoints returns every endpoint of the client's workspace,
-// each with its model definitions. The list is not paged. The provider asks
-// it which endpoints stand against the delete of a model definition.
-func (c *Client) ListGatewayEndpoints(ctx context.Context) ([]GatewayEndpoint, error) {
-	// Without an endpoint the answer is an empty object.
-	var out struct {
-		Endpoints []GatewayEndpoint `json:"endpoints"`
-	}
-	err := c.call(ctx, request{method: http.MethodGet, path: gatewayEndpointsPath + "list"}, &out)
-	return out.Endpoints, err
-}
-
-// CreateGatewayEndpoint creates an endpoint that calls one model
-// definition. The provider manages no endpoints; its tests need one to see
-// what the server answers to the delete of a model definition that is in
-// use.
-//
-// Two things are in the request for what the server does without them. The
-// two older tested releases answer a model without a linkage type with an
-// error after they have created an experiment. And with usage tracking,
-// which is the default, every release creates an experiment named
-// gateway/<name> that the delete of the endpoint leaves behind.
-func (c *Client) CreateGatewayEndpoint(ctx context.Context, name, modelDefinitionID string) (GatewayEndpoint, error) {
-	type modelConfig struct {
-		ModelDefinitionID string `json:"model_definition_id"`
-		LinkageType       string `json:"linkage_type"`
-	}
-	body := struct {
-		Name          string        `json:"name"`
-		ModelConfigs  []modelConfig `json:"model_configs"`
-		UsageTracking bool          `json:"usage_tracking"`
-	}{Name: name, ModelConfigs: []modelConfig{{ModelDefinitionID: modelDefinitionID, LinkageType: "PRIMARY"}}}
-	r := request{method: http.MethodPost, path: gatewayEndpointsPath + "create", body: body}
-	var out struct {
-		Endpoint *GatewayEndpoint `json:"endpoint"`
-	}
-	if err := c.call(ctx, r, &out); err != nil {
-		return GatewayEndpoint{}, err
-	}
-	if out.Endpoint == nil || out.Endpoint.ID == "" {
-		return GatewayEndpoint{}, unexpected(r, errors.New(`the answer has no "endpoint" with an id`))
-	}
-	return *out.Endpoint, nil
-}
-
-// DeleteGatewayEndpoint removes an endpoint, like CreateGatewayEndpoint for
-// the tests. One that is not there is answered with an error that
-// IsNotFound recognises.
-func (c *Client) DeleteGatewayEndpoint(ctx context.Context, id string) error {
-	return c.call(ctx, request{
-		method: http.MethodDelete, path: gatewayEndpointsPath + "delete",
-		body: map[string]string{"endpoint_id": id}, idempotent: true,
-	}, nil)
 }

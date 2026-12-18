@@ -410,7 +410,12 @@ func TestDocsNameOnlyVariablesTheProviderReads(t *testing.T) {
 	// they are not: a server that was started with it switched off names the
 	// variable itself, in the answer that was recorded from it.
 	const passphrase, gatewaySwitch = "MLFLOW_CRYPTO_KEK_PASSPHRASE", capability.GatewaySwitch
-	ofTheServer := append([]string{hosts, workspaces, passphrase, gatewaySwitch}, webhooks...)
+	// What a server needs before a gateway secret may name an address of a
+	// private network, as the one of a model that is hosted there. The test
+	// servers are started with both, for the receiver that stands in for
+	// such a model.
+	addresses := []string{"MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES", "MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS"}
+	ofTheServer := slices.Concat([]string{hosts, workspaces, passphrase, gatewaySwitch}, webhooks, addresses)
 	development := []string{"MLFLOW_VERSION", "MLFLOW_ACC_SERVERS"}
 	files := map[string][]string{"README.md": development, "AGENTS.md": development, "CHANGELOG.md": nil}
 	for _, path := range slices.Concat(walk(t, "docs"), walk(t, "templates"), walk(t, "examples")) {
@@ -448,6 +453,18 @@ func TestDocsNameOnlyVariablesTheProviderReads(t *testing.T) {
 		for _, server := range acctest.Servers() {
 			if compose.Services[string(server)].Environment[variable] == "" {
 				t.Errorf("the test server %q runs without %s, which the page of mlflow_webhook tells users to set",
+					server, variable)
+			}
+		}
+	}
+	gatewayGuide := read(t, "templates/guides/ai-gateway.md.tmpl")
+	for _, variable := range addresses {
+		if !strings.Contains(gatewayGuide, "`"+variable+"`") {
+			t.Errorf("the guide to the AI Gateway does not name %s", variable)
+		}
+		for _, server := range acctest.Servers() {
+			if compose.Services[string(server)].Environment[variable] == "" {
+				t.Errorf("the test server %q runs without %s, which the guide to the AI Gateway tells users to set",
 					server, variable)
 			}
 		}

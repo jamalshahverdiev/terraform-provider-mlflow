@@ -1,0 +1,117 @@
+---
+page_title: "{{.Name}} {{.Type}} - {{.RenderedProviderName}}"
+subcategory: ""
+description: |-
+{{ .Description | plainmarkdown | trimspace | prefixlines "  " }}
+---
+
+# {{.Name}} ({{.Type}})
+
+{{ .Description | trimspace }}
+
+## Example Usage
+
+{{ tffile "examples/resources/mlflow_gateway_endpoint/resource.tf" }}
+
+## Models
+
+Each element of `models` is a [model definition](gateway_model_definition.md) and
+what the endpoint does with it. Take `model_definition_id` from the resource, as
+the example does: Terraform then creates the model definitions first and destroys
+them last.
+
+- A `PRIMARY` model takes its share of the calls, by its `weight` among the
+  weights of the primary models. The server does not check the weights: they need
+  not add up to anything. An endpoint needs at least one: the server stores an
+  endpoint that has only fallbacks, and answers every call of it with an error.
+- A `FALLBACK` model is tried when a primary model fails, the one with the lowest
+  `fallback_order` first. `fallback` says how many of them the server tries; an
+  endpoint without that attribute tries them all.
+- One model definition can be in the list once as `PRIMARY` and once as
+  `FALLBACK`.
+
+The server keeps no order of the models, so the order of the list means nothing,
+and a change of the order alone plans nothing. The state then keeps the order the
+models were last written in, so an index such as `models[0]` is not tied to the
+order of the configuration. The server keeps a weight as a 32-bit float.
+`weight = 1 / 3` is stored as `0.33333334`, which is the same weight to the
+provider, and plans nothing either.
+
+The guide [AI Gateway](../guides/ai-gateway.md#the-order-of-things) says what
+Terraform does when a model definition of an endpoint is replaced or leaves the
+configuration, which needs a word in the configuration.
+
+## Usage tracking
+
+With usage tracking the server traces every call of the endpoint to an
+experiment. In MLflow's own API it is switched on unless a request says
+otherwise, and an endpoint that is created without an experiment then gets one
+that the server finds or makes itself, named `gateway/<name of the endpoint>`.
+The endpoint does not own that experiment. It keeps its name when the endpoint is
+renamed, it stays behind when the endpoint is deleted, the next endpoint of that
+name takes it over, and an experiment of that name that was there before, deleted
+or not, is taken as it is.
+
+This provider never lets the server do that. `usage_tracking` is `false` unless
+the configuration says `true`, and `true` needs `experiment_id`: an experiment of
+your own, such as an [`mlflow_experiment`](experiment.md) of the same
+configuration. So every object is in a Terraform state, and a destroy leaves
+nothing behind.
+
+The server keeps the experiment of an endpoint when usage tracking is switched
+off, and has no request that takes it away:
+
+| Change | Plan |
+|---|---|
+| `usage_tracking` to `false`, `experiment_id` kept | update in place |
+| another `experiment_id` | update in place |
+| `experiment_id` removed | **replacement** |
+
+## What replaces an endpoint
+
+Everything changes in place but three things: the `workspace`, and the removal of
+`routing_strategy` or of `experiment_id`, which the server cannot take away from
+an endpoint. The new endpoint has another `id`.
+
+MLflow deletes an endpoint that a [budget policy](gateway_budget_policy.md) is
+for, and leaves the policy as it is, for an endpoint that is gone. A policy that
+takes its `target_value` from this resource gets the new id in the same apply. In
+between it limits nothing, and the destroy of the old endpoint warns with the
+policies it left. A replacement that changes `name` can avoid the gap, with
+`create_before_destroy = true` in a `lifecycle` block of the endpoint.
+
+## Workspaces
+
+On a server started with `--enable-workspaces` an endpoint lives in a workspace,
+the one of its model definitions. Give it an experiment of that workspace too:
+the server takes the id of any experiment it has, whatever workspace that is in.
+An endpoint cannot move: a change of the workspace replaces it. The guide
+[Workspaces](../guides/workspaces.md) has the rules, and what a misspelt workspace
+does.
+
+## Without administrator rights
+
+Under MLflow's basic-auth app a user who is not an administrator manages the
+endpoints it created, and can route them only to model definitions that it may
+use. The guide
+[Compatibility](../guides/compatibility.md#without-administrator-rights) says what
+such a user can do with those of others.
+
+{{ .SchemaMarkdown | trimspace }}
+
+## Import
+
+An endpoint is imported by its id. On a server that runs with workspaces the
+workspace can go in front; without it, the endpoint is looked for in the
+workspace of the provider configuration.
+
+{{ codefile "shell" "examples/resources/mlflow_gateway_endpoint/import.sh" }}
+
+After an import the plan is empty for a configuration that says what the server
+has, in whatever order it lists the models. That includes `usage_tracking = true`
+and the `experiment_id` of an endpoint that was created with MLflow's defaults:
+the experiment `gateway/<name>` can be imported as an
+[`mlflow_experiment`](experiment.md) too, or the endpoint be given another one.
+
+The guide [Importing existing objects](../guides/importing.md) has the request
+that lists the ids, import blocks and generated configuration.

@@ -1,7 +1,6 @@
 package provider_test
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"slices"
@@ -157,16 +156,18 @@ func TestAccGatewayResources_basic(t *testing.T) {
 	})
 }
 
-// A model definition cannot move: a change of its workspace replaces it, on
-// every server that has workspaces, and its secret with it, which lives in
-// one workspace too. The same happens when neither names a workspace and
-// the provider is pointed at another one: they are not looked for over
-// there, found missing and created a second time.
-func TestAccGatewayModelDefinitionResource_replace(t *testing.T) {
+// Nothing of the gateway can move: a change of its workspace replaces a
+// secret, a model definition, an endpoint and a budget policy, on every
+// server that has workspaces. The same happens when none of them names a
+// workspace and the provider is pointed at another one: they are not looked
+// for over there, found missing and created a second time.
+func TestAccGatewayResources_replace(t *testing.T) {
 	t.Parallel()
 	inPlaces(t, onePlaceEach(map[acctest.Server][]place{acctest.AuthWS: allPlaces()[acctest.AuthWS]}), func(t *testing.T, s site) {
-		secret, name := acctest.RandomName("secret"), acctest.RandomName("model")
+		secret, name, endpoint := acctest.RandomName("secret"), acctest.RandomName("model"), endpointName()
 		value := map[string]string{"api_key": acctest.RandomName("key")}
+		amount := randomAmount()
+		route := []routed{{of: "this", linkage: primary}}
 		another := s.target.Workspace(t)
 		blocks := func(lines ...string) string {
 			return block(secretType, "this", append([]string{
@@ -174,7 +175,10 @@ func TestAccGatewayModelDefinitionResource_replace(t *testing.T) {
 			}, lines...)...) + block(definitionType, "this", append([]string{
 				fmt.Sprintf("name = %q", name), "secret_id = " + secretOfThis, `llm_provider = "openai"`,
 				`model_name = "gpt-4o-mini"`,
-			}, lines...)...)
+			}, lines...)...) + block(endpointType, "this", append([]string{
+				fmt.Sprintf("name = %q", endpoint), models(route...),
+			}, lines...)...) + block(budgetType, "this", append(
+				budgetLines(amount, "DAYS", 1, client.BudgetWorkspace, client.BudgetAlert), lines...)...)
 		}
 		in := func(workspace string) string {
 			return s.provider + blocks(fmt.Sprintf("workspace = %q", workspace))
@@ -185,6 +189,8 @@ func TestAccGatewayModelDefinitionResource_replace(t *testing.T) {
 		replaced := preApply([]plancheck.PlanCheck{
 			plancheck.ExpectResourceAction(secretAddress, plancheck.ResourceActionReplace),
 			plancheck.ExpectResourceAction(definitionAddress, plancheck.ResourceActionReplace),
+			plancheck.ExpectResourceAction(endpointAddress, plancheck.ResourceActionReplace),
+			plancheck.ExpectResourceAction(budgetAddress, plancheck.ResourceActionReplace),
 		})
 		holds := func(workspace string) []statecheck.StateCheck {
 			return []statecheck.StateCheck{
@@ -192,21 +198,20 @@ func TestAccGatewayModelDefinitionResource_replace(t *testing.T) {
 				s.definitionIs(definitionAddress, heldDefinition{
 					name: name, provider: "openai", model: "gpt-4o-mini", secretOf: secretAddress, workspace: workspace,
 				}),
+				s.endpointIs(endpointAddress, heldEndpoint{name: endpoint, models: route, workspace: workspace}),
+				s.budgetIs(budgetAddress, heldBudget{
+					amount: amount, unit: "DAYS", value: 1, scope: client.BudgetWorkspace, action: client.BudgetAlert, workspace: workspace,
+				}),
 			}
 		}
 		goneFrom := func(workspace string) func(*terraform.State) error {
 			return func(*terraform.State) error {
-				secrets, err := s.in(workspace).ListGatewaySecrets(t.Context())
-				if err != nil {
-					return err
-				}
-				definitions, err := s.in(workspace).ListGatewayModelDefinitions(t.Context(), "")
-				if err != nil {
-					return err
-				}
-				if slices.ContainsFunc(secrets, func(held client.GatewaySecret) bool { return held.Name == secret }) ||
-					slices.ContainsFunc(definitions, func(held client.GatewayModelDefinition) bool { return held.Name == name }) {
-					return fmt.Errorf("the workspace %q they were moved from still has %+v and %+v", workspace, secrets, definitions)
+				from := s
+				from.workspace = workspace
+				secrets, definitions, endpoints := from.secretsNamed(t, secret), from.definitionsNamed(t, name), from.endpointsNamed(t, endpoint)
+				if policies := from.policiesWith(t, amount); len(secrets)+len(definitions)+len(endpoints)+len(policies) > 0 {
+					return fmt.Errorf("the workspace %q they were moved from still has %+v, %+v, %+v and %+v",
+						workspace, secrets, definitions, endpoints, policies)
 				}
 				return nil
 			}
@@ -220,6 +225,15 @@ func TestAccGatewayModelDefinitionResource_replace(t *testing.T) {
 				{
 					Config: in(another), ConfigPlanChecks: replaced, ConfigStateChecks: holds(another),
 					Check: goneFrom(s.workspace),
+				},
+				{
+					// The policy is in a workspace that the provider is not
+					// configured for. Its import ID has the workspace in front:
+					// looked for by the id alone, it would not be found.
+					ResourceName: budgetAddress, ImportState: true, ImportStateVerify: true,
+					ImportStateIdFunc: func(state *terraform.State) (string, error) {
+						return another + "/" + state.RootModule().Resources[budgetAddress].Primary.Attributes["id"], nil
+					},
 				},
 				{
 					Config: providerIn + blocks(), ConfigPlanChecks: replaced, ConfigStateChecks: holds(s.workspace),
@@ -447,68 +461,6 @@ func TestAccGatewayModelDefinitionResource_withItsSecret(t *testing.T) {
 	if left, definitions := s.secretsNamed(t, renamed), slices.Concat(s.definitionsNamed(t, one), s.definitionsNamed(t, two)); len(left)+len(definitions) > 0 {
 		t.Errorf("the destroy left %+v and %+v on the server", left, definitions)
 	}
-}
-
-// The server does not delete a model definition that an endpoint uses, and
-// says so with the status of a fault of its own. The destroy fails with
-// the endpoint by its name, changes nothing, and goes through once the
-// endpoint is gone. The endpoint of the test leaves no experiment behind.
-func TestAccGatewayModelDefinitionResource_inUse(t *testing.T) {
-	t.Parallel()
-	inPlaces(t, onePlaceEach(asAdministrator()), func(t *testing.T, s site) {
-		secret, name := acctest.RandomName("secret"), acctest.RandomName("model")
-		// The name of an endpoint takes letters, digits and three signs.
-		endpointName := acctest.RandomName("endpoint")
-		value := map[string]string{"api_key": acctest.RandomName("key")}
-		configuration := s.secret(secret, value, 1) + s.definitionBlock("this", name, secretOfThis, "openai", "gpt-4o-mini")
-		want := heldDefinition{name: name, provider: "openai", model: "gpt-4o-mini", secretOf: secretAddress}
-		var endpoint client.GatewayEndpoint
-
-		resource.Test(t, resource.TestCase{
-			ProtoV6ProviderFactories: acctest.ProviderFactories(),
-			CheckDestroy:             s.gatewayDestroyed,
-			Steps: []resource.TestStep{
-				{Config: configuration, ConfigStateChecks: []statecheck.StateCheck{s.definitionIs(definitionAddress, want)}},
-				{
-					PreConfig: func() {
-						created, err := s.server().CreateGatewayEndpoint(t.Context(), endpointName, s.theDefinition(t, name).ID)
-						do(t, "create the endpoint", err)
-						endpoint = created
-						server, cleanup := s.server(), context.WithoutCancel(t.Context())
-						t.Cleanup(func() {
-							if err := server.DeleteGatewayEndpoint(cleanup, created.ID); err != nil && !client.IsNotFound(err) &&
-								!client.IsWorkspaceMissing(err) {
-								t.Errorf("delete the endpoint %q: %v", created.ID, err)
-							}
-						})
-					},
-					Config:  configuration,
-					Destroy: true,
-					ExpectError: inAnyOrder(
-						acctest.ErrorPattern("The model definition is still attached to an endpoint").String(),
-						acctest.ErrorPattern("INVALID_STATE: Cannot delete model definition that is currently in use by endpoints.").String(),
-						acctest.ErrorPattern("Nothing was changed: the model definition").String(),
-						acctest.ErrorPattern(fmt.Sprintf("It is attached to: %q (e-", endpointName)).String(),
-					),
-				},
-				{
-					// Nothing was changed, and the secret, which Terraform
-					// destroys after the model definition, is there as well.
-					// Without the endpoint the destroy that ends the test goes
-					// through.
-					PreConfig: func() {
-						do(t, "delete the endpoint", s.server().DeleteGatewayEndpoint(t.Context(), endpoint.ID))
-					},
-					Config:            configuration,
-					ConfigPlanChecks:  preApply([]plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}),
-					ConfigStateChecks: []statecheck.StateCheck{s.definitionIs(definitionAddress, want)},
-				},
-			},
-		})
-		if _, err := s.server().GetExperimentByName(t.Context(), "gateway/"+endpointName); !client.IsNotFound(err) {
-			t.Errorf("the endpoint of the test left an experiment behind, or the server could not say: %v", err)
-		}
-	})
 }
 
 // What cannot be a model definition is said in a sentence: an argument that
@@ -784,8 +736,8 @@ func TestAccGatewayModelDefinitionResource_example(t *testing.T) {
 }
 
 // A name that is taken is no reason to take over what holds it: the create
-// fails and gives the command that imports the holder, for a secret and for
-// a model definition, and the holders are as they were.
+// fails and gives the command that imports the holder, for a secret, for a
+// model definition and for an endpoint, and the holders are as they were.
 //
 // For a member of a workspace the holders are somebody else's. The server
 // lists them to such a user and refuses to read them, so the command would
@@ -800,9 +752,10 @@ func TestAccGatewayResources_nameTaken(t *testing.T) {
 		// the server: a holder is found by its name, not by its place. The
 		// secret is also the one a member may name in a model definition.
 		own := s.createSecret(t, s.asOwner(), client.GatewaySecretSettings{Name: acctest.RandomName("secret")}, value)
-		s.createDefinition(t, s.asOwner(), client.GatewayModelDefinitionSettings{
+		ownDefinition := s.createDefinition(t, s.asOwner(), client.GatewayModelDefinitionSettings{
 			Name: acctest.RandomName("model"), SecretID: own.ID, Provider: "openai", ModelName: "another",
 		})
+		s.createEndpoint(t, s.asOwner(), endpointName(), ownDefinition.ID)
 		foreign := s.nonAdmin && s.target.Server.HasWorkspaces()
 		holder := s.asOwner()
 		if foreign {
@@ -812,6 +765,7 @@ func TestAccGatewayResources_nameTaken(t *testing.T) {
 		definition := s.createDefinition(t, holder, client.GatewayModelDefinitionSettings{
 			Name: acctest.RandomName("model"), SecretID: secret.ID, Provider: "openai", ModelName: "theirs",
 		})
+		endpoint := s.createEndpoint(t, holder, endpointName(), definition.ID)
 		ours := map[string]string{"api_key": acctest.RandomName("ours")}
 		if _, err := s.asOwner().GetGatewaySecret(t.Context(), secret.ID); foreign != client.IsPermissionDenied(err) {
 			t.Errorf("the server answers the provider's user who reads the secret that holds the name with %v; "+
@@ -827,6 +781,29 @@ func TestAccGatewayResources_nameTaken(t *testing.T) {
 					id, what)).String()
 			}
 			return acctest.ErrorPattern("terraform import " + typeName + ".<name> " + s.printedImportID(id)).String()
+		}
+		// The same for the endpoint, whose error is another one where the
+		// server runs the basic-auth app. MLflow says that the name of an
+		// endpoint is taken in the words of its database. Without the app
+		// that refusal is the end of a create that stored nothing, so the
+		// endpoint was there before. With the app it can also come from the
+		// step after the endpoint was stored, and the error leaves that open.
+		endpointWayOn := acctest.ErrorPattern("terraform import " + endpointType + ".<name> " + s.printedImportID(endpoint.ID)).String()
+		if foreign {
+			endpointWayOn = acctest.ErrorPattern("It cannot be imported either: the server lists it and refuses the provider's user to read it").String()
+		}
+		endpointTaken := inAnyOrder(
+			acctest.ErrorPattern("The endpoint already exists").String(),
+			acctest.ErrorPattern(fmt.Sprintf("An endpoint named %q already exists", endpoint.Name)).String(),
+			endpointWayOn,
+		)
+		if s.target.Server.HasAuth() {
+			endpointTaken = inAnyOrder(
+				acctest.ErrorPattern("The creation of the endpoint was not confirmed").String(),
+				acctest.ErrorPattern("The database of the MLflow server refused a part of the request.").String(),
+				acctest.ErrorPattern(fmt.Sprintf("The server now holds an endpoint named %q, with the id %s.", endpoint.Name, endpoint.ID)).String(),
+				endpointWayOn,
+			)
 		}
 
 		resource.Test(t, resource.TestCase{
@@ -848,8 +825,17 @@ func TestAccGatewayResources_nameTaken(t *testing.T) {
 						wayOn(definitionType, "model definition", definition.ID),
 					),
 				},
+				{
+					// The holder is named, and none of the words of the
+					// database are.
+					Config:      s.provider + s.endpointBlock(endpoint.Name, []routed{{id: ownDefinition.ID, linkage: primary}}),
+					ExpectError: endpointTaken,
+				},
 			},
 		})
+		if held := s.theEndpoint(t, endpoint.Name); held.ID != endpoint.ID || !held.Uses(definition.ID) {
+			t.Errorf("the endpoint that held the name is now %+v, want it as it was: %+v", held, endpoint)
+		}
 		if held := s.theSecret(t, secret.Name); held.ID != secret.ID || fmt.Sprint(held.MaskedValues) != fmt.Sprint(masks(value)) {
 			t.Errorf("the secret that held the name is now %+v, want it as it was: %+v", held, secret)
 		}
@@ -868,10 +854,13 @@ func TestAccGatewayResources_goneForAMember(t *testing.T) {
 	inPlaces(t, asMember(), func(t *testing.T, s site) {
 		secret, name := acctest.RandomName("secret"), acctest.RandomName("model")
 		value := map[string]string{"api_key": acctest.RandomName("key")}
-		configuration := s.secret(secret, value, 1) + s.definitionBlock("this", name, secretOfThis, "openai", "gpt-4o-mini")
+		endpoint, route := endpointName(), []routed{{of: "this", linkage: primary}}
+		configuration := s.secret(secret, value, 1) + s.definitionBlock("this", name, secretOfThis, "openai", "gpt-4o-mini") +
+			s.endpointBlock(endpoint, route)
 		holds := []statecheck.StateCheck{
 			s.secretIs(secretAddress, heldSecret{name: secret, value: value, version: 1}),
 			s.definitionIs(definitionAddress, heldDefinition{name: name, provider: "openai", model: "gpt-4o-mini", secretOf: secretAddress}),
+			s.endpointIs(endpointAddress, heldEndpoint{name: endpoint, models: route}),
 		}
 		const wayOut = "the plans of this resource keep failing with this refusal: take the resource out of the state " +
 			"with `terraform state rm <address>`, and create or import it again."
@@ -882,9 +871,18 @@ func TestAccGatewayResources_goneForAMember(t *testing.T) {
 			Steps: []resource.TestStep{
 				{Config: configuration, ConfigStateChecks: holds},
 				{
-					// The model definition is deleted behind Terraform's back.
-					// Its read is refused, which is no reason to drop it from
+					// The endpoint is deleted behind Terraform's back. Its
+					// read is refused, which is no reason to drop it from
 					// the state.
+					PreConfig: func() {
+						do(t, "delete the endpoint", s.server().DeleteGatewayEndpoint(t.Context(), s.theEndpoint(t, endpoint).ID))
+					},
+					RefreshState: true,
+					ExpectError:  acctest.ErrorPattern("If the endpoint is gone, " + wayOut),
+				},
+				{
+					// The model definition, which nothing routes to any
+					// more: the same.
 					PreConfig: func() {
 						do(t, "delete the model definition",
 							s.server().DeleteGatewayModelDefinition(t.Context(), s.theDefinition(t, name).ID))
@@ -904,6 +902,7 @@ func TestAccGatewayResources_goneForAMember(t *testing.T) {
 				{
 					// Out of the state, as the error says, and created again.
 					PreConfig: func() {
+						acctest.StateRm(t, name, endpointAddress)
 						acctest.StateRm(t, name, definitionAddress)
 						acctest.StateRm(t, name, secretAddress)
 					},
@@ -911,6 +910,7 @@ func TestAccGatewayResources_goneForAMember(t *testing.T) {
 					ConfigPlanChecks: preApply([]plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(secretAddress, plancheck.ResourceActionCreate),
 						plancheck.ExpectResourceAction(definitionAddress, plancheck.ResourceActionCreate),
+						plancheck.ExpectResourceAction(endpointAddress, plancheck.ResourceActionCreate),
 					}),
 					ConfigStateChecks: holds,
 				},

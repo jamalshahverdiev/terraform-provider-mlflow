@@ -208,9 +208,11 @@ func (s *scripted) configured(more map[string]any) *protocol {
 }
 
 // attributes is an object of a schema as Go values: string, bool, int64,
-// map[string]string, map[string]int64 for a map of numbers, []string for a
-// set of texts, events for the events of a webhook, nil for null and
-// unknown{} for a value that is not known yet.
+// float64 for a number with a fraction, map[string]string,
+// map[string]int64 for a map of numbers, []string for a set of texts,
+// events for the events of a webhook, map[string]any for a nested object,
+// []map[string]any for a list of them, nil for null and unknown{} for a
+// value that is not known yet.
 type attributes map[string]any
 
 // events is a set of events, each as "ENTITY ACTION". An event of which one
@@ -293,8 +295,31 @@ func goValue(t *testing.T, value tftypes.Value) any {
 	case value.Type().Is(tftypes.Number):
 		var out big.Float
 		must(t, value.As(&out))
+		if !out.IsInt() {
+			// The weight of a model, or the amount of a budget.
+			fraction, _ := out.Float64()
+			return fraction
+		}
 		number, _ := out.Int64()
 		return number
+	case value.Type().Is(tftypes.Object{}):
+		var members map[string]tftypes.Value
+		must(t, value.As(&members))
+		out := map[string]any{}
+		for name, member := range members {
+			out[name] = goValue(t, member)
+		}
+		return out
+	case value.Type().Is(tftypes.List{}):
+		var elements []tftypes.Value
+		must(t, value.As(&elements))
+		out := make([]map[string]any, len(elements))
+		for i, element := range elements {
+			if object, isObject := goValue(t, element).(map[string]any); isObject {
+				out[i] = object
+			}
+		}
+		return out
 	case value.Type().Equal(tftypes.Map{ElementType: tftypes.Number}):
 		var elements map[string]tftypes.Value
 		must(t, value.As(&elements))
@@ -324,8 +349,8 @@ func goValue(t *testing.T, value tftypes.Value) any {
 				out = append(out, "?")
 				continue
 			}
-			event := goValue(t, element).(map[string]string)
-			out = append(out, event["entity"]+" "+event["action"])
+			event := goValue(t, element).(map[string]any)
+			out = append(out, fmt.Sprint(event["entity"], " ", event["action"]))
 		}
 		// A set has no order; the comparison needs one.
 		slices.Sort(out)
@@ -423,6 +448,22 @@ func (p *protocol) applyUntil(
 		TypeName:     typeName,
 		PriorState:   p.encode(schema, prior),
 		PlannedState: plan.raw,
+		Config:       p.encode(schema, config),
+	})
+	must(p.t, err)
+	return p.decode(schema, resp.NewState), resp.Diagnostics
+}
+
+// applyPlanned applies a planned state that the test wrote itself, without
+// asking the provider for a plan: what an apply is asked for when a value
+// that no plan knew has turned out.
+func (p *protocol) applyPlanned(typeName string, prior, planned, config attributes) (attributes, []*tfprotov6.Diagnostic) {
+	p.t.Helper()
+	schema := p.schema.ResourceSchemas[typeName]
+	resp, err := p.server.ApplyResourceChange(p.t.Context(), &tfprotov6.ApplyResourceChangeRequest{
+		TypeName:     typeName,
+		PriorState:   p.encode(schema, prior),
+		PlannedState: p.encode(schema, planned),
 		Config:       p.encode(schema, config),
 	})
 	must(p.t, err)

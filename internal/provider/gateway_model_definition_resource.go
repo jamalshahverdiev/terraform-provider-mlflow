@@ -459,9 +459,26 @@ func attachedTo(
 			"Destroy again."
 	}
 	return fmt.Sprintf("%s It is attached to: %s.\n\nTake the model definition out of these endpoints, or delete "+
-		"them, and destroy again.", text,
-		quoted(using, func(endpoint client.GatewayEndpoint) (string, string) { return endpoint.Name, endpoint.ID }))
+		"them, and destroy again. %s", text,
+		quoted(using, func(endpoint client.GatewayEndpoint) (string, string) { return endpoint.Name, endpoint.ID }),
+		destroyedFirst)
 }
+
+// destroyedFirst ends the error of a model definition that is in use, for
+// the one case in which the configuration is right and the apply fails all
+// the same. Both CLIs destroy what left a configuration before they update
+// what referred to it, so an endpoint that is to let go of a model
+// definition in the same apply still routes to it when the delete arrives.
+// create_before_destroy turns the order around, and for a resource that
+// left the configuration both CLIs read it from the state: a line that is
+// written together with the removal, or after this error, changes nothing.
+// So the way that always works comes first.
+const destroyedFirst = "When this apply was also to take the model definition out of an endpoint of the same " +
+	"configuration: Terraform destroys a model definition before it updates such an endpoint. Put the model " +
+	"definition back into the configuration, apply the change of the endpoint on its own, and remove the model " +
+	"definition after that. With create_before_destroy in the lifecycle block of the model definition the endpoint " +
+	"is updated first and one apply does both, but only when that line was applied while the model definition was " +
+	"still in the configuration: for what left the configuration, Terraform reads it from the state."
 
 // ImportState takes the id of a model definition, or "<workspace>/<id>" on
 // a server with workspaces. A name is refused here instead of being looked

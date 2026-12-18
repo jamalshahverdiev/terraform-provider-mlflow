@@ -24,8 +24,10 @@ Databricks is covered by the Databricks provider, not by this one.
 | Registered models | [`mlflow_registered_model`](resources/registered_model.md) | [`mlflow_registered_model`](data-sources/registered_model.md) |
 | Aliases of registered models | [`mlflow_registered_model_alias`](resources/registered_model_alias.md) | in the one of the model |
 | Webhooks | [`mlflow_webhook`](resources/webhook.md) | |
-| Secrets of the AI Gateway | [`mlflow_gateway_secret`](resources/gateway_secret.md) | |
-| Model definitions of the AI Gateway | [`mlflow_gateway_model_definition`](resources/gateway_model_definition.md) | |
+| Secrets of the AI Gateway | [`mlflow_gateway_secret`](resources/gateway_secret.md) | [`mlflow_gateway_secret`](data-sources/gateway_secret.md) |
+| Model definitions of the AI Gateway | [`mlflow_gateway_model_definition`](resources/gateway_model_definition.md) | [`mlflow_gateway_model_definition`](data-sources/gateway_model_definition.md) |
+| Endpoints of the AI Gateway | [`mlflow_gateway_endpoint`](resources/gateway_endpoint.md) | [`mlflow_gateway_endpoint`](data-sources/gateway_endpoint.md) |
+| Budget policies of the AI Gateway | [`mlflow_gateway_budget_policy`](resources/gateway_budget_policy.md) | |
 | The server itself | | [`mlflow_server`](data-sources/server.md) |
 
 Runs, traces and the versions of a model come from training code and are not
@@ -46,6 +48,8 @@ Guides:
   workspaces, and what a change of the workspace does.
 - [Secrets](guides/secrets.md): how a secret stays out of the plan and the state,
   for a webhook and for the AI Gateway.
+- [AI Gateway](guides/ai-gateway.md): a whole configuration, what the server has to
+  be started with, and the order in which its objects change.
 
 ## Example Usage
 

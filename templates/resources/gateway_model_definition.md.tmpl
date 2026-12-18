@@ -31,9 +31,15 @@ secret that it may use: one it created or was granted access to.
 
 ## Endpoints
 
-MLflow does not delete a model definition that an endpoint of the AI Gateway
-routes to. The destroy then fails, changes nothing, and names the endpoints.
-Take the model definition out of them, or delete them, and destroy again.
+MLflow does not delete a model definition that an
+[endpoint](gateway_endpoint.md) of the AI Gateway routes to. The destroy then
+fails, changes nothing, and names the endpoints. Take the model definition out
+of them, or delete them, and destroy again.
+
+That also happens within one configuration, when a model definition leaves it
+together with its place in an endpoint: Terraform destroys the model definition
+first. The guide [AI Gateway](../guides/ai-gateway.md#the-order-of-things) has
+the two ways around it.
 
 ## Workspaces
 

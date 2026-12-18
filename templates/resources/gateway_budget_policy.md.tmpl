@@ -1,0 +1,75 @@
+---
+page_title: "{{.Name}} {{.Type}} - {{.RenderedProviderName}}"
+subcategory: ""
+description: |-
+{{ .Description | plainmarkdown | trimspace | prefixlines "  " }}
+---
+
+# {{.Name}} ({{.Type}})
+
+{{ .Description | trimspace }}
+
+## Example Usage
+
+{{ tffile "examples/resources/mlflow_gateway_budget_policy/resource.tf" }}
+
+## Scopes
+
+`target_scope` says whose spending the policy counts. Not every release of MLflow
+has every scope, and a server that lacks one is told so by the plan, in one
+sentence, before anything is sent.
+
+| `target_scope` | `target_value` | MLflow |
+|---|---|---|
+| `GLOBAL` | none | every supported release |
+| `WORKSPACE` | none | every supported release |
+| `ENDPOINT` | the `id` of an [endpoint](gateway_endpoint.md) | 3.15.0 or newer |
+| `USER` | the name of a user | 3.16.0 or newer, with the basic-auth app |
+
+The server does not check the name of a user. For an endpoint, take the id from
+the resource, as the example does: Terraform then creates the endpoint first and
+destroys the policy first.
+
+MLflow deletes an endpoint that a policy is for and leaves the policy as it is.
+Such a policy limits nothing, and no plan of the policy shows it: the server
+returns it as it was. The destroy of an
+[`mlflow_gateway_endpoint`](gateway_endpoint.md) warns with the policies it
+leaves.
+
+## No name
+
+A budget policy has no name, and nothing about it is unique: any number of
+policies can have the same settings, and each is known by its id alone. So no
+create ever fails because a policy "is there already". Import a policy that
+exists before the first apply, or the apply makes a second one beside it.
+
+When the answer to a create is lost, the provider cannot tell which policy is its
+own. The error then lists the policies that have exactly the settings of the
+resource, each with the time it was created and its import command, and the
+provider takes over none of them.
+
+## Workspaces
+
+On a server started with `--enable-workspaces` a budget policy lives in a
+workspace, whatever its scope, and cannot move: a change of the workspace
+replaces it. The guide [Workspaces](../guides/workspaces.md) has the rules, and
+what a misspelt workspace does.
+
+## Administrator rights
+
+Under MLflow's basic-auth app every user can read the budget policies, and only
+an administrator can create, change or delete one. The provider says so before it
+sends anything when its user is not an administrator.
+
+{{ .SchemaMarkdown | trimspace }}
+
+## Import
+
+A budget policy is imported by its id: nothing else identifies one. On a server
+that runs with workspaces the workspace can go in front; without it, the policy
+is looked for in the workspace of the provider configuration.
+
+{{ codefile "shell" "examples/resources/mlflow_gateway_budget_policy/import.sh" }}
+
+The guide [Importing existing objects](../guides/importing.md) has the request
+that lists the ids, import blocks and generated configuration.

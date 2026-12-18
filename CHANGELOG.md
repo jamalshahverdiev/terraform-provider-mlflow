@@ -14,9 +14,30 @@ its line to "Unreleased"; a release turns that section into its notes.
 - Resource `mlflow_gateway_model_definition`: a model of a provider of models and
   the gateway secret it is called with. Name, secret, provider and model name
   change in place. One that an endpoint uses is not destroyed, and the error names
-  the endpoints.
+  the endpoints and says in which order Terraform changes the two.
+- Resource `mlflow_gateway_endpoint`: what applications call, and the model
+  definitions it routes their calls to, each with a linkage type, a weight and a
+  place among the fallbacks, and at least one of them primary, with a routing
+  strategy, a fallback configuration and tags. Usage tracking is off unless the
+  configuration switches it on, and then needs an experiment of the
+  configuration: the provider never lets the server make one of its own, which
+  no destroy would remove. A destroy says which budget policies it left without
+  an endpoint.
+- Resource `mlflow_gateway_budget_policy`: what the calls through the gateway may
+  cost in a span of time, for everything, a workspace, an endpoint or a user, and
+  whether the server alerts or refuses when they cost more. The plan says in one
+  sentence when the server is too old for a scope. Only an administrator can
+  manage budget policies under MLflow's basic-auth app.
+- Data source `mlflow_gateway_endpoint`: an endpoint by its id or its name.
+- Data source `mlflow_gateway_model_definition`: a model definition by its id or
+  its name, for an endpoint of another configuration.
+- Data source `mlflow_gateway_secret`: a gateway secret by its id or its name,
+  with the keys of its value and nothing else of it.
+- Guide [AI Gateway](docs/guides/ai-gateway.md): one configuration with
+  everything, what the server has to be started with, the order of things when
+  a model definition leaves an endpoint, and when a change reaches the calls.
 - A user of MLflow's basic-auth app who is not an administrator can manage the
-  gateway secrets and model definitions it created; see
+  gateway secrets, model definitions and endpoints it created; see
   [Compatibility](docs/guides/compatibility.md).
 
 ## v0.1.0

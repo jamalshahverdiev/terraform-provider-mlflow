@@ -59,8 +59,11 @@ provider found.
 | Registered models and aliases | every supported release | a database as the backend store |
 | Webhooks | every supported release | a database as the backend store; an administrator as the provider's user where the basic-auth app runs |
 | Removing the description or the secret of a webhook in place | 3.16.0 or newer | a database as the backend store; an administrator as the provider's user where the basic-auth app runs |
-| AI Gateway secrets and model definitions | every supported release | a database as the backend store; the AI Gateway switched on |
+| AI Gateway secrets, model definitions and endpoints | every supported release | a database as the backend store; the AI Gateway switched on |
 | Removing the auth_config of a gateway secret in place | 3.17.0 or newer | a database as the backend store; the AI Gateway switched on |
+| AI Gateway budget policies | every supported release | a database as the backend store; the AI Gateway switched on; an administrator as the provider's user where the basic-auth app runs |
+| AI Gateway budget policies for one endpoint | 3.15.0 or newer | a database as the backend store; the AI Gateway switched on; an administrator as the provider's user where the basic-auth app runs |
+| AI Gateway budget policies for one user | 3.16.0 or newer | a database as the backend store; the AI Gateway switched on; the basic-auth app, with an administrator as the provider's user |
 
 Two rows are no requirement. Where the server cannot remove the description or
 the secret of a webhook, the plan replaces the
@@ -79,15 +82,19 @@ an administrator. This is what a user who is not one can do, with no further
 permission on a server without workspaces, and with the role `user` in the
 workspace on a server with them:
 
-| Experiments, registered models, aliases, gateway secrets, model definitions | Without workspaces | With workspaces |
+| An object | Without workspaces | With workspaces |
 |---|---|---|
 | created by this user | everything | everything |
 | of other users | read and import | nothing |
 
-Webhooks need an administrator on both.
+That is so for experiments, registered models and their aliases, and for the
+secrets, model definitions and endpoints of the AI Gateway.
+
+Webhooks and budget policies need an administrator on both: the server lets
+another user read a budget policy and neither create, change nor delete one.
 
 What the server refuses is an error that says `Permission denied` and names
-the object. Three things follow from the table:
+the object. Four things follow from the table:
 
 - The server gives the same refusal for an object that does not exist. One that
   was removed on the server is therefore not planned to be created again: its
@@ -99,9 +106,13 @@ the object. Three things follow from the table:
   the roles `user` and `admin` for each workspace it creates, and none for
   the workspace `default`. MLflow 3.18.1 holds gateway secrets to this as well;
   the older tested releases let such a user create one.
-- A model definition can name only a gateway secret that its user may use. The
-  secret of another user is refused, also on a server without workspaces, where
-  it can be read.
+- A model definition can name only a gateway secret that its user may use, and
+  an endpoint only model definitions that its user may use. Those of another
+  user are refused, also on a server without workspaces, where they can be read.
+- The lists of the gateway are not held to this. On a server with workspaces a
+  data source that looks an object up by its `name` finds one of another user
+  there, and fails with the refusal of the read that follows, which names the
+  object and its id.
 
 An administrator gives a user the role through the API of the server. The first call
 lists the roles of the workspace, the second assigns one by its `id`:

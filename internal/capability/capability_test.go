@@ -175,16 +175,16 @@ func TestCheck(t *testing.T) {
 
 		{
 			name: "gateway switched off", info: noGateway, feature: Gateway,
-			want: "AI Gateway secrets and model definitions: the AI Gateway must be switched on, which is the setting " +
+			want: "AI Gateway secrets, model definitions and endpoints: the AI Gateway must be switched on, which is the setting " +
 				"MLFLOW_ENABLE_AI_GATEWAY of the server; this server reports it switched off",
 		},
 		{
 			name: "gateway on a file store", info: fileStore, feature: Gateway,
-			want: "AI Gateway secrets and model definitions: a database as the backend store is needed; this server reports FileStore",
+			want: "AI Gateway secrets, model definitions and endpoints: a database as the backend store is needed; this server reports FileStore",
 		},
 		{
 			name: "gateway on an old server", info: at(Version{3, 7, 9}), feature: Gateway,
-			want: "AI Gateway secrets and model definitions: MLflow 3.8.0 or newer is needed; this server reports 3.7.9",
+			want: "AI Gateway secrets, model definitions and endpoints: MLflow 3.8.0 or newer is needed; this server reports 3.7.9",
 		},
 		{name: "gateway as a non-admin", info: nonAdmin, feature: Gateway},
 		{
@@ -206,6 +206,28 @@ func TestCheck(t *testing.T) {
 			name: "budgets with the gateway off", info: noGateway, feature: GatewayBudgets,
 			want: "AI Gateway budget policies: the AI Gateway must be switched on, which is the setting " +
 				"MLFLOW_ENABLE_AI_GATEWAY of the server; this server reports it switched off",
+		},
+		{
+			name: "budgets as a non-admin", info: nonAdmin, feature: GatewayBudgets,
+			want: `AI Gateway budget policies: the provider's user must be an administrator; this server reports user "reader" without the admin flag`,
+		},
+		{name: "budgets without the auth app need no admin", info: noAuth, feature: GatewayBudgets},
+		{
+			name: "a budget for an endpoint on the last release without that scope", info: at(Version{3, 14, 0}),
+			feature: GatewayBudgetEndpointScope,
+			want:    "AI Gateway budget policies for one endpoint: MLflow 3.15.0 or newer is needed; this server reports 3.14.0",
+		},
+		{name: "a budget for an endpoint on the first release with that scope", info: at(Version{3, 15, 0}), feature: GatewayBudgetEndpointScope},
+		{name: "a budget for an endpoint needs no auth app", info: noAuth, feature: GatewayBudgetEndpointScope},
+		{
+			name: "a budget for a user on the last release without that scope", info: at(Version{3, 15, 2}),
+			feature: GatewayBudgetUserScope,
+			want:    "AI Gateway budget policies for one user: MLflow 3.16.0 or newer is needed; this server reports 3.15.2",
+		},
+		{name: "a budget for a user on the first release with that scope", info: at(Version{3, 16, 0}), feature: GatewayBudgetUserScope},
+		{
+			name: "a budget for a user without the auth app", info: noAuth, feature: GatewayBudgetUserScope,
+			want: "AI Gateway budget policies for one user: the server must run the basic-auth app; this server reports no auth app",
 		},
 
 		{
@@ -272,7 +294,8 @@ func TestCheck(t *testing.T) {
 func TestTableRows(t *testing.T) {
 	t.Parallel()
 	want := []Feature{
-		Tracking, Registry, Webhooks, WebhookClearing, Gateway, GatewaySecretClearing, GatewayBudgets, Workspaces, Auth,
+		Tracking, Registry, Webhooks, WebhookClearing, Gateway, GatewaySecretClearing, GatewayBudgets,
+		GatewayBudgetEndpointScope, GatewayBudgetUserScope, Workspaces, Auth,
 	}
 	rows := Table()
 	if len(rows) != len(want) {
@@ -312,10 +335,17 @@ func TestGuide(t *testing.T) {
 			"an administrator as the provider's user where the basic-auth app runs |",
 		"| Removing the description or the secret of a webhook in place | 3.16.0 or newer | a database as the backend store; " +
 			"an administrator as the provider's user where the basic-auth app runs |",
-		"| AI Gateway secrets and model definitions | every supported release | a database as the backend store; " +
+		"| AI Gateway secrets, model definitions and endpoints | every supported release | a database as the backend store; " +
 			"the AI Gateway switched on |",
 		"| Removing the auth_config of a gateway secret in place | 3.17.0 or newer | a database as the backend store; " +
 			"the AI Gateway switched on |",
+		"| AI Gateway budget policies | every supported release | a database as the backend store; " +
+			"the AI Gateway switched on; an administrator as the provider's user where the basic-auth app runs |",
+		"| AI Gateway budget policies for one endpoint | 3.15.0 or newer | a database as the backend store; " +
+			"the AI Gateway switched on; an administrator as the provider's user where the basic-auth app runs |",
+		"| AI Gateway budget policies for one user | 3.16.0 or newer | a database as the backend store; " +
+			"the AI Gateway switched on; the basic-auth app, with an administrator as the provider's user |",
+		"Webhooks and budget policies need an administrator on both",
 		"unless the server was started with\n`MLFLOW_ENABLE_AI_GATEWAY=false`.",
 		"MLflow " + Newest().String() + " holds gateway secrets to this as well",
 		"**A server newer than " + Newest().String() + "** is used as if it were " + Newest().String() + ":",
