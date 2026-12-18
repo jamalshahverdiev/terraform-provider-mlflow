@@ -5,7 +5,7 @@ experiments, registered models and their aliases, and webhooks as code, with
 import for everything it manages.
 
 This is an independent project. It is not affiliated with or endorsed by the
-MLflow project. MLflow is a trademark of LF Projects, LLC.
+MLflow project. MLflow™ is a trademark of LF Projects, LLC.
 
 ## Installation
 
