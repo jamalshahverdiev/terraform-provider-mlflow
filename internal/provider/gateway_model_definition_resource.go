@@ -69,8 +69,8 @@ func (r *gatewayModelDefinitionResource) Schema(
 	}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A model definition of MLflow's AI Gateway: a model of a provider of models, and the " +
-			"[gateway secret](gateway_secret.md) the server calls it with. The endpoints of the gateway route their " +
-			"calls to model definitions. All four arguments change in place.",
+			"gateway secret the server calls it with. The endpoints of the gateway route their calls to model " +
+			"definitions. All four arguments change in place.",
 		Attributes: map[string]schema.Attribute{
 			attrID: schema.StringAttribute{
 				Computed: true,

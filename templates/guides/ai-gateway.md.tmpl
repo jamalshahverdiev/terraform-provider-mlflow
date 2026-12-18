@@ -106,6 +106,17 @@ creates them in their order and one destroy removes them in the reverse one. An
 application then calls the endpoint through the server, at
 `/gateway/chat/mlflow/invocations` under the address of the server.
 
+The budget policy counts what the calls of the endpoint cost because the endpoint
+has `usage_tracking`: the calls of an endpoint without it add nothing to any
+policy. A policy for one endpoint needs MLflow 3.15.0 or newer. On 3.14.0 write
+the scope `GLOBAL` or `WORKSPACE` without `target_value`, which counts the calls
+of every endpoint, or of every endpoint of the workspace, and not of this one
+alone.
+
+Once the endpoint was called, its experiment holds the traces of the calls, and
+is destroyed only with `force_destroy = true`; see
+[`mlflow_experiment`](../resources/experiment.md).
+
 ## The server
 
 The gateway needs a database as the backend store and must not be switched off;

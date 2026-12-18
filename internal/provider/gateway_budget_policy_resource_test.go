@@ -277,7 +277,12 @@ func TestAccGatewayBudgetPolicyResource_example(t *testing.T) {
 			s.budgetIs("mlflow_gateway_budget_policy.monthly_alert", heldBudget{
 				amount: "1000", unit: "MONTHS", value: 1, scope: client.BudgetGlobal, action: client.BudgetAlert,
 			}),
-			s.endpointIs("mlflow_gateway_endpoint.chat", heldEndpoint{name: "chat", models: []routed{{of: "gpt_4o_mini", linkage: primary}}}),
+			// With usage tracking: the server counts nothing for an endpoint
+			// without it, and the example says what its policy does.
+			s.endpointIs("mlflow_gateway_endpoint.chat", heldEndpoint{
+				name: "chat", tracking: true, experimentOf: "mlflow_experiment.chat_usage",
+				models: []routed{{of: "gpt_4o_mini", linkage: primary}},
+			}),
 		},
 		Check: s.noExperimentOfTheServer(t, "chat"),
 	}

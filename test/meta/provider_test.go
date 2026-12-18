@@ -16,6 +16,7 @@ import (
 	frameworkprovider "github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/capability"
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/provider"
 )
 
@@ -78,6 +79,72 @@ func TestEveryResourceHasExamplesAndImport(t *testing.T) {
 			if name := filepath.Base(path); !slices.Contains(kind.names, name) {
 				t.Errorf("%s is an example for %q, which the provider does not register", path, name)
 			}
+		}
+	}
+}
+
+var (
+	// An endpoint of a configuration, from its first line to the brace that
+	// closes it.
+	endpointBlock = regexp.MustCompile(`(?ms)^resource "mlflow_gateway_endpoint" "(\w+)" \{$.*?^\}$`)
+	// The line of such a block that switches usage tracking on.
+	trackedUsage = regexp.MustCompile(`(?m)^  usage_tracking\s+= true$`)
+)
+
+// TestBudgetsOfThePagesCountSomething: the server counts what the calls of
+// an endpoint cost only when the endpoint has usage tracking, which is off
+// unless a configuration switches it on. A configuration of a page that has
+// a budget policy says what the policy does, so its endpoints have usage
+// tracking: copied without it, the policy would limit nothing, and no plan
+// would say so.
+func TestBudgetsOfThePagesCountSomething(t *testing.T) {
+	t.Parallel()
+	pages := slices.Concat([]string{"README.md"}, walk(t, "examples"), walk(t, "templates"))
+	checked := 0
+	for _, page := range pages {
+		text := read(t, page)
+		if !strings.Contains(text, `resource "mlflow_gateway_budget_policy"`) {
+			continue
+		}
+		for _, block := range endpointBlock.FindAllStringSubmatch(text, -1) {
+			checked++
+			if !trackedUsage.MatchString(block[0]) {
+				t.Errorf("%s has a budget policy and the endpoint %q without `usage_tracking = true`: the server counts "+
+					"nothing of what the calls of that endpoint cost", page, block[1])
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no page has a budget policy beside an endpoint; the test reads the pages wrong")
+	}
+}
+
+// TestStoreTypeSaysWhatNeedsADatabase: the description of `store_type` of
+// the mlflow_server data source tells a user what a server on a directory
+// cannot have. It names each group of objects whose row of the capability
+// table asks for a database, and no other.
+func TestStoreTypeSaysWhatNeedsADatabase(t *testing.T) {
+	t.Parallel()
+	var description string
+	for line := range strings.SplitSeq(read(t, "docs/data-sources/server.md"), "\n") {
+		if strings.HasPrefix(line, "- `store_type` ") {
+			description = line
+		}
+	}
+	if description == "" {
+		t.Fatal("docs/data-sources/server.md does not describe store_type; run `make docs`")
+	}
+	for feature, name := range map[capability.Feature]string{
+		capability.Tracking: "Experiments", capability.Registry: "Registered models", capability.Webhooks: "webhooks",
+		capability.Gateway: "the AI Gateway",
+	} {
+		row, found := capability.Lookup(feature)
+		if !found {
+			t.Fatalf("the capability table has no row for %s", feature)
+		}
+		if named := strings.Contains(description, name); named != row.SQLStore {
+			t.Errorf("the description of store_type names %q: %t, and its row of the capability table needs a database: %t\n%s",
+				name, named, row.SQLStore, description)
 		}
 	}
 }

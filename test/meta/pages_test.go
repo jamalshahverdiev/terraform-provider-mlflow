@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/capability"
 )
 
 // repositoryPages are the pages that are read on GitHub and nowhere else.
@@ -154,6 +156,82 @@ func TestIndexLinksToEveryPage(t *testing.T) {
 		}
 		if !slices.Contains(fromReadme, page) {
 			t.Errorf("README.md has no link to %s", page)
+		}
+	}
+}
+
+// A file of a page, as the generator leaves it in a text that had a link.
+var pageFile = regexp.MustCompile(`[\w./-]+\.md\b`)
+
+// TestNoFrontMatterNamesAFile: the description in the front matter of a page
+// is plain text. The generator writes the description of a schema there and
+// makes of a link its text followed by its target, which is a file name in
+// the middle of a sentence. So the description of a resource or a data
+// source has no link to a page; the body of the page has them.
+func TestNoFrontMatterNamesAFile(t *testing.T) {
+	t.Parallel()
+	for _, page := range walk(t, "docs") {
+		matter, _, closed := strings.Cut(strings.TrimPrefix(read(t, page), "---\n"), "\n---\n")
+		var header struct {
+			Description string `yaml:"description"`
+		}
+		if err := yaml.Unmarshal([]byte(matter), &header); !closed || err != nil || header.Description == "" {
+			t.Errorf("%s has no front matter with a description (%v)", page, err)
+			continue
+		}
+		if file := pageFile.FindString(header.Description); file != "" {
+			t.Errorf("the description in the front matter of %s names the file %s: take the link out of the "+
+				"description of the schema, and link from the text of the page", page, file)
+		}
+	}
+}
+
+// What a value that is a choice is called in a sentence: the `what` of a
+// `choice` in the provider.
+var choiceKind = regexp.MustCompile(`\bwhat:\s+"([^"]+)"`)
+
+// TestCompatibilityGuideNamesWhatIsLeftToANewerServer: the provider refuses
+// in the plan what no tested release has, and leaves it to a server that is
+// newer than all of them. The guide lists what is left. Each such check
+// stands behind the same condition, so a file that has the condition and is
+// not known here is a check the guide does not name yet.
+func TestCompatibilityGuideNamesWhatIsLeftToANewerServer(t *testing.T) {
+	t.Parallel()
+	const condition = "capability.Newest().Less("
+	_, paragraph, found := strings.Cut(capability.Guide(), "**A server newer than")
+	if !found {
+		t.Fatal("the compatibility guide has no paragraph about a server newer than the tested releases")
+	}
+	paragraph, _, _ = strings.Cut(paragraph, "\n\n")
+	paragraph = strings.Join(strings.Fields(paragraph), " ")
+
+	// The events of a webhook are checked in a function of their own, and
+	// every other choice through the `choice` that names it.
+	left := []string{"events"}
+	var leaving []string
+	for _, file := range glob(t, "internal/provider/*.go") {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		source := read(t, file)
+		if strings.Contains(source, condition) {
+			leaving = append(leaving, path.Base(file))
+		}
+		for _, kind := range choiceKind.FindAllStringSubmatch(source, -1) {
+			left = append(left, kind[1])
+		}
+	}
+	if want := []string{"choice.go", "webhook_resource.go"}; !slices.Equal(leaving, want) {
+		t.Errorf("the files of the provider that leave a check to a newer server are %v, want %v: say in the "+
+			"compatibility guide what else is left to such a server, and here where", leaving, want)
+	}
+	if len(left) == 1 {
+		t.Fatal("no choice was found in the provider; the test reads the source wrong")
+	}
+	for _, kind := range left {
+		if !regexp.MustCompile(`\b` + regexp.QuoteMeta(kind) + `\b`).MatchString(paragraph) {
+			t.Errorf("the compatibility guide does not say that the %s is left to a server newer than the tested "+
+				"releases:\n%s", kind, paragraph)
 		}
 	}
 }

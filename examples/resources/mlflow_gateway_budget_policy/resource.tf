@@ -1,5 +1,7 @@
 # What the calls of one endpoint may cost in a day. Once they have cost that
-# much, the server refuses the calls that follow until the day is over.
+# much, the server refuses the calls that follow until the day is over. It
+# counts what the calls of an endpoint cost only with usage tracking, which
+# the endpoint therefore has.
 resource "mlflow_gateway_budget_policy" "chat_daily" {
   budget_amount  = 50
   duration_unit  = "DAYS"
@@ -9,8 +11,8 @@ resource "mlflow_gateway_budget_policy" "chat_daily" {
   budget_action  = "REJECT"
 }
 
-# And what everything together may cost in a month before the server calls
-# the webhooks that listen for it.
+# And what the calls of all endpoints with usage tracking together may cost
+# in a month before the server calls the webhooks that listen for it.
 resource "mlflow_gateway_budget_policy" "monthly_alert" {
   budget_amount  = 1000
   duration_unit  = "MONTHS"
@@ -26,6 +28,13 @@ resource "mlflow_gateway_endpoint" "chat" {
     model_definition_id = mlflow_gateway_model_definition.gpt_4o_mini.id
     linkage_type        = "PRIMARY"
   }]
+
+  usage_tracking = true
+  experiment_id  = mlflow_experiment.chat_usage.id
+}
+
+resource "mlflow_experiment" "chat_usage" {
+  name = "chat-usage"
 }
 
 resource "mlflow_gateway_model_definition" "gpt_4o_mini" {

@@ -67,9 +67,8 @@ func (r *gatewayEndpointResource) Metadata(
 func (r *gatewayEndpointResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "An endpoint of MLflow's AI Gateway: the name under which applications call a model " +
-			"through the server, and the [model definitions](gateway_model_definition.md) it routes those calls " +
-			"to. Everything changes in place but the workspace, and the removal of the routing strategy or of the " +
-			"experiment.",
+			"through the server, and the model definitions it routes those calls to. Everything changes in place " +
+			"but the workspace, and the removal of the routing strategy or of the experiment.",
 		Attributes: map[string]schema.Attribute{
 			attrID: schema.StringAttribute{
 				Computed: true,
@@ -159,7 +158,9 @@ func (r *gatewayEndpointResource) Schema(_ context.Context, _ resource.SchemaReq
 				Computed: true,
 				Default:  booldefault.StaticBool(false),
 				MarkdownDescription: "Whether the server traces the calls of the endpoint to an experiment. `false` " +
-					"by default, unlike in MLflow's own API. `true` needs `" + attrExperimentID + "`.",
+					"by default, unlike in MLflow's own API. `true` needs `" + attrExperimentID + "`. The server " +
+					"counts what the calls cost only with usage tracking: without it they add nothing to any budget " +
+					"policy.",
 			},
 			attrExperimentID: schema.StringAttribute{
 				Optional: true,

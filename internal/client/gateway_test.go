@@ -305,6 +305,22 @@ func TestGatewaySecretAnswers(t *testing.T) {
 				MaskedValues:          map[string]string{"api_key": "***"},
 			},
 		},
+		{
+			// MLflow's own list of providers has ways to log in whose
+			// credentials are all in the auth_config. The server stores such
+			// a secret, and returns it without the key "masked_values".
+			name:   "without a value",
+			answer: reply{status: 200, body: testdata(t, "gateway-secret-get-without-value.json")},
+			want: GatewaySecret{
+				ID: "s-34e4201322d14e4db21fa220305750c9", CreatedAt: 1797624991411,
+				GatewaySecretSettings: GatewaySecretSettings{
+					Name: "bedrock-role", Provider: "bedrock",
+					AuthConfig: map[string]string{
+						"aws_region_name": "eu-central-1", "aws_role_name": "arn:aws:iam::123456789012:role/mlflow-gateway",
+					},
+				},
+			},
+		},
 	}
 	failures := slices.Concat(gatewayFailures(t, "secret"), []gatewayFailure{
 		{

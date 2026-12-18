@@ -2,12 +2,12 @@
 page_title: "mlflow_gateway_secret Resource - mlflow"
 subcategory: ""
 description: |-
-  A secret of MLflow's AI Gateway: the credentials of a provider of models, such as an API key, which the server keeps encrypted and uses when it calls a model. A model definition gateway_model_definition.md names the secret it is called with. The value is write-only: it is sent to the server and is in no plan and no state.
+  A secret of MLflow's AI Gateway: the credentials of a provider of models, such as an API key, which the server keeps encrypted and uses when it calls a model. A model definition names the secret it is called with. The value is write-only: it is sent to the server and is in no plan and no state.
 ---
 
 # mlflow_gateway_secret (Resource)
 
-A secret of MLflow's AI Gateway: the credentials of a provider of models, such as an API key, which the server keeps encrypted and uses when it calls a model. A [model definition](gateway_model_definition.md) names the secret it is called with. The value is write-only: it is sent to the server and is in no plan and no state.
+A secret of MLflow's AI Gateway: the credentials of a provider of models, such as an API key, which the server keeps encrypted and uses when it calls a model. A model definition names the secret it is called with. The value is write-only: it is sent to the server and is in no plan and no state.
 
 ## Example Usage
 

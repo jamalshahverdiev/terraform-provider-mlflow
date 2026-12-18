@@ -24,10 +24,11 @@ its line to "Unreleased"; a release turns that section into its notes.
   no destroy would remove. A destroy says which budget policies it left without
   an endpoint.
 - Resource `mlflow_gateway_budget_policy`: what the calls through the gateway may
-  cost in a span of time, for everything, a workspace, an endpoint or a user, and
-  whether the server alerts or refuses when they cost more. The plan says in one
-  sentence when the server is too old for a scope. Only an administrator can
-  manage budget policies under MLflow's basic-auth app.
+  cost in a span of time of at most 1000 years, for everything, a workspace, an
+  endpoint or a user, and whether the server alerts or refuses when they cost
+  more; the server counts only the calls of endpoints with usage tracking. The
+  plan says in one sentence when the server is too old for a scope. Only an
+  administrator can manage budget policies under MLflow's basic-auth app.
 - Data source `mlflow_gateway_endpoint`: an endpoint by its id or its name.
 - Data source `mlflow_gateway_model_definition`: a model definition by its id or
   its name, for an endpoint of another configuration.

@@ -57,8 +57,11 @@ Releases in between are expected to work and are not tested.
 **A server newer than %[1]s** is used as if it were %[1]s: the provider neither
 refuses it nor warns. It is not tested until this list names it, so try a
 release of MLflow that is newer than the list on a server of your own first.
-One check is left to such a server: which [events](../resources/webhook.md#events)
-a webhook can have, because a newer release may have more.
+What a newer release may have more of is left to such a server: the
+[events](../resources/webhook.md#events) of a webhook, the routing strategy and
+the fallback strategy of an [endpoint](../resources/gateway_endpoint.md), and the
+budget unit, the duration unit, the target scope and the budget action of a
+[budget policy](../resources/gateway_budget_policy.md).
 
 A server does not always tell its version: the basic-auth app of some releases
 refuses the question to a user who is not an administrator. The provider then

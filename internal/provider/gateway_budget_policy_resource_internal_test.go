@@ -1,10 +1,13 @@
 package provider
 
 import (
+	"fmt"
 	"maps"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/client"
 )
 
 const (
@@ -578,7 +581,8 @@ func TestGatewayBudgetPolicyUpdate(t *testing.T) {
 
 // What the plan left open is settled right before a write: a scope or a
 // target that no plan knew, and that turned out not to fit the other, is
-// refused without a request, for a create and for an update.
+// refused without a request, for a create and for an update. So is a span
+// of time whose unit or number no plan knew, and that turned out too long.
 func TestGatewayBudgetPolicyWriteOfWhatThePlanLeftOpen(t *testing.T) {
 	tests := []struct {
 		name string
@@ -605,6 +609,15 @@ func TestGatewayBudgetPolicyWriteOfWhatThePlanLeftOpen(t *testing.T) {
 			planned:   budgetProbe(attributes{"target_scope": "WORKSPACE", "target_value": probeGatewayEndpoint}),
 			wantError: "target_scope is WORKSPACE, and target_value is only for the scopes ENDPOINT and USER.",
 		},
+		{
+			name: "a create whose span turned out too long", planned: budgetProbe(attributes{"duration_unit": "MONTHS", "duration_value": int64(12001)}),
+			wantError: "duration_value is 12001 and duration_unit is MONTHS, which is a longer span than the provider takes: at most 12000 MONTHS, about 1000 years.",
+		},
+		{
+			name: "an update whose span turned out too long", prior: budgetProbe(nil),
+			planned:   budgetProbe(attributes{"duration_value": int64(365001)}),
+			wantError: "duration_value is 365001 and duration_unit is DAYS, which is a longer span than the provider takes: at most 365000 DAYS, about 1000 years.",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -625,6 +638,44 @@ func TestGatewayBudgetPolicyWriteOfWhatThePlanLeftOpen(t *testing.T) {
 			wantState(t, state, tc.prior)
 			wantRequests(t, server)
 		})
+	}
+}
+
+// The longest span is 1000 years in every unit the tested releases have,
+// of 12 months, of 52 weeks or of 365 days: a unit without one would have no
+// bound, and the description of the attribute lists them from this table.
+// Only the months make 1000 years of the calendar, so the description says
+// "about".
+func TestLongestSpanIsAThousandYearsInEveryUnit(t *testing.T) {
+	const years = 1000
+	want := map[string]int64{
+		"MINUTES": years * 365 * 24 * 60, "HOURS": years * 365 * 24, "DAYS": years * 365, "WEEKS": years * 52, "MONTHS": years * 12,
+	}
+	if !maps.Equal(longestSpan, want) {
+		t.Errorf("the longest spans are %v, want %v", longestSpan, want)
+	}
+	for _, unit := range client.BudgetDurationUnits() {
+		if _, bounded := longestSpan[unit]; !bounded {
+			t.Errorf("the unit %s of the tested releases has no longest span", unit)
+		}
+	}
+	if len(longestSpan) != len(client.BudgetDurationUnits()) {
+		t.Errorf("there is a longest span for %d units, and the tested releases have %d", len(longestSpan), len(client.BudgetDurationUnits()))
+	}
+	var description string
+	schema := newProtocol(t).schema.ResourceSchemas[budgetPolicyType]
+	for _, attribute := range schema.Block.Attributes {
+		if attribute.Name == "duration_value" {
+			description = attribute.Description
+		}
+	}
+	for unit, most := range longestSpan {
+		if text := fmt.Sprintf("`%d` `%s`", most, unit); !strings.Contains(description, text) {
+			t.Errorf("the description of duration_value does not have %s: %s", text, description)
+		}
+	}
+	if !strings.Contains(description, "about 1000 years") || strings.Contains(description, "most 1000 years") {
+		t.Errorf("the description of duration_value does not call its bounds about 1000 years: %s", description)
 	}
 }
 
@@ -815,6 +866,16 @@ func TestGatewayBudgetPolicyPlan(t *testing.T) {
 			wantError: "target_scope is ENDPOINT and target_value is not set.",
 		},
 		{
+			// And what they could not see when the unit was not known.
+			name: "a span whose unit turned out to make it too long", config: budgetConfig(attributes{"duration_value": int64(365001)}),
+			wantError: "duration_value is 365001 and duration_unit is DAYS, which is a longer span than the provider takes: at most 365000 DAYS, about 1000 years.",
+		},
+		{
+			name: "a long span in a unit of a newer release: left to the server", version: "3.19.0",
+			config: budgetConfig(attributes{"duration_unit": "YEARS", "duration_value": int64(2147483647)}),
+			want:   attributes{"duration_unit": "YEARS", "duration_value": int64(2147483647)},
+		},
+		{
 			name: "another workspace: a replacement", workspaces: true, state: budgetProbe(attributes{"workspace": "team-a"}),
 			config: budgetConfig(attributes{"workspace": "team-b"}), wantReplaces: []string{`AttributeName("workspace")`},
 		},
@@ -857,7 +918,40 @@ func TestGatewayBudgetPolicyValidate(t *testing.T) {
 		{name: "an amount below zero", config: budgetConfig(attributes{"budget_amount": -0.01}), wantErr: "must be at least 0"},
 		{name: "an amount that is not known yet", config: budgetConfig(attributes{"budget_amount": unknown{}})},
 		{name: "a duration of nothing", config: budgetConfig(attributes{"duration_value": int64(0)}), wantErr: "must be between 1 and 2147483647"},
-		{name: "the longest duration", config: budgetConfig(attributes{"duration_value": int64(2147483647)})},
+		{
+			name:   "a duration of 32 bits, in a unit no tested release has",
+			config: budgetConfig(attributes{"duration_unit": "YEARS", "duration_value": int64(2147483647)}),
+		},
+		{
+			name:    "a duration of 32 bits, in a unit the tested releases have",
+			config:  budgetConfig(attributes{"duration_unit": "MINUTES", "duration_value": int64(2147483647)}),
+			wantErr: "duration_value is 2147483647 and duration_unit is MINUTES, which is a longer span than the provider takes: at most 525600000 MINUTES, about 1000 years.",
+		},
+		{name: "1000 years in minutes", config: budgetConfig(attributes{"duration_unit": "MINUTES", "duration_value": int64(525600000)})},
+		{name: "1000 years in hours", config: budgetConfig(attributes{"duration_unit": "HOURS", "duration_value": int64(8760000)})},
+		{
+			name: "an hour more", config: budgetConfig(attributes{"duration_unit": "HOURS", "duration_value": int64(8760001)}),
+			wantErr: "at most 8760000 HOURS",
+		},
+		{name: "1000 years in days", config: budgetConfig(attributes{"duration_value": int64(365000)})},
+		{
+			name: "a day more", config: budgetConfig(attributes{"duration_value": int64(365001)}),
+			wantErr: "The span of time is too long",
+		},
+		{name: "1000 years in weeks", config: budgetConfig(attributes{"duration_unit": "WEEKS", "duration_value": int64(52000)})},
+		{
+			name: "a week more", config: budgetConfig(attributes{"duration_unit": "WEEKS", "duration_value": int64(52001)}),
+			wantErr: "at most 52000 WEEKS",
+		},
+		{name: "1000 years in months", config: budgetConfig(attributes{"duration_unit": "MONTHS", "duration_value": int64(12000)})},
+		{
+			name: "a month more", config: budgetConfig(attributes{"duration_unit": "MONTHS", "duration_value": int64(12001)}),
+			wantErr: "it counts neither for that policy nor for any that is created after it, and says nothing of it.",
+		},
+		{
+			name: "a long duration in a unit that is not known yet", config: budgetConfig(attributes{"duration_unit": unknown{}, "duration_value": int64(365001)}),
+		},
+		{name: "a duration that is not known yet", config: budgetConfig(attributes{"duration_value": unknown{}})},
 		{
 			// The server answers a larger number as zero.
 			name: "a duration of more than 32 bits", config: budgetConfig(attributes{"duration_value": int64(2147483648)}),

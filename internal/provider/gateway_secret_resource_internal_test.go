@@ -608,6 +608,41 @@ func TestGatewaySecretRead(t *testing.T) {
 	}
 }
 
+// MLflow's own list of providers has ways to log in whose credentials are
+// all in the auth_config, and the server stores a secret without a value for
+// them. It returns such a secret without the keys of a value. The state then
+// has an empty set, in the resource and in the data source: null would be no
+// answer to "which keys", and length() of it is an error.
+func TestGatewaySecretWithoutAValueHasNoKeys(t *testing.T) {
+	const id = "s-34e4201322d14e4db21fa220305750c9"
+	found := attributes{
+		"id": id, "name": "bedrock-role", "llm_provider": "bedrock", "workspace": "default", "secret_value_keys": []string{},
+		"auth_config": map[string]string{
+			"aws_region_name": "eu-central-1", "aws_role_name": "arn:aws:iam::123456789012:role/mlflow-gateway",
+		},
+		"created_at": int64(1797624991411),
+	}
+	const read = "3.0:gateway/secrets/get?secret_id=" + id
+	t.Run("the resource, in the read that completes an import", func(t *testing.T) {
+		server := &scripted{t: t}
+		server.on(secretGetRoute, ok(recorded(t, "gateway-secret-get-without-value.json")))
+		want := maps.Clone(found)
+		want["secret_value_wo"], want["secret_value_wo_version"] = nil, nil
+		state, diagnostics := server.configured(nil).refresh(gatewaySecretType, imported(want, id))
+		wantDiagnostics(t, diagnostics)
+		wantState(t, state, want)
+		wantRequests(t, server, read)
+	})
+	t.Run("the data source", func(t *testing.T) {
+		server := &scripted{t: t}
+		server.on(secretGetRoute, ok(recorded(t, "gateway-secret-get-without-value.json")))
+		state, diagnostics := server.configured(nil).data(gatewaySecretType, attributes{"id": id})
+		wantDiagnostics(t, diagnostics)
+		wantState(t, state, found)
+		wantRequests(t, server, read)
+	})
+}
+
 func TestGatewaySecretUpdate(t *testing.T) {
 	otherConfig := map[string]string{"aws_region_name": "eu-west-1"}
 	updated := func(t *testing.T) answer { return ok(recorded(t, "gateway-secret-update.json")) }
@@ -992,6 +1027,13 @@ func TestGatewaySecretPlan(t *testing.T) {
 			// decide nothing: only the version sends the value again.
 			name: "other keys on the server than in the configuration: nothing to do", state: secretProbe(attributes{"secret_value_keys": []string{"token"}}),
 			config: secretConfig(nil), want: secretProbe(attributes{"secret_value_keys": []string{"token"}}),
+		},
+		{
+			// A secret that was created without a value, behind Terraform's
+			// back. Its keys are an empty set, which the plan keeps as it
+			// keeps any other.
+			name: "no keys on the server: nothing to do", state: secretProbe(attributes{"secret_value_keys": []string{}}),
+			config: secretConfig(nil), want: secretProbe(attributes{"secret_value_keys": []string{}}),
 		},
 		{
 			name: "another auth_config: the keys of the value stay known", state: secretProbe(nil),
