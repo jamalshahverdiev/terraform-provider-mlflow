@@ -72,7 +72,8 @@ func writeFile(t *testing.T, path, content string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+	// Among these files are the scripts that releaseTree makes executable.
+	if err := writeToRun(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
