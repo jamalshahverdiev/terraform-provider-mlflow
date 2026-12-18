@@ -159,7 +159,9 @@ the registry wants at least one. That, and the OpenTofu registry, are part of
    It builds the archives again, signs the checksums, and uploads everything
    to a draft. It makes the draft public only when the archives are those that
    were tried before, the signature fits, and GitHub has every file whole. A
-   tag with a suffix becomes a pre-release and not the latest release.
+   tag with a suffix becomes a pre-release and not the latest release. While
+   there are only pre-releases, the page of the repository shows no release
+   beside the code, only the number of tags: that place is for the latest one.
 
 7. The last two jobs wait for up to half an hour for the version to appear in
    the Terraform Registry and in the OpenTofu registry, install it in an empty
@@ -174,20 +176,26 @@ registries is the one that finds what nobody thought of.
 2. Release `v0.1.0-rc.1` with the steps above, up to the green job "Publish".
    The two jobs after it wait meanwhile, and fail if the next steps take
    longer than they wait. That does no harm: start them again later.
-3. Terraform Registry: Publish > Provider, and choose the repository. This
-   makes the webhook that announces every later release.
+3. Terraform Registry: Publish > Provider, and choose the repository. The
+   category is Data Management, where comparable providers are. This makes
+   the webhook that announces every later release.
 4. OpenTofu registry: two forms, in a browser. An issue that was made with
    `gh` or through the API is not processed and is closed.
    1. [Submit new Provider](https://github.com/opentofu/registry/issues/new?template=provider.yml)
       with `jamalshahverdiev/terraform-provider-mlflow`. It needs a published
       release to look at.
-   2. When that is merged,
+   2. Right after it,
       [Submit new Provider Signing Key](https://github.com/opentofu/registry/issues/new?template=provider_key.yml)
       with the namespace `jamalshahverdiev`, the provider `mlflow` and the
-      content of `release-key.public.asc`. The form checks that the key signed
-      a release of a provider it knows, which is why it comes second.
+      content of `release-key.public.asc`. The box about a public membership
+      is required, also for an account that is no organization. The form
+      warns that the key has signed no provider the registry knows, which is
+      so until the first form is merged, and goes on all the same.
 
-   The maintainers of the registry look at both.
+   Each form is answered within minutes: a comment says that the submission
+   was validated, and names the pull request that was made of it. The
+   maintainers of the registry look at both pull requests. The provider is in
+   the registry when they have merged them.
 5. In the run of the release, start the two jobs again that install from the
    registries. Both have to be green.
 6. Try the pre-release once on a server of your own.
