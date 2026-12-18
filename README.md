@@ -9,17 +9,12 @@ MLflow project. MLflow is a trademark of LF Projects, LLC.
 
 ## Installation
 
-> Nothing is published yet. Until the first release, `terraform init` does not
-> find the provider and the links to the registries lead nowhere.
-> [CONTRIBUTING.md](CONTRIBUTING.md#trying-your-build) says how to use a build of
-> your own.
-
 ```terraform
 terraform {
   required_providers {
     mlflow = {
       source  = "jamalshahverdiev/mlflow"
-      version = "~> 0.1.0"
+      version = "0.1.0-rc.1"
     }
   }
 }
