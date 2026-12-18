@@ -112,10 +112,39 @@ sends and not against what its source suggests.
 | `gateway-model-definition-already-exists.json` | `POST gateway/model-definitions/create` with a name in use; `POST gateway/model-definitions/update` to such a name answers in the same words | 400 | 3.18.1 |
 | `gateway-model-definition-in-use.json` | `DELETE gateway/model-definitions/delete` of a model definition that an endpoint uses | 500 | 3.18.1 |
 | `gateway-model-definition-name-too-long-postgres.json` | `POST gateway/model-definitions/create` with a name of 256 characters, PostgreSQL | 400 | 3.18.1 |
-| `gateway-endpoint-create.json` | `POST gateway/endpoints/create` with one model definition as `PRIMARY` and `usage_tracking` `false` | 200 | 3.18.1 |
-| `gateway-endpoint-list.json` | `GET gateway/endpoints/list` on a server with that endpoint | 200 | 3.18.1 |
-| `gateway-endpoint-not-found.json` | `DELETE gateway/endpoints/delete` of an endpoint that was deleted | 404 | 3.18.1 |
-| `gateway-disabled.json` | every route under `/api/3.0/mlflow/gateway/` on a server started with `MLFLOW_ENABLE_AI_GATEWAY=false`: the thirteen calls of the client, with whatever method and body | 501 | 3.18.1 |
+| `gateway-endpoint-create.json` | `POST gateway/endpoints/create` with three models, two of them `PRIMARY` with the weights 0.7 and 0.3 and one `FALLBACK`, a routing strategy, a fallback configuration, usage tracking and an experiment | 200 | 3.18.1 |
+| `gateway-endpoint-get.json` | `GET gateway/endpoints/get` of that endpoint after two calls of `POST gateway/endpoints/set-tag`, one of them with an empty value | 200 | 3.18.1 |
+| `gateway-endpoint-get-minimal.json` | `GET gateway/endpoints/get` of an endpoint with one model and `usage_tracking` `false` and nothing else; `POST gateway/endpoints/create` answered the same, and so does `GET gateway/endpoints/get?name=`, which 3.14.0 and 3.15.2 answer as a request without an `endpoint_id` | 200 | 3.18.1 |
+| `gateway-endpoint-update.json` | `POST gateway/endpoints/update` of the first endpoint with another name and one model with the weight 0.3333333333333333, and no `fallback_config`: the weight comes back as a 32-bit float and the fallback configuration as an empty object | 200 | 3.18.1 |
+| `gateway-endpoint-get-detached.json` | `GET gateway/endpoints/get` of the second endpoint after `POST gateway/endpoints/models/detach` of its one model | 200 | 3.18.1 |
+| `gateway-endpoint-list.json` | `GET gateway/endpoints/list` on a server with these two endpoints | 200 | 3.18.1 |
+| `gateway-endpoint-not-found.json` | `GET gateway/endpoints/get` with an id nothing has; `POST gateway/endpoints/update`, `set-tag` and `models/detach` and `DELETE gateway/endpoints/delete` and `delete-tag` answer in the same words, and so do `POST gateway/budgets/create` and `update` for a `target_value` nothing has | 404 | 3.18.1 |
+| `gateway-endpoint-name-taken.json` | `POST gateway/endpoints/create` with a name in use | 400 | 3.18.1 |
+| `gateway-endpoint-name-taken-postgres.json` | the same, PostgreSQL | 400 | 3.18.1 |
+| `gateway-endpoint-name-taken-postgres-3.14.0.json` | the same, PostgreSQL | 400 | 3.14.0 |
+| `gateway-endpoint-rename-taken.json` | `POST gateway/endpoints/update` with a name another endpoint holds | 400 | 3.18.1 |
+| `gateway-endpoint-rename-taken-postgres.json` | the same, PostgreSQL | 400 | 3.18.1 |
+| `gateway-endpoint-name-too-long-postgres.json` | `POST gateway/endpoints/create` with a name of 256 characters, PostgreSQL | 400 | 3.18.1 |
+| `gateway-endpoint-invalid-name.json` | `POST gateway/endpoints/create` with the name `probe endpoint` | 400 | 3.18.1 |
+| `gateway-endpoint-model-definition-not-found.json` | `POST gateway/endpoints/create` with a `model_definition_id` nothing has | 404 | 3.18.1 |
+| `gateway-endpoint-update-model-definition-not-found.json` | `POST gateway/endpoints/update` with such a `model_definition_id`: other words than the create has | 404 | 3.18.1 |
+| `gateway-endpoint-model-twice.json` | `POST gateway/endpoints/create` with one model definition twice as `PRIMARY` | 400 | 3.18.1 |
+| `gateway-endpoint-experiment-not-found.json` | `POST gateway/endpoints/create` with an `experiment_id` nothing has | 400 | 3.18.1 |
+| `gateway-endpoint-experiment-not-found-postgres.json` | the same, PostgreSQL | 400 | 3.18.1 |
+| `gateway-endpoint-tag-too-long-postgres.json` | `POST gateway/endpoints/set-tag` with a key of 251 characters, PostgreSQL | 400 | 3.18.1 |
+| `gateway-endpoint-model-not-attached.json` | `POST gateway/endpoints/models/detach` of a model definition the endpoint does not route to | 404 | 3.18.1 |
+| `gateway-endpoint-invocation.json` | `POST /gateway/probe-minimal/mlflow/invocations`, for an endpoint whose secret has the receiver of the test servers as its `api_base`: the answer of the receiver, as the server passes it on | 200 | 3.18.1 |
+| `gateway-endpoint-invocation-not-found.json` | `POST /gateway/probe-nobody/mlflow/invocations`: the gateway answers in a shape of its own, which is not the one of MLflow's API | 404 | 3.18.1 |
+| `gateway-budget-policy-create.json` | `POST gateway/budgets/create` with the scope `GLOBAL`; `GET gateway/budgets/get` answers the same | 200 | 3.18.1 |
+| `gateway-budget-policy-create-endpoint.json` | `POST gateway/budgets/create` with the scope `ENDPOINT` and the id of the first endpoint as `target_value` | 200 | 3.18.1 |
+| `gateway-budget-policy-update.json` | `POST gateway/budgets/update` of the first policy with another amount, duration, scope and action | 200 | 3.18.1 |
+| `gateway-budget-policy-list.json` | `GET gateway/budgets/list?max_results=1` on a server with these two policies | 200 | 3.18.1 |
+| `gateway-budget-policy-list-last.json` | the same with the `page_token` of `gateway-budget-policy-list.json` | 200 | 3.18.1 |
+| `gateway-budget-policy-not-found.json` | `GET gateway/budgets/get` with an id nothing has; `POST gateway/budgets/update` and `DELETE gateway/budgets/delete` answer in the same words | 404 | 3.18.1 |
+| `gateway-budget-policy-invalid-scope.json` | `POST gateway/budgets/create` with the scope `NOPE`; 3.14.0 answers the scope `ENDPOINT` in the same words, and 3.14.0 and 3.15.2 the scope `USER` | 400 | 3.18.1 |
+| `gateway-budget-policy-user-scope-without-auth.json` | `POST gateway/budgets/create` with the scope `USER`, server without the auth app | 400 | 3.18.1 |
+| `gateway-budget-policy-target-refused.json` | `POST gateway/budgets/create` with the scope `GLOBAL` and a `target_value`; 3.15.2 answers without the words "or USER", and 3.14.0 with a success and no target | 400 | 3.18.1 |
+| `gateway-disabled.json` | every route under `/api/3.0/mlflow/gateway/` on a server started with `MLFLOW_ENABLE_AI_GATEWAY=false`, with whatever method and body: recorded with thirteen calls about secrets, model definitions and endpoints | 501 | 3.18.1 |
 
 `DELETE /api/3.0/mlflow/workspaces/<name>` answers 204 without a body, so
 there is no file for it.
@@ -138,22 +167,28 @@ without a status sets the webhook to `ACTIVE`. Under the auth app every call
 about a webhook, the list included, is answered with `forbidden.txt` to a user
 who is not an administrator, on every release.
 
-The calls about gateway secrets, model definitions and endpoints were sent to
-3.14.0, 3.15.2 and 3.18.1, with the same answers but for three things. The order
+The calls about gateway secrets, model definitions, endpoints and budget policies
+were sent to 3.14.0, 3.15.2 and 3.18.1, with the same answers but for what the
+rows above say and for three things. The order
 of the keys of `masked_values` is not stable. The messages of PostgreSQL differ
 as described below. And a server before 3.17.0 neither checks an `api_base` nor
 takes an `auth_config` away: there `{"api_base": ""}` is stored as it is, where
 a server from 3.17.0 on drops the empty address and stores what is left of the
 map, also when that is nothing. Both were seen on 3.16.1 and on 3.17.0, which
 are the last release of the one kind and the first of the other.
-The writes of the gateway that return nothing, which are its three deletes,
-answer `{}`, which is `empty.json`, and so does a list without an entry. Each
+The writes of the gateway that return nothing, which are its deletes and the
+calls about the tags and the models of an endpoint, answer `{}`, which is
+`empty.json`, and so does a list without an entry. The server returns the
+models of an endpoint in the order of the request on SQLite and in another one
+on PostgreSQL. Each
 delete takes its id from a JSON body: sent in the query, it is answered as
 missing. Under the auth app a user who is not an administrator gets
 `forbidden.txt` for every write to a secret or a model definition of somebody
 else, for a model definition that names the secret of somebody else, and for the
 delete of what does not exist; on a server with workspaces also for every read
-of those.
+of those. The same holds for an endpoint and the model definitions it names. A
+budget policy is another matter: such a user reads and lists them, and gets
+`forbidden.txt` for every create, update and delete.
 
 The servers label the plain-text and the HTML answers alike as
 `text/html; charset=utf-8`, the version at `GET /version` included. The one

@@ -15,8 +15,11 @@ internal/provider/            provider.go (schema, Configure, the address
                               sentences that are the same for all of them), workspace.go (the
                               workspace of an object, in the plan, the state and an import ID),
                               clearing.go (the replacement for a value an older server cannot take
-                              away), gateway.go (what the resources of the AI Gateway share),
-                              tags.go, validators.go
+                              away), gateway.go (what the resources and data sources of the AI
+                              Gateway share), gateway_endpoint.go (the models of an endpoint, for
+                              its resource and its data source), choice.go (a value out of a list
+                              that a newer server may have made longer, and a number as the server
+                              keeps it), tags.go, validators.go
 internal/client/              the HTTP client: do.go (the one request path), errors.go, retry.go,
                               paginate.go, server.go (what the server is), one file per API area
 internal/client/testdata/     answers of real MLflow servers, byte for byte, replayed by the unit tests
@@ -25,7 +28,8 @@ internal/capability/          the table of what each group of objects needs from
 internal/acctest/             what the acceptance tests share: the lane, the servers, provider blocks,
                               a second client, random names, users and workspaces for one test, the
                               table of the nine proofs every resource owes, the inbox for webhook
-                              deliveries (receiver.go), and the CLI run as a user runs it (cli.go)
+                              deliveries and for the calls of an endpoint to its model
+                              (receiver.go), and the CLI run as a user runs it (cli.go)
 internal/acctest/tally/       counts what a run of the acceptance tests did; hack/testacc.sh pipes into it
 examples/                     provider/provider.tf, data-sources/<name>/data-source.tf,
                               resources/<name>/resource.tf and import.sh
@@ -33,7 +37,8 @@ templates/                    index.md.tmpl, guides/*.md.tmpl and resources/<nam
                               documentation generator
 docs/                         generated; what the registries publish
 test/server/                  compose.yaml and the auth app's configuration for the test servers, and
-                              receiver.py, which records the webhook deliveries of the servers
+                              receiver.py, which records the webhook deliveries of the servers and
+                              answers the call of an endpoint as a provider of models would
 test/meta/                    tests of the repository itself: workflows, pins, docs, examples
 hack/                         server.sh (test servers, and `mlflow gc` inside one), testacc.sh
                               (acceptance tests), and for a release: release.sh (the changelog and
@@ -100,7 +105,11 @@ here so that the failure is not a surprise.
 | a Terraform or OpenTofu release named in the README, the changelog or the docs | it has to be one the acceptance matrix runs | `TestNothingNamesAnotherCLIRelease` |
 | an `MLFLOW_` variable named in the README, the changelog or the docs | it has to be one the provider reads, or one of the few settings of the server that the test lists. The test servers are started with each of those but the switch of the AI Gateway, which a server names itself in the recorded answer `gateway-disabled.json` | `TestDocsNameOnlyVariablesTheProviderReads` |
 | an MLflow release named in a page | it has to be a tested one, or the release of a row of the capability table | `TestNothingPinsAnotherMLflowRelease` |
+| what the test servers take as the address of a gateway secret (`MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES` and `MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS` in `compose.yaml`) | nothing: every server takes `http` and private addresses, for the receiver, and the guide to the AI Gateway names both settings | `TestReceiverIsWhereTheServersAndTheTestsLookForIt`, `TestDocsNameOnlyVariablesTheProviderReads` |
+| the release a scope of a budget policy starts with (`capability.GatewayBudgetEndpointScope`, `GatewayBudgetUserScope`) | the table of scopes in `templates/resources/gateway_budget_policy.md.tmpl` and the description of `target_scope`, then `make docs` | `TestNothingPinsAnotherMLflowRelease`, which lets a page name the release of a row and no other |
 | the events of a webhook (`knownEvents` in `internal/provider/webhook.go`) | the list in `TestAccWebhookResource_events`, then `make docs` | the acceptance test, which holds its list to the docs and to the server |
+| a value of a setting of the gateway that is a choice (`knownRoutingStrategies`, `knownFallbackStrategies`, `knownBudgetUnits`, `knownBudgetActions`, `knownTargetScopes`, `client.BudgetDurationUnits`) | the lists in `TestAccGatewayEndpoints_choices`, then `make docs` | the acceptance test, which holds its lists to the docs and to the server |
+| the provider of models of a test that has a server call an endpoint (`InvokeGatewayEndpoint`) | `modelProviderHosts` in `test/meta/server_test.go`, with the host MLflow calls for that provider when a secret names none, and the same host under `extra_hosts` in `compose.yaml` | `TestOnlyTheReceiverIsCalledAsAModel`, `TestReceiverIsWhereTheServersAndTheTestsLookForIt` |
 | anything a user can see | a line under `## Unreleased` in `CHANGELOG.md` | `TestChangelogHasAnUnreleasedSection` |
 | the version constraint in the README, or its note that nothing is published yet | nothing: `hack/release.sh prepare` writes the one and takes out the other. No other page or example has a constraint | `TestReadmeSaysWhatIsReleased`, `TestNoVersionConstraintIsWrittenByHand` |
 | a file name or a heading of a page | the links to it. In `docs/` a link goes to another page of `docs/`, relative and with `.md` | `TestLinksLeadSomewhere` |
@@ -326,10 +335,19 @@ here so that the failure is not a surprise.
   (`client.IsAmbiguousWrite`).
 - **An object of the AI Gateway that has a name is found through the list.**
   MLflow reads a secret and a model definition by their ids and by nothing
-  else. A create whose name is taken, whose answer was lost or that the
-  database refused looks the holder up in the list of its workspace
-  (`nameConflict`), and so does a rename onto a name that is taken. The
-  lists are not paged.
+  else, and an endpoint by its name on the newest tested release alone. A
+  create whose name is taken, whose answer was lost or that the database
+  refused looks the holder up in the list of its workspace (`nameConflict`),
+  and so does a rename onto a name that is taken. These lists are not paged.
+  What a refusal of the database leaves open depends on the server. MLflow
+  creates an object of the gateway in one transaction, so without the
+  basic-auth app the refusal stored nothing and the holder was there before:
+  that is how such a server says that the name of an endpoint is taken, and
+  the error is "already exists". With the app the refusal can come from the
+  step after the object was stored, and the error leaves open whose it is.
+  A data source that is given a name does the same and then reads what it
+  found by its id (`lookUp`): the list shows a user what the read refuses,
+  and the error then says that, and not that there is no such object.
 - **An import command is given for what the provider's user can read.** The
   basic-auth app does not filter the lists of the gateway by owner, and on a
   server with workspaces it refuses a user who is not an administrator the
@@ -378,6 +396,76 @@ here so that the failure is not a surprise.
   than the newest tested release (`planEvents`). A newer server may have more,
   and decides itself; when it refuses, the error names the events the tested
   releases have. The spelling in upper case is validated everywhere.
+- **The models of an endpoint are a set that is written as a list.** The
+  server keeps no order: SQLite returns them as they were sent, PostgreSQL
+  in another order. The state has them in the order of the plan or of the
+  state before, and what the server has beyond those at the end
+  (`modelsState`); a plan whose models are the ones of the state in another
+  order keeps the state (`ModifyPlan`). A model is the same when its
+  definition, its linkage type, its fallback order and its weight as a
+  32-bit float are (`endpointModelModel.same`).
+- **A number comes back as the server keeps it.** A weight is a 32-bit float
+  and an amount a 64-bit one. The state gets the shortest decimal that names
+  that float, parsed as Terraform parses a number of a configuration
+  (`float32Value`, `float64Value`): `0.3` then plans nothing, and neither
+  does `1 / 3`.
+- **Usage tracking is never switched on without an experiment.** With it and
+  no experiment MLflow finds or makes `gateway/<name>` and leaves it behind.
+  The attribute is `false` by default, `true` without `experiment_id` is an
+  error of the configuration and of the plan (`untrackedUsage`), every
+  request for an endpoint says `usage_tracking`, and the client refuses to
+  send a create that would make the server do it (`errUntrackedUsage`).
+- **An update that carries the models of an endpoint carries its fallback
+  configuration.** The server resets that configuration whenever an update
+  has models, and nothing else. The client refuses the request without it
+  (`errFallbackReset`); an endpoint that has none sends the empty one.
+- **What no update takes away from an endpoint is a replacement in the
+  plan**: the experiment and the routing strategy (`planReplacementToClear`).
+  An update that gets there all the same is an error before anything is sent.
+- **A value out of a list of the server is closed for the tested releases and
+  open for newer ones** (`choice`, `planChoices`): a routing strategy, a
+  fallback strategy, the unit, the action, the scope and the unit of time of
+  a budget policy. The server stores an unknown strategy as none and answers
+  an unknown value of an update of a policy with a success that changes
+  nothing. So after a write to a newer server the provider says when a value
+  that no tested release has was not kept (`choice.kept`).
+- **A scope of a budget policy that the server does not have is said by the
+  plan** (`planScope`), from the rows of the capability table: a policy for an
+  endpoint, and one for a user, which also needs the auth app.
+- **A budget policy has no name, and is never looked up by its settings.**
+  When the answer to its create is lost, the error lists the policies with
+  exactly the settings that were asked for, each with its import command, and
+  the provider takes over none (`unconfirmedBudgetPolicy`), as for a webhook.
+- **An update of a budget policy names its target only when the target or the
+  scope changes** (`changeTo`). The server looks an endpoint up whenever an
+  update names one, so a policy whose endpoint is gone could otherwise not be
+  changed at all.
+- **The destroy of an endpoint says which budget policies it left.** MLflow
+  deletes an endpoint that policies are for and keeps them, for an endpoint
+  that is gone. The destroy asks before the delete (`policiesFor`) and warns
+  when it is done; it warns too when it could not ask.
+- **An error about a model definition or an experiment that an endpoint names
+  is about that object.** The server answers a model definition it does not
+  have in the code of an object that is gone, and an experiment it does not
+  have with a constraint of its database. The resource says which attribute
+  it is about (`modelDefinitionMissing`, `experimentMissing`), and a Read
+  alone lets an endpoint leave the state.
+- **The error for a model definition that an endpoint uses says how Terraform
+  orders the change** (`destroyedFirst`): both CLIs destroy what left the
+  configuration before they update what referred to it. The way out it names
+  first is the one that works after the error: the model definition back in
+  the configuration, the endpoint changed on its own, the model definition
+  removed then. `create_before_destroy` is named for what it is, a line that
+  has to be applied before the removal.
+- **An endpoint has a primary model.** The server stores one whose models are
+  all fallbacks and answers every call of it with an error, so the
+  configuration is refused (`withPrimary`), and so is a write whose linkage
+  types no plan knew (`sendable`).
+- **The experiment of an endpoint is a number as the server gives it out**
+  (`experimentNumber`). The server reads it as a number: what is none is a
+  fault of the server on the two older tested releases, and a number written
+  another way, such as `007`, is stored as the number, which is not what the
+  plan said.
 - Comments say why. Tests are table-driven and cover the error paths. No
   dead code and nothing left for later.
 
@@ -574,7 +662,9 @@ The AI Gateway:
   A read takes its parameters in the query and every write in a JSON body, the
   deletes included: an id in the query of a delete is answered as missing. A
   list without an entry is `{}`, and none of the lists of secrets, model
-  definitions and endpoints is paged. The answers carry no workspace.
+  definitions and endpoints is paged. The list of the budget policies is, in
+  pages of 1000 unless the request asks for another size, of 50000 at most.
+  The answers carry no workspace.
 - A server from MLflow 3.17.0 on reports `features_enabled.gateway`, and one
   that is started with `MLFLOW_ENABLE_AI_GATEWAY=false` answers every route of
   the gateway, whatever the method and the body, with 501 `NOT_IMPLEMENTED`
@@ -624,10 +714,99 @@ The AI Gateway:
 - The delete of a model definition that an endpoint uses is `INVALID_STATE`
   with the status 500. The list of the endpoints has each with the model
   definitions it routes to.
-- An endpoint that is created without `usage_tracking` set to `false` gets an
-  experiment `gateway/<name>` that its delete leaves behind, and the two older
-  tested releases answer a model without a `linkage_type` with a 500 after
-  they made that experiment.
+- An endpoint that is created without `usage_tracking` set to `false` and
+  without an experiment gets the experiment `gateway/<name>`, which the server
+  finds or makes, and which the delete of the endpoint leaves behind. With an
+  `experiment_id` in the request the server makes none. The two older tested
+  releases answer a model without a `linkage_type` with a 500 after they made
+  that experiment.
+- An endpoint keeps its experiment when usage tracking is switched off, and no
+  request takes it away: an empty `experiment_id` is a 400 on the newest
+  release and a 500 on the two older ones. An experiment nothing has is
+  `BAD_REQUEST` with the constraint of the database. An endpoint can trace to
+  the experiment of another user. When `mlflow gc` removes the experiment, the
+  endpoint is left with usage tracking and without one.
+- The server reads the `experiment_id` of an endpoint as a number and does not
+  hold it to the workspace of the endpoint: the id of an experiment of another
+  workspace is stored, seen on the oldest and the newest tested release. `00`,
+  ` 0` and `+0` are stored as `0`. What is no number is
+  `INVALID_PARAMETER_VALUE` on the newest release and `INTERNAL_ERROR` with
+  the status 500 on the two older ones.
+- A secret, a model definition and an endpoint are each created in one
+  transaction of the database, read in the source of the oldest and the
+  newest tested release: an error of the database is the end of a create that
+  stored nothing. Under the auth app the permission of the creator is a step
+  of its own after that.
+- The name of an endpoint is letters of ASCII, digits and `.`, `_`, `-`, in
+  any place, and is a part of the address the endpoint is called at.
+  PostgreSQL stores 255 characters, and for a tag a key of 250 and a value of
+  5000; one more is `BAD_REQUEST`. A name that is taken is not
+  `RESOURCE_ALREADY_EXISTS` but `BAD_REQUEST` with the words of the database,
+  on a create and on a rename. The server writes no tags of its own.
+- `GET gateway/endpoints/get` takes `name` in the place of the id on the
+  newest tested release only; the two older ones answer it as a request
+  without an id.
+- The models of an endpoint come back as `model_mappings`, on SQLite in the
+  order of the request and on PostgreSQL in another. A weight is kept as a
+  32-bit float. A weight of zero and a `fallback_order` of zero are stored as
+  what they are; a weight that a request does not name is 1. A
+  `fallback_order` or a `max_attempts` beyond 32 bits is dropped without a
+  word. One model definition can be there once for each
+  linkage type; twice for one is `BAD_REQUEST`. A model definition nothing
+  has is `RESOURCE_DOES_NOT_EXIST`, in other words on a create than on an
+  update.
+- An update of an endpoint changes what it is given. With `model_configs` it
+  replaces the models as a whole and resets the fallback configuration, which
+  then has to come with them; an empty list of models is no change. The
+  routing strategy, usage tracking and the experiment stay as they are when
+  the request leaves them out. A create stores a strategy the server does not
+  know as none, with a success. An update with such a routing strategy is a
+  success that keeps the one the endpoint had, and one with such a fallback
+  strategy leaves the endpoint without a fallback configuration. An endpoint
+  without a fallback configuration comes back without the key or with an
+  empty one.
+- A call of an endpoint, `POST /gateway/<name>/mlflow/invocations` under the
+  address of the server, goes to a primary model and then to the fallbacks,
+  the lowest `fallback_order` first, also when the endpoint has no fallback
+  configuration. `max_attempts` is how many fallbacks are tried: with 1, a
+  call whose primary model and first fallback fail is a 500. For the
+  provider `openai` the server posts to `<api_base>/chat/completions` with the
+  `api_key` of the secret as a Bearer token. An endpoint whose models are all
+  fallbacks is stored like any other, and every call of it is a 404, `has no
+  PRIMARY models configured`, without a call to a model.
+- The server keeps what an endpoint is called with for a minute, under the
+  name of the endpoint: the models, and the values of their secrets. After an
+  update of a secret the old value goes out until then, and an endpoint that
+  was renamed is answered under the name it had as well. One that was deleted
+  is a 404 at once, under every name.
+- From MLflow 3.17.0 on the `api_base` of a secret is checked against two
+  settings of the server, `MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES` (`https`)
+  and `MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS` (off). The test servers
+  take `http` and private addresses, for the receiver.
+- A budget policy has the id `bp-` and 32 hexadecimal digits, no name, and
+  nothing that is unique. Its amount is a 64-bit float, zero and negative
+  ones included; the duration is a unit and a positive number of 32 bits,
+  which an update takes together or not at all. An update changes what it is
+  given and answers an action, a scope or a unit of the amount that it does
+  not know with a success that changes nothing; a create answers one with
+  `INVALID_PARAMETER_VALUE`, and so do a create and an update with a unit of
+  the duration it does not know.
+- The scopes `GLOBAL` and `WORKSPACE` take no `target_value`, and a change to
+  one of them drops the one a policy had. The scope `ENDPOINT` is there from
+  MLflow 3.15.0 on, seen on 3.15.0 itself and not on 3.14.0, which also
+  ignores a `target_value`; it takes the id of an endpoint that exists. The
+  scope `USER` is there from 3.16.0 on, seen on 3.16.0 itself and not on
+  3.15.2, and only with the auth app; the name of the user is not checked,
+  and PostgreSQL stores 255 characters of it.
+- The delete of an endpoint leaves the policies that are for it. Such a policy
+  is read and listed as before and can be changed, but an update that names
+  the endpoint again, the same id included, is `RESOURCE_DOES_NOT_EXIST` with
+  `GatewayEndpoint not found`.
+- A policy with the amount zero and the action `REJECT` makes the server
+  answer every call of its endpoint with a 429, seen on the newest release;
+  what the server does once money was spent, and with the action `ALERT`,
+  was read in its source and not seen, because no test may call a provider
+  of models that costs anything.
 - The values are encrypted under a key derived from
   `MLFLOW_CRYPTO_KEK_PASSPHRASE`. Without the variable the server works, on
   the oldest and the newest tested release, with a passphrase that is built
@@ -647,6 +826,33 @@ The AI Gateway:
   definition that names the secret of somebody else is a 403 on both. Without
   a role in a workspace the newest release refuses such a user the create of a
   secret there, and the two older ones do not.
+- An endpoint is as a model definition under the auth app: a user who is not
+  an administrator creates endpoints and manages the ones it created, reads
+  those of others on a server without workspaces and gets a 403 for them, and
+  for one that does not exist, on a server with them. An endpoint over the
+  model definition of somebody else is a 403.
+- A budget policy is read and listed by every user, and created, changed and
+  deleted by an administrator alone: for every other user each of those is a
+  403 in plain text, on every tested release and on a server with workspaces
+  for a holder of a role too. A user without a role in a workspace gets a 403
+  for the list there on the newest release.
+
+Terraform and OpenTofu, with the objects of the gateway:
+
+- Both destroy a resource that left the configuration, or that is replaced,
+  before they update a resource that referred to it. A model definition that
+  is taken out of an endpoint and out of the configuration in one change is
+  therefore deleted while the endpoint routes to it, which the server
+  refuses. With `create_before_destroy` on the model definition the endpoint
+  is updated first, also when the line was added by an apply that changed
+  nothing else.
+- Both keep `create_before_destroy` in the state and read it from there for a
+  resource that left the configuration. A line that is written together with
+  the removal, or after the apply that failed, changes nothing: it has to be
+  applied while the resource is still in the configuration.
+- `create_before_destroy` goes on to what a resource depends on: from an
+  endpoint to its model definitions, and from a model definition to its
+  secret.
 
 Webhooks:
 
@@ -813,16 +1019,54 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
   the provider and the server writes down every request with its body
   (`target.Sent(t)`, `site.through`): that no update was sent, and that one
   carried no value. Neither shows that the server can call a model with the
-  value, which takes an endpoint and something in the place of the provider of
-  models.
+  value.
+- That the server calls a model with the value of the configuration is seen
+  at the receiver (`TestAccGatewaySecretResource_reachesTheModel`). The
+  secret names an address of the test's inbox as its `api_base`, the second
+  client calls the endpoint through the server (`InvokeGatewayEndpoint`), and
+  the receiver, which answers as a provider of models does, shows the one
+  call it got. Its credentials are compared there (`CalledWithKey`), as the
+  signature of a webhook is, and no value is in what a failure reports. The
+  endpoint gets another name with each step, because the server keeps what an
+  endpoint is called with for a minute under its name.
+- **No test makes a server call a real provider of models.** An endpoint is
+  called only when its secret names the receiver, and
+  `TestOnlyTheReceiverIsCalledAsAModel` holds every test that calls one to
+  that. Every other secret of a test may name what it likes: nothing calls
+  its endpoint. That is the text of a test, and a test learns where a call
+  went only after the server made it. So such a test names no provider but
+  those of `modelProviderHosts`, and every test server resolves the host of
+  each of them to itself (`extra_hosts` in `compose.yaml`), where nothing
+  listens: a secret that lost its address, or a release that does not read
+  it, fails the test and reaches nobody.
+- What somebody changed behind Terraform's back is looked for in the state
+  the plan is made from (`refreshed`), with the checks of a state
+  (`endpointIs`, `budgetIs`) and before the apply. The action of the plan does
+  not show it: one update undoes many changes, and an update that one
+  attribute asks for sends others along, which repairs what a Read missed.
+- The settings of the gateway that are a choice have their lists in
+  `TestAccGatewayEndpoints_choices`, which holds them to the docs and to the
+  server of the lane, and shows that the server does not take what the
+  provider refuses for a tested release.
 - The resources of the AI Gateway run in every place, the one of a member
-  included. An endpoint that a test needs is made by the second client
-  (`CreateGatewayEndpoint`), with usage tracking switched off, and the test
-  looks for the experiment that an endpoint would otherwise leave behind.
+  included, but the budget policy, which an administrator alone can manage:
+  its tests run in the places of `asAdministrator`, and one test shows what
+  any other user is told. Every endpoint of a test has usage tracking off or
+  an experiment of the test, and the tests look for the experiment that the
+  server would otherwise leave behind (`noExperimentOfTheServer`).
+- A budget policy has no name to find it by. A test gives each of its
+  policies an amount of its own (`randomAmount`) and finds them by that
+  (`policiesWith`), or by the endpoint they are for.
+- A scope that the release of a lane does not have is no reason to skip: a
+  full run fails on a skipped test. On such a lane the test shows that the
+  plan says so and that nothing was sent (`site.hasScope`).
+- What only the CLI decides, such as the order of a destroy and an update, is
+  tested with the CLI itself and not with the steps of the framework
+  (`TestAccGatewayEndpointResource_withEverything`), on both CLIs.
 - A server whose gateway is switched off is in no lane. Its answers were
   recorded from one that was started by hand (`gateway-disabled.json`,
-  `server-info-gateway-off.json`), and the unit tests of the client and of both
-  resources replay them.
+  `server-info-gateway-off.json`), and the unit tests of the client and of the
+  resources and data sources of the gateway replay them.
 - A server that the apply itself starts is `target.StartedLater(t)`: a
   proxy that answers 502 until the test says that the server is up.
 - What a test creates behind Terraform's back it puts out of the way again,
@@ -880,7 +1124,12 @@ middle of an operation, an id that was given away.
 2. Run the acceptance tests against it before changing anything:
    `make testacc MLFLOW_VERSION=<release>` fails in
    `TestAccLaneServersAreWhatTheyClaim` if the client no longer recognises
-   the server.
+   the server. One test of the suite has a server call a model, at the
+   receiver. Should the release not read the address of a gateway secret any
+   more, that call ends at the server itself (`extra_hosts` in
+   `compose.yaml`) and `TestAccGatewaySecretResource_reachesTheModel` fails:
+   find out where the release looks for the address before anything else, and
+   leave the entry where it is.
 3. Compare its answers with the recorded ones in
    `internal/client/testdata/` for anything the client reads: the three
    questions of `server.go`, the error bodies. Behaviour has changed in patch

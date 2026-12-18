@@ -1,0 +1,44 @@
+{
+  "endpoint": {
+    "endpoint_id": "e-26de4026fc9943249e5b5996aa37af82",
+    "name": "probe-endpoint-renamed",
+    "created_at": 1797597085920,
+    "last_updated_at": 1797597086366,
+    "model_mappings": [
+      {
+        "mapping_id": "m-2bff352853c140f8a094fe674af4a5ca",
+        "endpoint_id": "e-26de4026fc9943249e5b5996aa37af82",
+        "model_definition_id": "d-a57be3b6ab1e4c44a31c907d4dc63715",
+        "model_definition": {
+          "model_definition_id": "d-a57be3b6ab1e4c44a31c907d4dc63715",
+          "name": "probe-second",
+          "secret_id": "s-e08f3cc65889401587244c4d4d22bd78",
+          "secret_name": "probe-openai",
+          "provider": "openai",
+          "model_name": "probe-model-name",
+          "created_at": 1797597085899,
+          "last_updated_at": 1797597085899
+        },
+        "weight": 0.33333334,
+        "created_at": 1797597086366,
+        "linkage_type": "PRIMARY"
+      }
+    ],
+    "created_by": "",
+    "last_updated_by": "",
+    "tags": [
+      {
+        "key": "team",
+        "value": "ml"
+      },
+      {
+        "key": "empty",
+        "value": ""
+      }
+    ],
+    "routing_strategy": "REQUEST_BASED_TRAFFIC_SPLIT",
+    "fallback_config": {},
+    "experiment_id": "1",
+    "usage_tracking": true
+  }
+}

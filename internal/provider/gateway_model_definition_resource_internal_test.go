@@ -550,8 +550,9 @@ func TestGatewayModelDefinitionDelete(t *testing.T) {
 	inUse := func(t *testing.T) answer {
 		return refusedWith(t, http.StatusInternalServerError, "gateway-model-definition-in-use.json")
 	}
-	// The endpoint of gateway-endpoint-list.json uses this model definition.
-	const used = "d-fa8a4681a913415aba442ed50a241f26"
+	// Both endpoints of gateway-endpoint-list.json use this model definition,
+	// and each routes to it once: named once each, whatever the linkage type.
+	const used = "d-167d1d5548bb4dee8dcb56cc515c2f21"
 	usedState := definitionProbe(attributes{"id": used, "name": "probe-second"})
 	usedDelete := strings.Replace(definitionDeleteLine, probeDefinition, used, 1)
 	tests := []struct {
@@ -582,7 +583,8 @@ func TestGatewayModelDefinitionDelete(t *testing.T) {
 				"The model definition is still attached to an endpoint",
 				"HTTP 500 INVALID_STATE: Cannot delete model definition that is currently in use by endpoints. Detach it from all endpoints first.",
 				`Nothing was changed: the model definition "probe-second" (` + used + ") is as it was.",
-				`It is attached to: "probe-endpoint" (e-2fe2fc03c87b41769b27c258e5937b61).`,
+				`It is attached to: "probe-endpoint" (e-26de4026fc9943249e5b5996aa37af82), ` +
+					`"probe-minimal" (e-53dc981f5c0443e3bb66c0785fba3c3a).`,
 			},
 			wantAbsent: []string{"may have applied", "Whether the model definition is deleted"},
 		},

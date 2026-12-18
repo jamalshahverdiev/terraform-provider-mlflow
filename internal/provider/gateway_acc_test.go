@@ -276,6 +276,10 @@ func (c definitionIs) check(ctx context.Context, state *tfjson.State) error {
 func (s site) gatewayDestroyed(state *terraform.State) error {
 	checked := 0
 	for address, resource := range state.RootModule().Resources {
+		if strings.HasPrefix(address, "data.") {
+			// What a data source looked up was not the test's to destroy.
+			continue
+		}
 		attributes := resource.Primary.Attributes
 		server := s.in(attributes["workspace"])
 		var err error
@@ -284,6 +288,10 @@ func (s site) gatewayDestroyed(state *terraform.State) error {
 			_, err = server.GetGatewaySecret(context.Background(), attributes["id"])
 		case definitionType:
 			_, err = server.GetGatewayModelDefinition(context.Background(), attributes["id"])
+		case endpointType:
+			_, err = server.GetGatewayEndpoint(context.Background(), attributes["id"])
+		case budgetType:
+			_, err = server.GetBudgetPolicy(context.Background(), attributes["id"])
 		default:
 			continue
 		}

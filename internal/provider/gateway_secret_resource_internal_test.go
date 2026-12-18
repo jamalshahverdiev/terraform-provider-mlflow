@@ -38,7 +38,7 @@ const (
 	probeAccessKey = "an-access-key-nobody-may-see"
 	probeSecretKey = "a-secret-key-nobody-may-see"
 
-	gatewayOffByInfo = "AI Gateway secrets and model definitions: the AI Gateway must be switched on, which is the " +
+	gatewayOffByInfo = "AI Gateway secrets, model definitions and endpoints: the AI Gateway must be switched on, which is the " +
 		"setting MLFLOW_ENABLE_AI_GATEWAY of the server; this server reports it switched off"
 	gatewayOffByAnswer = "is switched off, which is the setting MLFLOW_ENABLE_AI_GATEWAY of the server."
 )
@@ -146,6 +146,7 @@ func TestGatewaySecretCreate(t *testing.T) {
 	tests := []struct {
 		name         string
 		workspaces   bool
+		auth         bool
 		gatewayOff   bool
 		storeType    string
 		config       attributes
@@ -372,9 +373,11 @@ func TestGatewaySecretCreate(t *testing.T) {
 			wantAbsent:   []string{"character varying", "psycopg", "encrypted_value"},
 		},
 		{
-			// The database refused a part of the request, and what was stored
-			// before that is there: named, without a word of the database.
-			name: "a value the database does not take, and a secret has the name: named, and not taken over", config: secretConfig(nil),
+			// With the basic-auth app the database can refuse the step after
+			// the secret was stored: what is there is named, without a word of
+			// the database, and not taken over.
+			name: "a value the database does not take, and a secret has the name: named, and not taken over", auth: true,
+			config: secretConfig(nil),
 			script: func(t *testing.T, server *scripted) {
 				server.on(secretCreateRoute, refusedWith(t, http.StatusBadRequest, "gateway-secret-name-too-long-postgres.json")).
 					on(secretListRoute, secretsListed("another", "probe-bedrock")).on(secretGetRoute, secretFound(t))
@@ -388,7 +391,23 @@ func TestGatewaySecretCreate(t *testing.T) {
 			wantAbsent: []string{"character varying", "psycopg", "encrypted_value", "BAD_REQUEST"},
 		},
 		{
-			name: "a value the database does not take, and the list fails", config: secretConfig(nil),
+			// Without the app the refusal is the end of a create that stored
+			// nothing: a secret of that name was there before.
+			name:   "the same on a server without the basic-auth app: the secret was there before",
+			config: secretConfig(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(secretCreateRoute, refusedWith(t, http.StatusBadRequest, "gateway-secret-name-too-long-postgres.json")).
+					on(secretListRoute, secretsListed("another", "probe-bedrock")).on(secretGetRoute, secretFound(t))
+			},
+			wantRequests: []string{secretCreateLine, secretList, heldSecretRead(1)},
+			wantErrors: []string{
+				"The gateway secret already exists", `A gateway secret named "probe-bedrock" already exists, with the id s-held1.`,
+				"terraform import mlflow_gateway_secret.<name> s-held1",
+			},
+			wantAbsent: []string{"not confirmed", "character varying", "psycopg", "encrypted_value", "BAD_REQUEST"},
+		},
+		{
+			name: "a value the database does not take, and the list fails", auth: true, config: secretConfig(nil),
 			script: func(t *testing.T, server *scripted) {
 				server.on(secretCreateRoute, refusedWith(t, http.StatusBadRequest, "gateway-secret-name-too-long-postgres.json")).
 					on(secretListRoute, badGateway)
@@ -480,7 +499,7 @@ func TestGatewaySecretCreate(t *testing.T) {
 		},
 		{
 			name: "a server on a file store", storeType: "FileStore", config: secretConfig(nil), script: func(*testing.T, *scripted) {},
-			wantErrors: []string{"AI Gateway secrets and model definitions: a database as the backend store is needed; this server reports FileStore"},
+			wantErrors: []string{"AI Gateway secrets, model definitions and endpoints: a database as the backend store is needed; this server reports FileStore"},
 		},
 		{
 			// What a validator could not see: a value that was not known to
@@ -497,7 +516,7 @@ func TestGatewaySecretCreate(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			server := &scripted{t: t, workspaces: tc.workspaces, gatewayOff: tc.gatewayOff, storeType: tc.storeType}
+			server := &scripted{t: t, workspaces: tc.workspaces, auth: tc.auth, gatewayOff: tc.gatewayOff, storeType: tc.storeType}
 			tc.script(t, server)
 			state, diagnostics := server.configured(nil).apply(gatewaySecretType, nil, tc.config)
 			wantDiagnostics(t, diagnostics, tc.wantErrors...)
@@ -1126,7 +1145,7 @@ func TestGatewayStopsAtAServerItCannotUse(t *testing.T) {
 			t.Run(typeName+": "+name+", a server on a file store", func(t *testing.T) {
 				server := &scripted{t: t, storeType: "FileStore"}
 				wantDiagnostics(t, operation(server.configured(nil)),
-					"AI Gateway secrets and model definitions: a database as the backend store is needed")
+					"AI Gateway secrets, model definitions and endpoints: a database as the backend store is needed")
 				wantRequests(t, server)
 			})
 			t.Run(typeName+": "+name+", a gateway that is switched off", func(t *testing.T) {

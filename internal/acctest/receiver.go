@@ -100,3 +100,22 @@ func (d Delivery) SignedWith(secret string) bool {
 	want := "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil))
 	return hmac.Equal([]byte(want), []byte(d.Headers[headerSignature]))
 }
+
+// At returns the inbox for a path under this one. A server that is given
+// the address of an inbox as the base of an API calls paths under it: the
+// AI Gateway sends a chat to <base>/chat/completions.
+func (in Inbox) At(path string) Inbox {
+	return Inbox{URL: in.URL + path, outside: in.outside + path}
+}
+
+// headerAuthorization is where a call to a provider of models in the manner
+// of OpenAI carries its key.
+const headerAuthorization = "authorization"
+
+// CalledWithKey reports whether the call carried a key as its credentials,
+// as the AI Gateway sends the value of a gateway secret to the model. It
+// compares and returns nothing of what the call carried, so that no key
+// gets into the output of a test.
+func (d Delivery) CalledWithKey(key string) bool {
+	return hmac.Equal([]byte("Bearer "+key), []byte(d.Headers[headerAuthorization]))
+}

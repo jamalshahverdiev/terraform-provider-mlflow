@@ -47,6 +47,7 @@ type composeFile struct {
 		Profiles    []string          `yaml:"profiles"`
 		Ports       []string          `yaml:"ports"`
 		Volumes     []string          `yaml:"volumes"`
+		ExtraHosts  []string          `yaml:"extra_hosts"`
 		Image       string            `yaml:"image"`
 		DependsOn   map[string]struct {
 			Condition string `yaml:"condition"`
@@ -291,8 +292,9 @@ func TestTestServersAreReachedAsTheyAreStarted(t *testing.T) {
 var receiverPort = regexp.MustCompile(`(?m)^PORT = (\d+)$`)
 
 // TestReceiverIsWhereTheServersAndTheTestsLookForIt: the receiver of the
-// webhooks has two addresses, one for the test servers and one for the
-// tests, and four files that each know a part of them: the receiver, the
+// webhooks, and of the calls of the AI Gateway to a model, has two
+// addresses, one for the test servers and one for the tests, and four files
+// that each know a part of them: the receiver, the
 // compose file, internal/acctest and hack/testacc.sh. It is no server of a
 // lane, so every server has to start it, whichever of them a run has. And
 // it runs the image of the servers, so that a run pulls nothing for it.
@@ -349,5 +351,34 @@ func TestReceiverIsWhereTheServersAndTheTestsLookForIt(t *testing.T) {
 		if private := service.Environment["MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS"]; private != "true" {
 			t.Errorf("the server %q has MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS=%q, want true", server, private)
 		}
+		// And the same for a gateway secret, whose address a release that
+		// checks it holds to https and to the public networks: the receiver
+		// stands in for a provider of models, and a test that lets a server
+		// call a model would otherwise have to name a real one.
+		if schemes := service.Environment["MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES"]; !slices.Equal(strings.Split(schemes, ","), []string{"http", "https"}) {
+			t.Errorf("the server %q takes the address of a gateway secret under the schemes %q, want http and https", server, schemes)
+		}
+		if private := service.Environment["MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS"]; private != "true" {
+			t.Errorf("the server %q has MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS=%q, want true", server, private)
+		}
+		// A test learns where a call of a model went only after the server
+		// made it. So the address a server would fall back on, for a
+		// provider whose endpoints the tests call, is the server itself: a
+		// release that did not read the address of the secret would fail
+		// the test there, and reach nobody.
+		for provider, host := range modelProviderHosts {
+			if want := host + ":127.0.0.1"; !slices.Contains(service.ExtraHosts, want) {
+				t.Errorf("the server %q has the extra_hosts %v, want %q among them: a call to the provider %q that "+
+					"missed the receiver would go to the provider itself", server, service.ExtraHosts, want, provider)
+			}
+		}
 	}
 }
+
+// modelProviderHosts names, for each provider of models whose endpoints a
+// test may have a server call, the host MLflow calls when the secret of the
+// endpoint names no address of its own.
+// TestOnlyTheReceiverIsCalledAsAModel holds the tests to these providers,
+// and TestReceiverIsWhereTheServersAndTheTestsLookForIt the servers to
+// hosts that lead nowhere.
+var modelProviderHosts = map[string]string{"openai": "api.openai.com"}

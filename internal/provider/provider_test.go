@@ -155,6 +155,8 @@ func TestEverySchema(t *testing.T) {
 		"data source mlflow_server", "data source mlflow_experiment", "resource mlflow_experiment",
 		"data source mlflow_registered_model", "resource mlflow_registered_model", "resource mlflow_registered_model_alias",
 		"resource mlflow_webhook", "resource mlflow_gateway_secret", "resource mlflow_gateway_model_definition",
+		"resource mlflow_gateway_endpoint", "resource mlflow_gateway_budget_policy", "data source mlflow_gateway_endpoint",
+		"data source mlflow_gateway_model_definition", "data source mlflow_gateway_secret",
 	} {
 		if !names[registered] {
 			t.Errorf("the %s is not registered", registered)
@@ -199,6 +201,10 @@ func (p *protocol) object(schema *tfprotov6.Schema, values map[string]any) *tfpr
 		if !ok {
 			p.t.Fatalf("the schema has no attribute %q", name)
 		}
+		if holdsObjects(attributeType) {
+			attributes[name] = nestedValue(p.t, attributeType, value)
+			continue
+		}
 		switch typed := value.(type) {
 		case unknown:
 			attributes[name] = tftypes.NewValue(attributeType, tftypes.UnknownValue)
@@ -237,6 +243,61 @@ func (p *protocol) object(schema *tfprotov6.Schema, values map[string]any) *tfpr
 		p.t.Fatal(err)
 	}
 	return &encoded
+}
+
+// holdsObjects reports whether an attribute is an object or a list of
+// objects.
+func holdsObjects(attributeType tftypes.Type) bool {
+	if list, isList := attributeType.(tftypes.List); isList {
+		return list.ElementType.Is(tftypes.Object{})
+	}
+	return attributeType.Is(tftypes.Object{})
+}
+
+// nestedValue encodes an object, written as a map[string]any, or a list of
+// objects, written as a []map[string]any. An attribute that a map leaves
+// out is null. Anywhere in it nil stands for null and unknown{} for a
+// value that is not known yet; a number is an int64 or a float64.
+func nestedValue(t *testing.T, valueType tftypes.Type, value any) tftypes.Value {
+	t.Helper()
+	switch typed := value.(type) {
+	case nil:
+		return tftypes.NewValue(valueType, nil)
+	case unknown:
+		return tftypes.NewValue(valueType, tftypes.UnknownValue)
+	case map[string]any:
+		object, isObject := valueType.(tftypes.Object)
+		if !isObject {
+			t.Fatalf("%v is written as an object, and the schema has %s", value, valueType)
+		}
+		members := map[string]tftypes.Value{}
+		for name, memberType := range object.AttributeTypes {
+			members[name] = nestedValue(t, memberType, typed[name])
+		}
+		for name := range typed {
+			if _, known := object.AttributeTypes[name]; !known {
+				t.Fatalf("the schema has no nested attribute %q", name)
+			}
+		}
+		return tftypes.NewValue(valueType, members)
+	case []map[string]any:
+		list, isList := valueType.(tftypes.List)
+		if !isList {
+			t.Fatalf("%v is written as a list, and the schema has %s", value, valueType)
+		}
+		elements := make([]tftypes.Value, len(typed))
+		for i, element := range typed {
+			// A nil map is a null element, not an object without members.
+			if element == nil {
+				elements[i] = tftypes.NewValue(list.ElementType, nil)
+				continue
+			}
+			elements[i] = nestedValue(t, list.ElementType, element)
+		}
+		return tftypes.NewValue(valueType, elements)
+	default:
+		return tftypes.NewValue(valueType, value)
+	}
 }
 
 func (p *protocol) validate(values map[string]any) []*tfprotov6.Diagnostic {

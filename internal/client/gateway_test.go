@@ -15,7 +15,6 @@ const (
 	gatewayRoute         = " /api/3.0/mlflow/gateway/"
 	probeSecret          = "s-5c91f4aca74c46a2aa4b3941065e8262"
 	probeModelDefinition = "d-31d3bfcc91c94976a106546c48f9ef35"
-	probeEndpoint        = "e-2fe2fc03c87b41769b27c258e5937b61"
 )
 
 // probeSecretSettings are the settings gateway-secret-create.json was
@@ -48,7 +47,7 @@ func probeModelDefinitionSettings() GatewayModelDefinitionSettings {
 
 func gatewayCalls(t *testing.T) []apiCall {
 	t.Helper()
-	secrets, definitions, endpoints := gatewayRoute+"secrets/", gatewayRoute+"model-definitions/", gatewayRoute+"endpoints/"
+	secrets, definitions := gatewayRoute+"secrets/", gatewayRoute+"model-definitions/"
 	empty := testdata(t, "empty.json")
 	secret, definition := testdata(t, "gateway-secret-create.json"), testdata(t, "gateway-model-definition-create.json")
 	updateSecret := func(change GatewaySecretChange) func(context.Context, *Client) error {
@@ -184,33 +183,6 @@ func gatewayCalls(t *testing.T) []apiCall {
 				return err
 			},
 			wantQuery: "secret_id=" + probeSecret, success: testdata(t, "gateway-model-definition-list.json"), repeated: true,
-		},
-		{
-			// With the linkage type, and with usage tracking switched off: see
-			// CreateGatewayEndpoint for what the server does without either.
-			name: "CreateGatewayEndpoint", route: "POST" + endpoints + "create",
-			invoke: func(ctx context.Context, c *Client) error {
-				_, err := c.CreateGatewayEndpoint(ctx, "probe-endpoint", probeModelDefinition)
-				return err
-			},
-			wantBody: `{"name":"probe-endpoint","model_configs":[{"model_definition_id":"` + probeModelDefinition +
-				`","linkage_type":"PRIMARY"}],"usage_tracking":false}`,
-			success: testdata(t, "gateway-endpoint-create.json"),
-		},
-		{
-			name: "ListGatewayEndpoints", route: "GET" + endpoints + "list",
-			invoke: func(ctx context.Context, c *Client) error {
-				_, err := c.ListGatewayEndpoints(ctx)
-				return err
-			},
-			success: testdata(t, "gateway-endpoint-list.json"), repeated: true,
-		},
-		{
-			name: "DeleteGatewayEndpoint", route: "DELETE" + endpoints + "delete",
-			invoke: func(ctx context.Context, c *Client) error {
-				return c.DeleteGatewayEndpoint(ctx, probeEndpoint)
-			},
-			wantBody: `{"endpoint_id":"` + probeEndpoint + `"}`, success: empty, repeated: true,
 		},
 	}
 }
@@ -568,68 +540,4 @@ func TestGatewayLists(t *testing.T) {
 			t.Errorf("ListGatewayModelDefinitions() of a secret nothing uses = %+v, %v", none, err)
 		}
 	})
-	t.Run("endpoints", func(t *testing.T) {
-		t.Parallel()
-		got, err := serve(t, "endpoints/list", testdata(t, "gateway-endpoint-list.json")).ListGatewayEndpoints(t.Context())
-		if err != nil || len(got) != 1 {
-			t.Fatalf("ListGatewayEndpoints() = %+v, %v; want one endpoint", got, err)
-		}
-		const used = "d-fa8a4681a913415aba442ed50a241f26"
-		if got[0].ID != probeEndpoint || got[0].Name != "probe-endpoint" || !got[0].Uses(used) || got[0].Uses(probeModelDefinition) {
-			t.Errorf("ListGatewayEndpoints() = %+v, want the endpoint that uses %s and no other model definition", got, used)
-		}
-		if got, err := serve(t, "endpoints/list", empty).ListGatewayEndpoints(t.Context()); err != nil || len(got) != 0 {
-			t.Errorf("ListGatewayEndpoints() of a server without endpoints = %+v, %v", got, err)
-		}
-	})
-}
-
-func TestCreateGatewayEndpoint(t *testing.T) {
-	t.Parallel()
-	const route = "POST" + gatewayRoute + "endpoints/create"
-	tests := []struct {
-		name    string
-		answer  reply
-		wantErr string
-		is      func(error) bool
-	}{
-		{name: "created", answer: reply{status: 200, body: testdata(t, "gateway-endpoint-create.json")}},
-		{name: "no endpoint", answer: reply{status: 200, body: "{}"}, wantErr: `the answer has no "endpoint" with an id`, is: IsAmbiguousWrite},
-		{
-			name:    "the model definition does not exist",
-			answer:  reply{status: 404, body: testdata(t, "gateway-model-definition-not-found.json")},
-			wantErr: "RESOURCE_DOES_NOT_EXIST", is: IsNotFound,
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			routes := plainServer(t)
-			routes[route] = tc.answer
-			c, _ := newTestClient(t, newFake(t, routes).URL)
-			got, err := c.CreateGatewayEndpoint(t.Context(), "probe-endpoint", "d-fa8a4681a913415aba442ed50a241f26")
-			if tc.wantErr == "" {
-				if err != nil || got.ID != probeEndpoint || got.Name != "probe-endpoint" ||
-					!got.Uses("d-fa8a4681a913415aba442ed50a241f26") {
-					t.Errorf("CreateGatewayEndpoint() = %+v, %v", got, err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !tc.is(err) {
-				t.Errorf("CreateGatewayEndpoint() = %+v, %v; want an error with %q", got, err, tc.wantErr)
-			}
-		})
-	}
-}
-
-// An endpoint that is gone is "not found" to the delete, as for every other
-// object.
-func TestDeleteGatewayEndpointNotFound(t *testing.T) {
-	t.Parallel()
-	routes := plainServer(t)
-	routes["DELETE"+gatewayRoute+"endpoints/delete"] = reply{status: 404, body: testdata(t, "gateway-endpoint-not-found.json")}
-	c, _ := newTestClient(t, newFake(t, routes).URL)
-	if err := c.DeleteGatewayEndpoint(t.Context(), probeEndpoint); !IsNotFound(err) {
-		t.Errorf("DeleteGatewayEndpoint() = %v, want the error for an endpoint that does not exist", err)
-	}
 }

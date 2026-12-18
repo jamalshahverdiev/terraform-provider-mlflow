@@ -451,10 +451,12 @@ func TestAccGatewaySecretResource_refused(t *testing.T) {
 			wantError: "The value must not have an api_base that is empty or has white space around it",
 		},
 		{
+			// The test servers take http besides https, for the receiver
+			// that stands in for a provider of models.
 			name: "an address the server does not call", value: value,
-			lines: []string{written("auth_config", map[string]string{"api_base": "http://example.com/v1"})},
+			lines: []string{written("auth_config", map[string]string{"api_base": "ftp://example.com/v1"})},
 			wantError: map[bool]string{
-				true: "INVALID_PARAMETER_VALUE: Invalid Gateway secret api_base scheme: 'http'. Allowed schemes are: 'https'.",
+				true: "INVALID_PARAMETER_VALUE: Invalid Gateway secret api_base scheme: 'ftp'. Allowed schemes are: 'http', 'https'.",
 			}[checksAddress],
 		},
 	}

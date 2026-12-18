@@ -10,8 +10,9 @@
 #   authws-pg  as authws without the prefix, on PostgreSQL (profile "pg")
 #
 # Next to them runs the receiver, to which the servers deliver webhooks and
-# from which the tests read what arrived (receiver.py). It starts with any of
-# the servers.
+# the calls of the AI Gateway to a model, and from which the tests read what
+# arrived (receiver.py). It starts with any of the servers. No server reaches
+# the provider of models that the tests name: its host is the server itself.
 #
 # auth and authws keep a password they have checked for a minute
 # (basic_auth.ini). authws-pg checks every request, as MLflow does by default
@@ -30,6 +31,13 @@ x-mlflow: &mlflow
   depends_on: &with-receiver
     receiver:
       condition: service_started
+  # Where a server looks for a provider of models when a gateway secret gives
+  # no address. A test that has a server call a model gives the secret the
+  # receiver for its address. Should a release ever not read that address,
+  # the call ends at the server itself, where nothing listens on that port,
+  # and the test fails without a request to the provider.
+  extra_hosts:
+    - "api.openai.com:127.0.0.1"
   tmpfs:
     - /data
   healthcheck:
@@ -44,6 +52,11 @@ x-environment: &environment
   # network. MLflow allows neither by default.
   MLFLOW_WEBHOOK_ALLOWED_SCHEMES: "http,https"
   MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS: "true"
+  # The same for the address a gateway secret gives its provider of models:
+  # a test points one at the receiver and has the server call it there. The
+  # releases before 3.17.0 check no such address and read neither variable.
+  MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES: "http,https"
+  MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS: "true"
   # The job runner starts eight consumer processes of about 250 MB each.
   # Nothing the provider manages needs it.
   MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"

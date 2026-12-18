@@ -8,7 +8,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	dataschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/capability"
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/client"
@@ -25,6 +30,8 @@ const (
 var (
 	gatewaySecretID          = regexp.MustCompile(`^s-[0-9a-f]{32}$`)
 	gatewayModelDefinitionID = regexp.MustCompile(`^d-[0-9a-f]{32}$`)
+	gatewayEndpointID        = regexp.MustCompile(`^e-[0-9a-f]{32}$`)
+	budgetPolicyID           = regexp.MustCompile(`^bp-[0-9a-f]{32}$`)
 )
 
 // gatewayFailure turns the error of a call about an object of the gateway
@@ -69,6 +76,14 @@ type holderLookup struct {
 // stored. For each the holder of the name is looked up, and read, before
 // anything is said. Nothing a server said about the name is repeated, and
 // nothing is taken over.
+//
+// What an error of the database leaves open depends on the server. MLflow
+// creates an object of the gateway in one transaction, so on a server
+// without the basic-auth app the refusal is the end of it: nothing of the
+// request was stored, and a holder of the name was there before. That is
+// how such a server says that the name of an endpoint is taken. With the
+// app a create has a second step, the permission of the creator, whose
+// refusal comes after the object was stored.
 func nameConflict(
 	ctx context.Context, scoped *client.Client, info capability.ServerInfo, what kind, name string, cause error,
 	origin workspaceOrigin, lookup holderLookup,
@@ -78,6 +93,7 @@ func nameConflict(
 	if !taken && !ambiguous && !refused {
 		return nil
 	}
+	storedNothing := refused && !info.AuthEnabled
 	holder, err := lookup.find(ctx)
 	readable := true
 	if err == nil && holder != "" {
@@ -91,17 +107,21 @@ func nameConflict(
 	}
 	switch {
 	case err != nil && taken:
-		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("The server answered that a %s named %q already exists. "+
+		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("The server answered that %s named %q already exists. "+
 			"The provider then looked for it, to say how to import it, and that failed: %s",
-			what.noun, name, gatewayFailure(scoped, what, err, origin)))
+			what.keeper, name, gatewayFailure(scoped, what, err, origin)))
+	case err != nil && storedNothing:
+		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("The database of the MLflow server refused the request. "+
+			"The provider then looked for %s named %q, to see whether the name is taken, and that failed: %s",
+			what.keeper, name, gatewayFailure(scoped, what, err, origin)))
 	case err != nil && refused:
 		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("The database of the MLflow server refused a part of the "+
-			"request. The provider then looked for a %s named %q, which the server may have stored all the same, and "+
-			"that failed: %s", what.noun, name, gatewayFailure(scoped, what, err, origin)))
+			"request. The provider then looked for %s named %q, which the server may have stored all the same, and "+
+			"that failed: %s", what.keeper, name, gatewayFailure(scoped, what, err, origin)))
 	case err != nil:
-		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("%s\n\nThe provider then looked for a %s named %q, to "+
+		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("%s\n\nThe provider then looked for %s named %q, to "+
 			"see whether the request was applied, and that failed too: %s",
-			sentence(what.explain(cause, origin)), what.noun, name, gatewayFailure(scoped, what, err, origin)))
+			sentence(what.explain(cause, origin)), what.keeper, name, gatewayFailure(scoped, what, err, origin)))
 	case holder == "" && ambiguous:
 		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("%s\n\nThe server holds no %s named %q%s, so the request "+
 			"was not applied. Apply again.",
@@ -109,37 +129,38 @@ func nameConflict(
 	case holder == "" && refused:
 		return diag.NewErrorDiagnostic(summary, gatewayFailure(scoped, what, cause, origin))
 	case holder == "":
-		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("The server answered that a %s named %q already exists, "+
+		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("The server answered that %s named %q already exists, "+
 			"and holds none of that name when it is asked for it: it may have been removed in between. Apply again.",
-			what.noun, name))
+			what.keeper, name))
 	}
 	command := what.importCommand(importIDIn(info, workspaceOf(scoped, info), holder))
-	if ambiguous || refused {
+	if ambiguous || (refused && !storedNothing) {
 		said := sentence(what.explain(cause, origin))
 		if refused {
 			// Without the words of the database.
 			said = "The database of the MLflow server refused a part of the request."
 		}
-		const unconfirmed = "%s\n\nThe server now holds a %s named %q, with the id %s. The provider cannot tell " +
+		const unconfirmed = "%s\n\nThe server now holds %s named %q, with the id %s. The provider cannot tell " +
 			"whether this request created it or it was there before, and takes over nothing on a guess. "
 		if !readable {
 			return diag.NewErrorDiagnostic("The creation of the "+what.noun+" was not confirmed", fmt.Sprintf(
 				unconfirmed+"%s An administrator of the server can tell whose it is, and remove it or grant access to it.",
-				said, what.noun, name, holder, unreadableHolder))
+				said, what.keeper, name, holder, unreadableHolder))
 		}
 		return diag.NewErrorDiagnostic("The creation of the "+what.noun+" was not confirmed", fmt.Sprintf(
 			unconfirmed+"If it is the one this run asked for, import it:\n\n  %s\n\n%s",
-			said, what.noun, name, holder, command, importCommandNote))
+			said, what.keeper, name, holder, command, importCommandNote))
 	}
+	// With the article of the kind, which is not the same for all of them.
+	exists := fmt.Sprintf("%s named %q already exists%s, with the id %s. The provider does not take over %s it did "+
+		"not create.", strings.ToUpper(what.keeper[:1])+what.keeper[1:], name, inTheWorkspace(scoped, info), holder,
+		what.keeper)
 	if !readable {
-		return diag.NewErrorDiagnostic("The "+what.noun+" already exists", fmt.Sprintf(
-			"A %s named %q already exists%s, with the id %s. The provider does not take over a %s it did not create. "+
-				"%s Choose another name.", what.noun, name, inTheWorkspace(scoped, info), holder, what.noun, unreadableHolder))
+		return diag.NewErrorDiagnostic("The "+what.noun+" already exists",
+			fmt.Sprintf("%s %s Choose another name.", exists, unreadableHolder))
 	}
 	return diag.NewErrorDiagnostic("The "+what.noun+" already exists", fmt.Sprintf(
-		"A %s named %q already exists%s, with the id %s. The provider does not take over a %s it did not create. To "+
-			"manage it here, import it:\n\n  %s\n\n%s Otherwise choose another name.",
-		what.noun, name, inTheWorkspace(scoped, info), holder, what.noun, command, importCommandNote))
+		"%s To manage it here, import it:\n\n  %s\n\n%s Otherwise choose another name.", exists, command, importCommandNote))
 }
 
 // unreadableHolder says why an error about a name that is held gives no
@@ -209,6 +230,31 @@ func modelDefinitionNamed(scoped *client.Client, name string) func(ctx context.C
 	}
 }
 
+// endpointHolder is secretHolder for an endpoint.
+func endpointHolder(scoped *client.Client, name string) holderLookup {
+	return holderLookup{find: endpointNamed(scoped, name), read: func(ctx context.Context, id string) error {
+		_, err := scoped.GetGatewayEndpoint(ctx, id)
+		return err
+	}}
+}
+
+// endpointNamed is secretNamed for an endpoint. The newest tested release
+// reads an endpoint by its name too, and the two older ones answer that
+// request as one without an id, so the list it is on all of them.
+func endpointNamed(scoped *client.Client, name string) func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		endpoints, err := scoped.ListGatewayEndpoints(ctx)
+		if err != nil {
+			return "", err
+		}
+		index := slices.IndexFunc(endpoints, func(endpoint client.GatewayEndpoint) bool { return endpoint.Name == name })
+		if index < 0 {
+			return "", nil
+		}
+		return endpoints[index].ID, nil
+	}
+}
+
 // quoted renders objects of the gateway for a sentence, each with its name
 // in quotes and its id.
 func quoted[T any](objects []T, describe func(T) (name, id string)) string {
@@ -245,4 +291,97 @@ func withoutValues(text string, value map[string]string) string {
 		pairs = append(pairs, element, "(a value of the secret)")
 	}
 	return strings.NewReplacer(pairs...).Replace(text)
+}
+
+// dataWorkspaceAttribute is the workspace of a data source of the gateway:
+// where to look, and after the lookup where the object was found.
+func dataWorkspaceAttribute() dataschema.StringAttribute {
+	return dataschema.StringAttribute{
+		Optional: true,
+		Computed: true,
+		MarkdownDescription: "Workspace to look in, on a server that runs with workspaces. Unset, it is the " +
+			"workspace of the provider configuration, or the server's `default` workspace. Setting a name other " +
+			"than `default` for a server without workspaces is an error; there it shows `default`.",
+		Validators: []validator.String{stringvalidator.LengthAtLeast(1)},
+	}
+}
+
+// gatewayPlace is where a data source of the gateway looks: the server,
+// and the client for the workspace the data source names.
+type gatewayPlace struct {
+	mlflow, scoped *client.Client
+	info           capability.ServerInfo
+	origin         workspaceOrigin
+}
+
+// gatewayPlaceOf settles the workspace of a data source of the gateway, on
+// a server that has said what it is. It reports whether the lookup can go
+// on.
+func gatewayPlaceOf(
+	mlflow *client.Client, info capability.ServerInfo, workspace types.String, diags *diag.Diagnostics,
+) (gatewayPlace, bool) {
+	if !info.WorkspacesEnabled {
+		if detail, refused := withoutWorkspaces(workspace, mlflow); refused {
+			diags.AddAttributeError(path.Root(attrWorkspace), withoutWorkspacesSummary, detail)
+			return gatewayPlace{}, false
+		}
+	}
+	return gatewayPlace{
+		mlflow: mlflow, scoped: inWorkspace(mlflow, info, workspace), info: info,
+		origin: namedOrProvider(workspace, workspaceOfDataSource),
+	}, true
+}
+
+// lookUp reads an object of the gateway for a data source: by its id, or by
+// its name, which is a search of the list and then a read by the id it
+// found. The second step is not for the content, which the list has too.
+// Under the basic-auth app on a server with workspaces the lists of the
+// gateway show a user what it may not read, and a data source does not hand
+// out what the server refuses: the error then names the object and its id,
+// and does not call it missing.
+func lookUp[T any](
+	ctx context.Context, place gatewayPlace, what kind, id, name types.String,
+	find func(ctx context.Context) (string, error), read func(ctx context.Context, id string) (T, error),
+) (T, diag.Diagnostic) {
+	var none T
+	missing := func(sought string) diag.Diagnostic {
+		return diag.NewErrorDiagnostic("No such "+what.noun, fmt.Sprintf("The MLflow server at %s has no %s %s%s.",
+			place.mlflow.TrackingURI(), what.noun, sought, inTheWorkspace(place.scoped, place.info)))
+	}
+	unreadable := func(err error) diag.Diagnostic {
+		return diag.NewErrorDiagnostic("Cannot read the "+what.noun, gatewayFailure(place.scoped, what, err, place.origin))
+	}
+	if !isSet(name) {
+		object, err := read(ctx, id.ValueString())
+		switch {
+		case client.IsNotFound(err):
+			return none, missing(fmt.Sprintf("with the id %q", id.ValueString()))
+		case err != nil:
+			return none, unreadable(err)
+		}
+		return object, nil
+	}
+	sought := fmt.Sprintf("named %q", name.ValueString())
+	found, err := find(ctx)
+	switch {
+	case err != nil:
+		return none, diag.NewErrorDiagnostic("Cannot list the "+what.keepers,
+			gatewayFailure(place.scoped, what, err, place.origin))
+	case found == "":
+		return none, missing(sought)
+	}
+	object, err := read(ctx, found)
+	switch {
+	case client.IsNotFound(err):
+		// Removed since the list was made.
+		return none, missing(sought)
+	case client.IsPermissionDenied(err):
+		return none, diag.NewErrorDiagnostic("The "+what.noun+" cannot be read", fmt.Sprintf("The server lists %s %s%s, "+
+			"with the id %s, and refuses the provider's user to read it, as MLflow's basic-auth app does on a server "+
+			"with workspaces for what another user created. An administrator can grant access to it.",
+			what.keeper, sought, inTheWorkspace(place.scoped, place.info), found))
+	case err != nil:
+		return none, unreadable(err)
+	}
+	return object, nil
 }

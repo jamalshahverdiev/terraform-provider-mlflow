@@ -1,0 +1,17 @@
+{
+  "budget_policy": {
+    "budget_policy_id": "bp-486a4645c7614ea7a1f3c35ead874a96",
+    "budget_unit": "USD",
+    "budget_amount": 250.0,
+    "duration": {
+      "unit": "WEEKS",
+      "value": 2
+    },
+    "target_scope": "WORKSPACE",
+    "budget_action": "REJECT",
+    "created_by": "",
+    "created_at": 1797597086388,
+    "last_updated_by": "",
+    "last_updated_at": 1797597086426
+  }
+}

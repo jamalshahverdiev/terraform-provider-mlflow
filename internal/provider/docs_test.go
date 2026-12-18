@@ -1,6 +1,7 @@
 package provider_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/acctest"
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/capability"
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/client"
 )
 
@@ -192,6 +194,56 @@ func TestAccDocs_index(t *testing.T) {
 	}
 }
 
+// TestAccDocs_aiGateway: the one configuration of the guide to the AI
+// Gateway, applied as it is printed. It has a policy for an endpoint, which
+// the oldest tested release does not have: on its lane the plan says what
+// the guide says. No model is called: the secret of the guide is for a real
+// provider of models.
+func TestAccDocs_aiGateway(t *testing.T) {
+	target := acctest.Use(t, acctest.Plain)
+	s := place{server: acctest.Plain}.open(t, target)
+	const page = "docs/guides/ai-gateway.md"
+	cli := acctest.NewCLI(t, blockWith(t, page, "terraform", `resource "mlflow_gateway_endpoint" "chat"`)).
+		With(append(environmentOf(target), "TF_VAR_openai_api_key=an-api-key-of-the-guide")...)
+	if has, refusal := s.hasScope(capability.GatewayBudgetEndpointScope); !has {
+		prints(t, cli.Fails(t, "apply", "-no-color", "-auto-approve"), "The server does not have this target scope", refusal)
+		if left := s.endpointsNamed(t, "chat"); len(left) > 0 {
+			t.Errorf("the plan was refused, and the server holds the endpoint %+v", left)
+		}
+		return
+	}
+
+	prints(t, cli.Run(t, "apply", "-no-color", "-auto-approve"), "Resources: 6 added, 0 changed, 0 destroyed.")
+	plansNothing(t, cli)
+	endpoint := s.theEndpoint(t, "chat")
+	usage, err := s.server().GetExperimentByName(t.Context(), "chat-usage")
+	do(t, "read the experiment of the guide", err)
+	if len(endpoint.Models) != 3 || !endpoint.Uses(s.theDefinition(t, "gpt-4o-mini").ID) || !endpoint.Uses(s.theDefinition(t, "gpt-4o").ID) ||
+		!endpoint.UsageTracking || endpoint.ExperimentID != usage.ID || endpoint.Fallback.Strategy != client.GatewaySequential {
+		t.Errorf("the server has the endpoint %+v, want the one of the guide, with its calls traced to the experiment %s", endpoint, usage.ID)
+	}
+	// The amount of the guide is no name: the policy is known by the
+	// endpoint it is for, whose id no other policy of the server has.
+	ofTheGuide := func() []client.BudgetPolicy {
+		t.Helper()
+		return slices.DeleteFunc(s.policiesWith(t, "50"), func(policy client.BudgetPolicy) bool {
+			return policy.TargetValue != endpoint.ID
+		})
+	}
+	if policies := ofTheGuide(); len(policies) != 1 || policies[0].Action != client.BudgetReject {
+		t.Errorf("the server has the budget policies %+v, want the one of the guide for the endpoint %s", policies, endpoint.ID)
+	}
+	// What the guide says the provider keeps the server from making.
+	if _, err := s.server().GetExperimentByName(t.Context(), "gateway/chat"); !client.IsNotFound(err) {
+		t.Errorf("the server made an experiment of its own for the endpoint, or could not say: %v", err)
+	}
+	prints(t, cli.Run(t, "destroy", "-no-color", "-auto-approve"), "Resources: 6 destroyed.")
+	if left := len(s.endpointsNamed(t, "chat")) + len(s.definitionsNamed(t, "gpt-4o")) + len(s.secretsNamed(t, "openai")) +
+		len(ofTheGuide()); left > 0 {
+		t.Errorf("the destroy left %d objects of the gateway on the server", left)
+	}
+}
+
 const importingGuide = "docs/guides/importing.md"
 
 // TestAccDocs_importing follows the guide: import blocks, the generated
@@ -212,7 +264,19 @@ func TestAccDocs_importing(t *testing.T) {
 	definition := s.createDefinition(t, s.server(), client.GatewayModelDefinitionSettings{
 		Name: "gpt-4o-mini", SecretID: secret.ID, Provider: "openai", ModelName: "gpt-4o-mini",
 	})
+	endpoint := s.createEndpoint(t, s.server(), "chat", definition.ID)
+	policy, err := s.server().CreateBudgetPolicy(t.Context(), client.BudgetPolicySettings{
+		Unit: client.BudgetUSD, Amount: 1000, Duration: client.BudgetDuration{Unit: "MONTHS", Value: 1},
+		TargetScope: client.BudgetGlobal, Action: client.BudgetAlert,
+	})
+	do(t, "create the budget policy", err)
+	t.Cleanup(func() {
+		if err := s.server().DeleteBudgetPolicy(context.WithoutCancel(t.Context()), policy.ID); err != nil && !client.IsNotFound(err) {
+			t.Errorf("delete the budget policy %q: %v", policy.ID, err)
+		}
+	})
 	const secretID, definitionID = "s-3f2b8c1e5d474a9b8e069c1d2f7a4b35", "d-3f2b8c1e5d474a9b8e069c1d2f7a4b35"
+	const endpointID, policyID = "e-3f2b8c1e5d474a9b8e069c1d2f7a4b35", "bp-3f2b8c1e5d474a9b8e069c1d2f7a4b35"
 	holds := func(value map[string]string) {
 		t.Helper()
 		if got := s.theSecret(t, "openai"); got.ID != secret.ID || fmt.Sprint(got.MaskedValues) != fmt.Sprint(masks(value)) {
@@ -222,6 +286,7 @@ func TestAccDocs_importing(t *testing.T) {
 
 	blocks := replaced(t, blockWith(t, importingGuide, "terraform", "to = mlflow_webhook.deployments"), map[string]string{
 		`"12"`: fmt.Sprintf("%q", experiment), webhookID: webhook.ID, secretID: secret.ID, definitionID: definition.ID,
+		endpointID: endpoint.ID, policyID: policy.ID,
 	})
 	cli := acctest.NewCLI(t, blocks).With(environmentOf(target)...)
 	generate := strings.Fields(blockWith(t, importingGuide, "shell", "-generate-config-out"))[1:]
@@ -264,9 +329,10 @@ func TestAccDocs_importing(t *testing.T) {
 	// These attributes are in one block each, wherever the CLI wrote it.
 	edited := before + header + alias + "\n}\n" + after
 	for pattern, value := range map[string]string{
-		`(?m)^  secret_value_wo( +)= null.*$`:       "  secret_value_wo$1= " + strings.TrimPrefix(written("", ours), " = "),
-		`(?m)^  secret_value_wo_version( +)= null$`: "  secret_value_wo_version$1= 1",
-		`(?m)^  secret_id( +)= "s-[0-9a-f]{32}"$`:   "  secret_id$1= mlflow_gateway_secret.openai.id",
+		`(?m)^  secret_value_wo( +)= null.*$`:                 "  secret_value_wo$1= " + strings.TrimPrefix(written("", ours), " = "),
+		`(?m)^  secret_value_wo_version( +)= null$`:           "  secret_value_wo_version$1= 1",
+		`(?m)^  secret_id( +)= "s-[0-9a-f]{32}"$`:             "  secret_id$1= mlflow_gateway_secret.openai.id",
+		`(?m)^( +)model_definition_id( +)= "d-[0-9a-f]{32}"$`: "${1}model_definition_id$2= mlflow_gateway_model_definition.gpt_4o_mini.id",
 	} {
 		line := regexp.MustCompile(pattern)
 		if found := len(line.FindAllString(edited, -1)); found != 1 {
@@ -277,9 +343,9 @@ func TestAccDocs_importing(t *testing.T) {
 	write("generated.tf", edited)
 	// Until the apply the secret has the value it had. The apply sends the
 	// one of the configuration, as the guide says.
-	prints(t, cli.Run(t, "plan", "-no-color"), "6 to import, 0 to add, 1 to change, 0 to destroy.", "secret_value_wo_version")
+	prints(t, cli.Run(t, "plan", "-no-color"), "8 to import, 0 to add, 1 to change, 0 to destroy.", "secret_value_wo_version")
 	holds(theirs)
-	prints(t, cli.Run(t, "apply", "-no-color", "-auto-approve"), "6 imported, 0 added, 1 changed, 0 destroyed.")
+	prints(t, cli.Run(t, "apply", "-no-color", "-auto-approve"), "8 imported, 0 added, 1 changed, 0 destroyed.")
 	holds(ours)
 	cli.Write(t, "")
 	plansNothing(t, cli)
@@ -302,6 +368,7 @@ func TestAccDocs_importing(t *testing.T) {
 
 	commands := replaced(t, blockWith(t, importingGuide, "shell", "terraform import mlflow_webhook"), map[string]string{
 		"fraud 12\n": "fraud " + experiment + "\n", webhookID: webhook.ID, secretID: secret.ID, definitionID: definition.ID,
+		endpointID: endpoint.ID, policyID: policy.ID,
 	})
 	for command := range strings.Lines(commands) {
 		arguments := strings.Fields(command)[1:]

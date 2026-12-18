@@ -329,3 +329,66 @@ func TestReadmeAndChangelogNameEveryResource(t *testing.T) {
 		}
 	}
 }
+
+// TestOnlyTheReceiverIsCalledAsAModel: a call of an endpoint of the AI
+// Gateway makes the server call a provider of models with the value of a
+// secret, and the secrets of the tests name real providers. So a test calls
+// an endpoint only where the one address its secrets name is the inbox of
+// the test at the receiver of the test servers.
+//
+// That is what the text of a test says, and a test finds out where a call
+// went only after the server made it. So such a test also names no provider
+// but those of modelProviderHosts, whose own addresses lead nowhere from a
+// test server: a secret that lost its address on the way, or a release that
+// does not read it, then fails the test and reaches nobody.
+func TestOnlyTheReceiverIsCalledAsAModel(t *testing.T) {
+	t.Parallel()
+	const call, inbox, address = "InvokeGatewayEndpoint", "acctest.NewInbox(", `"api_base": inbox.URL`
+	// The two ways a test names the provider of a secret or of a model
+	// definition: as an attribute, and as an argument of definitionBlock.
+	named := []*regexp.Regexp{
+		regexp.MustCompile(`llm_provider = "([^"]*)"`),
+		regexp.MustCompile(`\.definitionBlock\([^()]*, "([^"]*)", "[^"]*"\)`),
+	}
+	var calling []string
+	for _, file := range slices.Concat(glob(t, "internal/provider/*_test.go"), glob(t, "internal/acctest/*.go")) {
+		source := read(t, file)
+		files := token.NewFileSet()
+		parsed, err := parser.ParseFile(files, file, source, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, declaration := range parsed.Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if !ok || function.Body == nil {
+				continue
+			}
+			body := source[files.Position(function.Body.Pos()).Offset:files.Position(function.Body.End()).Offset]
+			if !strings.Contains(body, "."+call+"(") {
+				continue
+			}
+			calling = append(calling, function.Name.Name)
+			if !strings.Contains(body, inbox) || strings.Count(body, "api_base") != 1 || !strings.Contains(body, address) {
+				t.Errorf("%s: %s calls an endpoint, and its secrets do not name the inbox of the test, and nothing "+
+					"else, as their api_base", file, function.Name.Name)
+			}
+			for _, pattern := range named {
+				providers := pattern.FindAllStringSubmatch(body, -1)
+				if len(providers) == 0 {
+					t.Errorf("%s: %s calls an endpoint, and nothing in it matches %s: this test cannot tell which "+
+						"providers of models it names", file, function.Name.Name, pattern)
+				}
+				for _, match := range providers {
+					if _, nowhere := modelProviderHosts[match[1]]; !nowhere {
+						t.Errorf("%s: %s calls an endpoint and names the provider %q, whose own address a test server "+
+							"can reach: use one of modelProviderHosts, or add it there and to the extra_hosts of "+
+							"test/server/compose.yaml", file, function.Name.Name, match[1])
+					}
+				}
+			}
+		}
+	}
+	if len(calling) == 0 {
+		t.Errorf("no acceptance test calls %s: nothing shows that a server calls a model with the value of a secret", call)
+	}
+}

@@ -1,4 +1,5 @@
-"""Receives the webhook deliveries of the MLflow test servers.
+"""Receives what the MLflow test servers send out: webhook deliveries, and the
+calls of the AI Gateway to a model.
 
 A POST to any path is recorded and answered with 200 at once: MLflow sends a
 delivery that fails again and again, which takes about seven seconds. A GET
@@ -8,6 +9,12 @@ is ever cleared.
 
 The body is returned in base64, because the signature of a delivery is over
 its exact bytes.
+
+The answer to a POST is a chat completion in the shape of the OpenAI API. A
+webhook delivery does not look at it. A gateway endpoint whose secret has
+this receiver for its `api_base` is called through the server, which sends
+the request here with the value of the secret in its headers and passes the
+answer on: the tests of a secret read those headers.
 """
 
 import base64
@@ -15,6 +22,21 @@ import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 8080
+
+COMPLETION = {
+    "id": "chatcmpl-receiver",
+    "object": "chat.completion",
+    "created": 0,
+    "model": "receiver",
+    "choices": [
+        {
+            "index": 0,
+            "message": {"role": "assistant", "content": "received"},
+            "finish_reason": "stop",
+        }
+    ],
+    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+}
 
 recorded = {}
 
@@ -28,7 +50,7 @@ class Receiver(BaseHTTPRequestHandler):
             "body": base64.b64encode(body).decode("ascii"),
         }
         recorded.setdefault(self.without_query(), []).append(delivery)
-        self.answer({})
+        self.answer(COMPLETION)
 
     def do_GET(self):
         self.answer(recorded.get(self.without_query(), []))
