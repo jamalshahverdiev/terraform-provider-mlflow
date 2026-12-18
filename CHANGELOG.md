@@ -5,6 +5,8 @@ its line to "Unreleased"; a release turns that section into its notes.
 
 ## Unreleased
 
+## v0.2.0
+
 - Resource `mlflow_gateway_secret`: the credentials of a provider of models for
   MLflow's AI Gateway, with its name, provider, `auth_config` and workspace. The
   value is write-only and in no plan and no state, and neither is what the server
