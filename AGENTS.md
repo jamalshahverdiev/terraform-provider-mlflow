@@ -117,6 +117,11 @@ here so that the failure is not a surprise.
 | an MLflow release named in a page | it has to be a tested one, or the release of a row of the capability table | `TestNothingPinsAnotherMLflowRelease` |
 | what the test servers take as the address of a gateway secret (`MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES` and `MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS` in `compose.yaml`) | nothing: every server takes `http` and private addresses, for the receiver, and the guide to the AI Gateway names both settings | `TestReceiverIsWhereTheServersAndTheTestsLookForIt`, `TestDocsNameOnlyVariablesTheProviderReads` |
 | the release a scope of a budget policy starts with (`capability.GatewayBudgetEndpointScope`, `GatewayBudgetUserScope`) | the table of scopes in `templates/resources/gateway_budget_policy.md.tmpl` and the description of `target_scope`, then `make docs` | `TestNothingPinsAnotherMLflowRelease`, which lets a page name the release of a row and no other |
+| what is left to a server newer than the tested releases: a function with the condition `capability.Newest().Less(...)`, or a `choice` | the paragraph about such a server in `internal/capability/guide.go`, which names each by the `what` of its `choice`, then `make docs`; a file that is new to the condition goes into the test as well | `TestCompatibilityGuideNamesWhatIsLeftToANewerServer` |
+| the units of the span of time of a budget policy (`client.BudgetDurationUnits`) | `longestSpan` in `internal/provider/gateway_budget_policy_resource.go`: 1000 years in the new unit, which the description of `duration_value` lists from there and calls about 1000 years; then `make docs` | `TestLongestSpanIsAThousandYearsInEveryUnit` |
+| a row of the capability table that asks for a database, for a group of objects that had none | the description of `store_type` of the `mlflow_server` data source, then `make docs` | `TestStoreTypeSaysWhatNeedsADatabase` |
+| a configuration of a page that has a budget policy (an example, a guide, the README) | each of its endpoints has `usage_tracking = true` and an experiment: the server counts nothing for an endpoint without it | `TestBudgetsOfThePagesCountSomething` |
+| the description of a resource or a data source (the `MarkdownDescription` of its schema) | no link to a page in it; the text of its template links | `TestNoFrontMatterNamesAFile` |
 | the events of a webhook (`knownEvents` in `internal/provider/webhook.go`) | the list in `TestAccWebhookResource_events`, then `make docs` | the acceptance test, which holds its list to the docs and to the server |
 | a value of a setting of the gateway that is a choice (`knownRoutingStrategies`, `knownFallbackStrategies`, `knownBudgetUnits`, `knownBudgetActions`, `knownTargetScopes`, `client.BudgetDurationUnits`) | the lists in `TestAccGatewayEndpoints_choices`, then `make docs` | the acceptance test, which holds its lists to the docs and to the server |
 | the provider of models of a test that has a server call an endpoint (`InvokeGatewayEndpoint`) | `modelProviderHosts` in `test/meta/server_test.go`, with the host MLflow calls for that provider when a secret names none, and the same host under `extra_hosts` in `compose.yaml` | `TestOnlyTheReceiverIsCalledAsAModel`, `TestReceiverIsWhereTheServersAndTheTestsLookForIt` |
@@ -340,7 +345,9 @@ here so that the failure is not a surprise.
   them as the state has them unless the version of the value changes
   (`keysOfSentValue`), so other keys on the server show after a refresh and
   plan no update. Neither the keys nor a mask tell whether the server holds the
-  value of the configuration.
+  value of the configuration. A secret without a value has no keys, which is
+  an empty set in the state of the resource and of the data source, and never
+  null: `length()` of null is an error (`gatewaySecretState`).
 - **No value of a secret reaches a diagnostic.** The provider writes none into
   its own sentences, and what a server says after a request that carried one
   goes through `withoutValues`.
@@ -459,6 +466,16 @@ here so that the failure is not a surprise.
   When the answer to its create is lost, the error lists the policies with
   exactly the settings that were asked for, each with its import command, and
   the provider takes over none (`unconfirmedBudgetPolicy`), as for a webhook.
+- **The span of time of a budget policy is at most 1000 years**, in each unit
+  the tested releases have (`longestSpan`): of 12 months, of 52 weeks or of
+  365 days, so only the months make 1000 years of the calendar, and what a
+  user reads says "about 1000 years". The server stores any span of 32
+  bits, and with one that ends after the year 9999 it counts neither for
+  that policy nor for any that is created after it, without a word. A longer
+  span is an error of the configuration, of the plan, and of a write whose
+  unit or number no plan knew, before anything is sent (`overlongSpan`,
+  `refusals`). A unit that no tested release has has no bound: how long its
+  spans may be is for the server that has it to say.
 - **An update of a budget policy names its target only when the target or the
   scope changes** (`changeTo`). The server looks an endpoint up whenever an
   update names one, so a policy whose endpoint is gone could otherwise not be
@@ -716,7 +733,10 @@ The AI Gateway:
   themselves, and `auth_config`, have none.
 - An update replaces the value as a whole, and `auth_config` as a whole. An
   empty map of either is no change. A create with an empty value stores a
-  secret without one.
+  secret without one, and every answer about such a secret is without
+  `masked_values`, seen on the newest tested release
+  (`gateway-secret-get-without-value.json`). MLflow's own list of providers
+  has ways to log in whose credentials are all in the `auth_config`.
 - From MLflow 3.17.0 on, seen on 3.17.0 itself and not on 3.16.1, the server
   cuts the white space around `auth_config.api_base`, drops an address that is
   empty then, and stores what is left of the map, also when that is nothing:
@@ -817,19 +837,60 @@ The AI Gateway:
 - The scopes `GLOBAL` and `WORKSPACE` take no `target_value`, and a change to
   one of them drops the one a policy had. The scope `ENDPOINT` is there from
   MLflow 3.15.0 on, seen on 3.15.0 itself and not on 3.14.0, which also
-  ignores a `target_value`; it takes the id of an endpoint that exists. The
-  scope `USER` is there from 3.16.0 on, seen on 3.16.0 itself and not on
-  3.15.2, and only with the auth app; the name of the user is not checked,
-  and PostgreSQL stores 255 characters of it.
+  ignores a `target_value`; it takes the id of an endpoint that exists in the
+  workspace of the policy, and answers the id of an endpoint of another
+  workspace with `RESOURCE_DOES_NOT_EXIST` and `GatewayEndpoint not found`,
+  seen on 3.15.2 and on the newest tested release. The scope `USER` is there
+  from 3.16.0 on, seen on 3.16.0 itself and not on 3.15.2, and only with the
+  auth app; the name of the user is not checked, and PostgreSQL stores 255
+  characters of it.
 - The delete of an endpoint leaves the policies that are for it. Such a policy
   is read and listed as before and can be changed, but an update that names
   the endpoint again, the same id included, is `RESOURCE_DOES_NOT_EXIST` with
   `GatewayEndpoint not found`.
-- A policy with the amount zero and the action `REJECT` makes the server
-  answer every call of its endpoint with a 429, seen on the newest release;
-  what the server does once money was spent, and with the action `ALERT`,
-  was read in its source and not seen, because no test may call a provider
-  of models that costs anything.
+- The server counts what a call costs only for an endpoint with usage
+  tracking: read in the source of the three tested releases, where the cost
+  is taken from the trace of the call, and seen on the oldest and the newest
+  at the receiver, where a call costs nobody anything. One call of an
+  endpoint with usage tracking, of the model `gpt-4o-mini` with one token in
+  and one out, was written into its trace as 0.00000075 USD and added to the
+  policies it was for (`GET gateway/budgets/windows`). With a `REJECT` policy
+  of a smaller amount the call after it was a 429 that reached no model. The
+  calls of an endpoint without usage tracking added nothing: on the newest
+  release to a policy for that endpoint, on the oldest to one for everything,
+  and none of them was refused for what they cost. A call of a model that
+  MLflow has no price for added nothing either, with usage tracking, and a
+  `REJECT` policy of a tiny amount for its endpoint never refused one: seen
+  on the newest release. Read in the source of the three tested releases: a
+  call whose cost is not above zero is not recorded, and a model without a
+  price has no cost.
+- Whether a call is refused does not depend on usage tracking, read in the
+  source of the three tested releases. A `REJECT` policy whose amount is
+  reached refuses every call it is for: a policy for everything that the
+  call of one endpoint had used up refused the calls of an endpoint without
+  usage tracking, seen on the oldest and the newest tested release, and so
+  did one with the amount zero, which is used up from the start, seen on all
+  three. The refusal is a 429 before any model is called.
+- A call of an endpoint with usage tracking leaves a trace in the experiment
+  of the endpoint, a moment after the answer, and so does a call that a
+  budget refused, with the state `ERROR`: seen on the oldest and the newest
+  tested release. An experiment with a trace holds data to the provider.
+- What the server does with the action `ALERT` was read in its source and
+  not seen: it calls the webhooks when the cost of a call takes a policy over
+  its amount, which the call of an endpoint without usage tracking never
+  does.
+- The server works out the windows of all its policies in one pass, read in
+  its source, and the pass fails as a whole when one window ends after the
+  year 9999. With a policy of 3000000 `DAYS`, which the server stores with a
+  success, that policy and a policy created after it got no window, the
+  window of a policy from before stayed, and after the delete of the long one
+  every policy had its window again: seen on the three tested releases. Read
+  in the source and not seen: the failure is logged at the debug level alone,
+  and a server that starts with such a policy has no window at all. The
+  longest spans the provider takes, 525600000 `MINUTES`, 8760000 `HOURS`,
+  365000 `DAYS`, 52000 `WEEKS` and 12000 `MONTHS`, each got a window on the
+  oldest and the newest tested release, from 1970 to 2969, 2966 for the
+  weeks and 2970 for the months.
 - The values are encrypted under a key derived from
   `MLFLOW_CRYPTO_KEK_PASSPHRASE`. Without the variable the server works, on
   the oldest and the newest tested release, with a passphrase that is built
@@ -1218,6 +1279,12 @@ middle of an operation, an id that was given away.
   user without administrator rights can do.
 - The description of an attribute has the rule and its one consequence, such as a
   replacement. The reasons are in the text of the page.
+- The description of a resource or a data source has no link to a page. The
+  generator writes it into the front matter of the page as plain text, and makes
+  of a link its text followed by a file name. The text of the page has the links.
+- A configuration with a budget policy shows its endpoints with usage tracking and
+  an experiment. A page says what the policy does, and the server counts nothing
+  for an endpoint without usage tracking.
 - A limit of a database is stated for the one it was seen on, which is PostgreSQL.
 - A page says nothing about objects that the provider does not manage. A row of
   the capability table for such objects has `NotManaged`, and the compatibility

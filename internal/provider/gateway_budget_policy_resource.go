@@ -58,6 +58,31 @@ var (
 	knownTargetScopes  = []string{client.BudgetGlobal, client.BudgetWorkspace, client.BudgetEndpoint, client.BudgetUser}
 )
 
+// longestSpan is the longest span of time the provider takes for a budget
+// policy, in each unit of the tested releases: 1000 years of 12 months, of
+// 52 weeks or of 365 days, which is 1000 years of the calendar for the
+// months and a little less for every other unit. MLflow stores any span of
+// 32 bits and cannot work out the end of one that goes beyond the year 9999.
+// It then fails whenever it reads its policies, and tells nobody: it counts
+// neither for that policy nor for any that is created after it. Each of
+// these spans still gets its window, on the oldest and on the newest tested
+// release.
+var longestSpan = map[string]int64{
+	"MINUTES": 525600000, "HOURS": 8760000, "DAYS": 365000, "WEEKS": 52000, "MONTHS": 12000,
+}
+
+// longestSpans renders longestSpan for a description, from the shortest
+// unit to the longest: "a, b or c".
+func longestSpans() string {
+	units := client.BudgetDurationUnits()
+	spans := make([]string, len(units))
+	for i, unit := range units {
+		spans[i] = fmt.Sprintf("`%d` `%s`", longestSpan[unit], unit)
+	}
+	last := len(spans) - 1
+	return strings.Join(spans[:last], ", ") + " or " + spans[last]
+}
+
 // scopeFeatures names, for each scope that not every supported release has,
 // the row of the capability table that says which server has it.
 var scopeFeatures = map[string]capability.Feature{
@@ -137,9 +162,12 @@ func (r *gatewayBudgetPolicyResource) Schema(
 				Validators:          []validator.String{choiceName{example: "DAYS"}},
 			},
 			attrDurationValue: schema.Int64Attribute{
-				Required:            true,
-				MarkdownDescription: "Number of those units, `1` or more: `1` and `DAYS` make a budget for each day.",
-				Validators:          []validator.Int64{int64validator.Between(1, math.MaxInt32)},
+				Required: true,
+				MarkdownDescription: "Number of those units, `1` or more: `1` and `DAYS` make a budget for each day. " +
+					"At most " + longestSpans() + ", about 1000 years each: MLflow stores a longer span too, and with " +
+					"one that goes beyond the year 9999 it counts neither for that policy nor for any that is " +
+					"created after it, without an error.",
+				Validators: []validator.Int64{int64validator.Between(1, math.MaxInt32)},
 			},
 			attrTargetScope: schema.StringAttribute{
 				Required: true,
@@ -180,10 +208,71 @@ func (r *gatewayBudgetPolicyResource) Schema(
 	}
 }
 
-// ConfigValidators holds the target of a policy to its scope, where both
+// ConfigValidators holds the target of a policy to its scope, and its span
+// of time to what the server can count for, where the two values of each
 // are known.
 func (r *gatewayBudgetPolicyResource) ConfigValidators(context.Context) []resource.ConfigValidator {
-	return []resource.ConfigValidator{scopedTarget{}}
+	return []resource.ConfigValidator{scopedTarget{}, boundedSpan{}}
+}
+
+// boundedSpan refuses a span of time that is longer than longestSpan has
+// for its unit.
+type boundedSpan struct{}
+
+func (boundedSpan) Description(context.Context) string {
+	return attrDurationValue + " and " + attrDurationUnit + " together are at most about 1000 years"
+}
+
+func (v boundedSpan) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (boundedSpan) ValidateResource(
+	ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse,
+) {
+	var unit types.String
+	var value types.Int64
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root(attrDurationUnit), &unit)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root(attrDurationValue), &value)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if refusal := overlongSpan(unit, value); refusal != nil {
+		resp.Diagnostics.Append(refusal)
+	}
+}
+
+// overlongSpan returns the error for a span of time that is longer than
+// longestSpan has for its unit, and nil for every other. Values that are not
+// known yet say nothing, and neither does a unit that no tested release has:
+// how long its spans may be is for the server that has it to say.
+func overlongSpan(unit types.String, value types.Int64) diag.Diagnostic {
+	if !isSet(unit) || value.IsNull() || value.IsUnknown() {
+		return nil
+	}
+	most, bounded := longestSpan[unit.ValueString()]
+	if !bounded || value.ValueInt64() <= most {
+		return nil
+	}
+	return diag.NewAttributeErrorDiagnostic(path.Root(attrDurationValue), "The span of time is too long",
+		fmt.Sprintf("%s is %d and %s is %s, which is a longer span than the provider takes: at most %d %s, about "+
+			"1000 years. MLflow stores a longer span too. With one that goes beyond the year 9999 it counts neither "+
+			"for that policy nor for any that is created after it, and says nothing of it.",
+			attrDurationValue, value.ValueInt64(), attrDurationUnit, unit.ValueString(), most, unit.ValueString()))
+}
+
+// refusals returns the errors for what a policy cannot be written with: a
+// target that does not fit its scope, and a span of time that is too long.
+// A write asks once more, because a value that no plan knew is known then.
+func (m gatewayBudgetPolicyModel) refusals() diag.Diagnostics {
+	var refusals diag.Diagnostics
+	if refusal := misfitTarget(m.TargetScope, m.TargetValue); refusal != nil {
+		refusals.Append(refusal)
+	}
+	if refusal := overlongSpan(m.DurationUnit, m.DurationValue); refusal != nil {
+		refusals.Append(refusal)
+	}
+	return refusals
 }
 
 // scopedTarget refuses a target for a scope that has none, and a scope that
@@ -274,8 +363,8 @@ func (r *gatewayBudgetPolicyResource) ModifyPlan(
 	// Once more with the values of the plan: what was not known when the
 	// configuration was validated is known now, or at the latest when
 	// Terraform plans again during the apply.
-	if refusal := misfitTarget(planned.TargetScope, planned.TargetValue); refusal != nil {
-		resp.Diagnostics.Append(refusal)
+	if refusals := planned.refusals(); refusals.HasError() {
+		resp.Diagnostics.Append(refusals...)
 		return
 	}
 	planWorkspace(ctx, r.data, budgetPolicyKind, capability.GatewayBudgets, req, resp, configured,
@@ -352,9 +441,7 @@ func (r *gatewayBudgetPolicyResource) Create(
 	}
 	mlflow, info, diags := r.data.server(ctx, capability.GatewayBudgets)
 	resp.Diagnostics.Append(diags...)
-	if refusal := misfitTarget(plan.TargetScope, plan.TargetValue); refusal != nil {
-		resp.Diagnostics.Append(refusal)
-	}
+	resp.Diagnostics.Append(plan.refusals()...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -491,9 +578,7 @@ func (r *gatewayBudgetPolicyResource) Update(
 	}
 	mlflow, info, diags := r.data.server(ctx, capability.GatewayBudgets)
 	resp.Diagnostics.Append(diags...)
-	if refusal := misfitTarget(plan.TargetScope, plan.TargetValue); refusal != nil {
-		resp.Diagnostics.Append(refusal)
-	}
+	resp.Diagnostics.Append(plan.refusals()...)
 	if resp.Diagnostics.HasError() {
 		return
 	}

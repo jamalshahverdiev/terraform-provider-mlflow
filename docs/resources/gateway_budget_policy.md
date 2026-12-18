@@ -13,7 +13,9 @@ A budget policy of MLflow's AI Gateway: what the calls through the gateway may c
 
 ```terraform
 # What the calls of one endpoint may cost in a day. Once they have cost that
-# much, the server refuses the calls that follow until the day is over.
+# much, the server refuses the calls that follow until the day is over. It
+# counts what the calls of an endpoint cost only with usage tracking, which
+# the endpoint therefore has.
 resource "mlflow_gateway_budget_policy" "chat_daily" {
   budget_amount  = 50
   duration_unit  = "DAYS"
@@ -23,8 +25,8 @@ resource "mlflow_gateway_budget_policy" "chat_daily" {
   budget_action  = "REJECT"
 }
 
-# And what everything together may cost in a month before the server calls
-# the webhooks that listen for it.
+# And what the calls of all endpoints with usage tracking together may cost
+# in a month before the server calls the webhooks that listen for it.
 resource "mlflow_gateway_budget_policy" "monthly_alert" {
   budget_amount  = 1000
   duration_unit  = "MONTHS"
@@ -40,6 +42,13 @@ resource "mlflow_gateway_endpoint" "chat" {
     model_definition_id = mlflow_gateway_model_definition.gpt_4o_mini.id
     linkage_type        = "PRIMARY"
   }]
+
+  usage_tracking = true
+  experiment_id  = mlflow_experiment.chat_usage.id
+}
+
+resource "mlflow_experiment" "chat_usage" {
+  name = "chat-usage"
 }
 
 resource "mlflow_gateway_model_definition" "gpt_4o_mini" {
@@ -66,6 +75,20 @@ variable "openai_api_key" {
   sensitive   = true
 }
 ```
+
+## What a policy counts
+
+The server counts what a call costs only when the endpoint has
+[`usage_tracking`](gateway_endpoint.md#usage-tracking). The calls of an endpoint
+without it add nothing to any policy, so a policy for such an endpoint never
+alerts, and refuses only with the amount `0`. The endpoint of the example
+therefore has usage tracking and an experiment. The calls of a model that MLflow
+has no price for add nothing either, with usage tracking or without.
+
+A `REJECT` policy that is used up refuses the calls of every endpoint it is for,
+with usage tracking or without. One with the scope `GLOBAL` or `WORKSPACE` that
+other endpoints have used up refuses the calls of an endpoint without usage
+tracking too.
 
 ## Scopes
 
@@ -123,7 +146,7 @@ sends anything when its user is not an administrator.
 - `budget_action` (String) What the server does once the budget is used up: with `ALERT` it calls the webhooks that listen for the event `BUDGET_POLICY` `EXCEEDED`, and with `REJECT` it refuses the calls that follow. The tested MLflow releases know `ALERT`, `REJECT`. Any other value is an error of the plan on a server of one of these releases; a newer server decides itself.
 - `budget_amount` (Number) What may be spent in one span of time, in `budget_unit`: `0` or more. With `0` and the action `REJECT` the server refuses every call.
 - `duration_unit` (String) Unit of the span of time the amount is for. The tested MLflow releases know `MINUTES`, `HOURS`, `DAYS`, `WEEKS`, `MONTHS`. Any other value is an error of the plan on a server of one of these releases; a newer server decides itself.
-- `duration_value` (Number) Number of those units, `1` or more: `1` and `DAYS` make a budget for each day.
+- `duration_value` (Number) Number of those units, `1` or more: `1` and `DAYS` make a budget for each day. At most `525600000` `MINUTES`, `8760000` `HOURS`, `365000` `DAYS`, `52000` `WEEKS` or `12000` `MONTHS`, about 1000 years each: MLflow stores a longer span too, and with one that goes beyond the year 9999 it counts neither for that policy nor for any that is created after it, without an error.
 - `target_scope` (String) Whose spending counts: `GLOBAL` for all of it, `WORKSPACE` for that of the workspace, `ENDPOINT` for that of one endpoint, from MLflow 3.15.0 on, and `USER` for that of one user, from MLflow 3.16.0 on and with the basic-auth app. Any other value is an error of the plan on a server of a tested release; a newer server decides itself.
 
 ### Optional

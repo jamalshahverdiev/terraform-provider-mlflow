@@ -131,8 +131,11 @@ secret of the configuration, which replaces the one the server had.
   neither `secret_wo` nor `secret_wo_version`.
 - **A gateway secret** needs both of its attributes, so every import of one ends
   in this way. The plan after the import shows `secret_value_wo_version` as a
-  change, and nothing else. Have the value that the secret is meant to have in
-  the configuration before you apply: afterwards the server has that one.
+  change and `secret_value_keys` as known after the apply, because the value is
+  sent again. OpenTofu has a line for `secret_value_wo` as well, which says
+  `(write-only attribute)` and nothing of the value. Have the value that the
+  secret is meant to have in the configuration before you apply: afterwards the
+  server has that one.
 
 ## What is in the state all the same
 

@@ -13,6 +13,20 @@ description: |-
 
 {{ tffile "examples/resources/mlflow_gateway_budget_policy/resource.tf" }}
 
+## What a policy counts
+
+The server counts what a call costs only when the endpoint has
+[`usage_tracking`](gateway_endpoint.md#usage-tracking). The calls of an endpoint
+without it add nothing to any policy, so a policy for such an endpoint never
+alerts, and refuses only with the amount `0`. The endpoint of the example
+therefore has usage tracking and an experiment. The calls of a model that MLflow
+has no price for add nothing either, with usage tracking or without.
+
+A `REJECT` policy that is used up refuses the calls of every endpoint it is for,
+with usage tracking or without. One with the scope `GLOBAL` or `WORKSPACE` that
+other endpoints have used up refuses the calls of an endpoint without usage
+tracking too.
+
 ## Scopes
 
 `target_scope` says whose spending the policy counts. Not every release of MLflow

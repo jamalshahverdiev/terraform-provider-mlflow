@@ -99,6 +99,7 @@ sends and not against what its source suggests.
 | `webhook-test-failed.json` | `POST webhooks/<id>/test` of a webhook whose address nothing listens at, after seven seconds | 200 | 3.18.1 |
 | `gateway-secret-create.json` | `POST /api/3.0/mlflow/gateway/secrets/create` with a provider, a value of two keys and an `auth_config`; `GET gateway/secrets/get` answers the same. The value comes back as `masked_values`: the first three and the last four characters of each | 200 | 3.18.1 |
 | `gateway-secret-get-minimal.json` | `GET gateway/secrets/get` of a secret without a provider and an `auth_config`, whose one value has five characters | 200 | 3.18.1 |
+| `gateway-secret-get-without-value.json` | `GET gateway/secrets/get` of a secret that was created with `"secret_value": {}` and an `auth_config` of two keys, as for a way to log in that has no credentials; the create answers the same. There is no `masked_values` | 200 | 3.18.1 |
 | `gateway-secret-update.json` | `POST gateway/secrets/update` of the first secret with a value of one other key and an `auth_config` of one key: both maps are replaced as a whole | 200 | 3.18.1 |
 | `gateway-secret-list.json` | `GET gateway/secrets/list` on a server with these two secrets | 200 | 3.18.1 |
 | `gateway-secret-not-found.json` | `GET gateway/secrets/get` with an id nothing has; `POST gateway/secrets/update` and `DELETE gateway/secrets/delete` answer in the same words, and so do `POST gateway/model-definitions/create` and `update` for a `secret_id` nothing has | 404 | 3.18.1 |

@@ -52,7 +52,7 @@ func (d *serverDataSource) Schema(_ context.Context, _ datasource.SchemaRequest,
 				Computed: true,
 				MarkdownDescription: "Kind of backend store: `SqlStore` for a database, `FileStore` for a " +
 					"directory, on which a server starts only when a setting of its own allows it. Null when the " +
-					"server reports neither. Registered models and webhooks need `SqlStore`.",
+					"server reports neither. Registered models, webhooks and the AI Gateway need `SqlStore`.",
 			},
 			"workspaces_enabled": schema.BoolAttribute{
 				Computed:            true,

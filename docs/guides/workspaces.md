@@ -8,8 +8,9 @@ description: |-
 # Workspaces
 
 On a server started with `--enable-workspaces` every experiment, registered model,
-webhook, gateway secret and model definition lives in a workspace. An alias lives
-where its registered model does, and a model definition where its secret does.
+webhook, gateway secret, model definition, endpoint and budget policy lives in a
+workspace. An alias lives where its registered model does, a model definition
+where its secret does, and an endpoint where its model definitions do.
 
 ## Which workspace an object is in
 
@@ -34,6 +35,8 @@ in the new.
 | [`mlflow_webhook`](../resources/webhook.md) | A secret that is not in the configuration is lost. |
 | [`mlflow_gateway_secret`](../resources/gateway_secret.md) | The new secret gets the value of the configuration. The model definitions of the old workspace are left without a secret. |
 | [`mlflow_gateway_model_definition`](../resources/gateway_model_definition.md) | The new workspace needs the secret. Refused while an endpoint uses the old model definition. |
+| [`mlflow_gateway_endpoint`](../resources/gateway_endpoint.md) | The new workspace needs the model definitions. Budget policies that stay behind are left for an endpoint that is gone. |
+| [`mlflow_gateway_budget_policy`](../resources/gateway_budget_policy.md) | A policy for an endpoint needs the endpoint in the new workspace. |
 
 To keep an object where it is, name its workspace in the resource.
 

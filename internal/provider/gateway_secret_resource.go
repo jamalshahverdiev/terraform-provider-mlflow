@@ -74,9 +74,9 @@ func (r *gatewaySecretResource) Schema(_ context.Context, _ resource.SchemaReque
 	clearing, _ := capability.Lookup(capability.GatewaySecretClearing)
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A secret of MLflow's AI Gateway: the credentials of a provider of models, such as an " +
-			"API key, which the server keeps encrypted and uses when it calls a model. A " +
-			"[model definition](gateway_model_definition.md) names the secret it is called with. The value is " +
-			"write-only: it is sent to the server and is in no plan and no state.",
+			"API key, which the server keeps encrypted and uses when it calls a model. A model definition names " +
+			"the secret it is called with. The value is write-only: it is sent to the server and is in no plan and " +
+			"no state.",
 		Attributes: map[string]schema.Attribute{
 			attrID: schema.StringAttribute{
 				Computed: true,
@@ -368,7 +368,10 @@ func (r *gatewaySecretResource) Read(ctx context.Context, req resource.ReadReque
 func gatewaySecretState(
 	ctx context.Context, secret client.GatewaySecret, workspace string, version types.Int64,
 ) (gatewaySecretModel, diag.Diagnostics) {
-	keys, diags := types.SetValueFrom(ctx, types.StringType, secret.Keys())
+	// A secret without a value has no keys, and the server leaves them out
+	// of its answer. That is an empty set and not null, which is what the
+	// framework makes of a list that is nil.
+	keys, diags := types.SetValueFrom(ctx, types.StringType, append([]string{}, secret.Keys()...))
 	// A secret without an auth_config has none in the state either: null,
 	// which is what a configuration without the attribute plans.
 	authConfig := types.MapNull(types.StringType)

@@ -2,12 +2,12 @@
 page_title: "mlflow_gateway_model_definition Resource - mlflow"
 subcategory: ""
 description: |-
-  A model definition of MLflow's AI Gateway: a model of a provider of models, and the gateway secret gateway_secret.md the server calls it with. The endpoints of the gateway route their calls to model definitions. All four arguments change in place.
+  A model definition of MLflow's AI Gateway: a model of a provider of models, and the gateway secret the server calls it with. The endpoints of the gateway route their calls to model definitions. All four arguments change in place.
 ---
 
 # mlflow_gateway_model_definition (Resource)
 
-A model definition of MLflow's AI Gateway: a model of a provider of models, and the [gateway secret](gateway_secret.md) the server calls it with. The endpoints of the gateway route their calls to model definitions. All four arguments change in place.
+A model definition of MLflow's AI Gateway: a model of a provider of models, and the gateway secret the server calls it with. The endpoints of the gateway route their calls to model definitions. All four arguments change in place.
 
 ## Example Usage
 

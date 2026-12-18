@@ -2,12 +2,12 @@
 page_title: "mlflow_gateway_endpoint Resource - mlflow"
 subcategory: ""
 description: |-
-  An endpoint of MLflow's AI Gateway: the name under which applications call a model through the server, and the model definitions gateway_model_definition.md it routes those calls to. Everything changes in place but the workspace, and the removal of the routing strategy or of the experiment.
+  An endpoint of MLflow's AI Gateway: the name under which applications call a model through the server, and the model definitions it routes those calls to. Everything changes in place but the workspace, and the removal of the routing strategy or of the experiment.
 ---
 
 # mlflow_gateway_endpoint (Resource)
 
-An endpoint of MLflow's AI Gateway: the name under which applications call a model through the server, and the [model definitions](gateway_model_definition.md) it routes those calls to. Everything changes in place but the workspace, and the removal of the routing strategy or of the experiment.
+An endpoint of MLflow's AI Gateway: the name under which applications call a model through the server, and the model definitions it routes those calls to. Everything changes in place but the workspace, and the removal of the routing strategy or of the experiment.
 
 ## Example Usage
 
@@ -191,7 +191,7 @@ such a user can do with those of others.
 - `fallback` (Attributes) How the endpoint goes on to its `FALLBACK` models: the strategy, and how many of them it tries. The server tries the fallbacks of an endpoint without it too, all of them. (see [below for nested schema](#nestedatt--fallback))
 - `routing_strategy` (String) How the calls are shared among the primary models. The tested MLflow releases know `REQUEST_BASED_TRAFFIC_SPLIT`. Any other value is an error of the plan on a server of one of these releases; a newer server decides itself. **Removing it replaces the endpoint**, because no update takes it away.
 - `tags` (Map of String) Tags of the endpoint. A key has 1 to 250 characters, of letters, digits and `_`, `-`, `.`, space, `:`, `/`. A value has at most 5000 characters, which is what a server on PostgreSQL stores, and may be empty.
-- `usage_tracking` (Boolean) Whether the server traces the calls of the endpoint to an experiment. `false` by default, unlike in MLflow's own API. `true` needs `experiment_id`.
+- `usage_tracking` (Boolean) Whether the server traces the calls of the endpoint to an experiment. `false` by default, unlike in MLflow's own API. `true` needs `experiment_id`. The server counts what the calls cost only with usage tracking: without it they add nothing to any budget policy.
 - `workspace` (String) Workspace the endpoint lives in, on a server that runs with workspaces: the one of its model definitions. Unset, it is the workspace of the provider configuration, or the server's `default` workspace. **A change of this attribute, or of the provider's workspace while this attribute is unset, replaces the endpoint.** A server without workspaces shows `default` and takes no other value.
 
 ### Read-Only
