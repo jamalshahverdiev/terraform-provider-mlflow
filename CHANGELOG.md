@@ -5,7 +5,7 @@ its line to "Unreleased"; a release turns that section into its notes.
 
 ## Unreleased
 
-## v0.1.0-rc.1
+## v0.1.0
 
 The first release: experiments, registered models, their aliases and webhooks of
 an MLflow server that you run yourself, for Terraform and OpenTofu.
