@@ -207,14 +207,28 @@ func TestAccDocs_importing(t *testing.T) {
 		Events: []client.WebhookEvent{{Entity: "MODEL_VERSION", Action: "CREATED"}},
 	}, "a-secret-of-somebody-else")
 	const webhookID = "3f2b8c1e-5d47-4a9b-8e06-9c1d2f7a4b35"
+	theirs, ours := map[string]string{"api_key": acctest.RandomName("theirs")}, map[string]string{"api_key": acctest.RandomName("ours")}
+	secret := s.createSecret(t, s.server(), client.GatewaySecretSettings{Name: "openai", Provider: "openai"}, theirs)
+	definition := s.createDefinition(t, s.server(), client.GatewayModelDefinitionSettings{
+		Name: "gpt-4o-mini", SecretID: secret.ID, Provider: "openai", ModelName: "gpt-4o-mini",
+	})
+	const secretID, definitionID = "s-3f2b8c1e5d474a9b8e069c1d2f7a4b35", "d-3f2b8c1e5d474a9b8e069c1d2f7a4b35"
+	holds := func(value map[string]string) {
+		t.Helper()
+		if got := s.theSecret(t, "openai"); got.ID != secret.ID || fmt.Sprint(got.MaskedValues) != fmt.Sprint(masks(value)) {
+			t.Errorf("the server has the gateway secret %+v, want %s with what it shows of %v", got, secret.ID, masks(value))
+		}
+	}
 
 	blocks := replaced(t, blockWith(t, importingGuide, "terraform", "to = mlflow_webhook.deployments"), map[string]string{
-		`"12"`: fmt.Sprintf("%q", experiment), webhookID: webhook.ID,
+		`"12"`: fmt.Sprintf("%q", experiment), webhookID: webhook.ID, secretID: secret.ID, definitionID: definition.ID,
 	})
 	cli := acctest.NewCLI(t, blocks).With(environmentOf(target)...)
 	generate := strings.Fields(blockWith(t, importingGuide, "shell", "-generate-config-out"))[1:]
-	const four = "4 to import, 0 to add, 0 to change, 0 to destroy."
-	prints(t, cli.Run(t, append(generate, "-no-color")...), four)
+	// The value of a gateway secret is in no answer of the server: the
+	// command says that it is required, and writes the file all the same.
+	prints(t, cli.Fails(t, append(generate, "-no-color")...), "Missing Configuration for Required Attribute",
+		"Must set a configuration value for the secret_value_wo attribute")
 
 	// The reference that the guide recommends in place of the name.
 	generated := filepath.Join(cli.Dir, "generated.tf")
@@ -246,9 +260,27 @@ func TestAccDocs_importing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("generated.tf", before+header+alias+"\n}\n"+after)
-	prints(t, cli.Run(t, "plan", "-no-color"), four)
-	prints(t, cli.Run(t, "apply", "-no-color", "-auto-approve"), "4 imported, 0 added, 0 changed, 0 destroyed.")
+	// The value and its number, and the reference in the place of the id.
+	// These attributes are in one block each, wherever the CLI wrote it.
+	edited := before + header + alias + "\n}\n" + after
+	for pattern, value := range map[string]string{
+		`(?m)^  secret_value_wo( +)= null.*$`:       "  secret_value_wo$1= " + strings.TrimPrefix(written("", ours), " = "),
+		`(?m)^  secret_value_wo_version( +)= null$`: "  secret_value_wo_version$1= 1",
+		`(?m)^  secret_id( +)= "s-[0-9a-f]{32}"$`:   "  secret_id$1= mlflow_gateway_secret.openai.id",
+	} {
+		line := regexp.MustCompile(pattern)
+		if found := len(line.FindAllString(edited, -1)); found != 1 {
+			t.Fatalf("the generated configuration has %d lines like %s, want one:\n%s", found, pattern, edited)
+		}
+		edited = line.ReplaceAllString(edited, value)
+	}
+	write("generated.tf", edited)
+	// Until the apply the secret has the value it had. The apply sends the
+	// one of the configuration, as the guide says.
+	prints(t, cli.Run(t, "plan", "-no-color"), "6 to import, 0 to add, 1 to change, 0 to destroy.", "secret_value_wo_version")
+	holds(theirs)
+	prints(t, cli.Run(t, "apply", "-no-color", "-auto-approve"), "6 imported, 0 added, 1 changed, 0 destroyed.")
+	holds(ours)
 	cli.Write(t, "")
 	plansNothing(t, cli)
 
@@ -269,13 +301,16 @@ func TestAccDocs_importing(t *testing.T) {
 	}
 
 	commands := replaced(t, blockWith(t, importingGuide, "shell", "terraform import mlflow_webhook"), map[string]string{
-		"fraud 12\n": "fraud " + experiment + "\n", webhookID: webhook.ID,
+		"fraud 12\n": "fraud " + experiment + "\n", webhookID: webhook.ID, secretID: secret.ID, definitionID: definition.ID,
 	})
 	for command := range strings.Lines(commands) {
 		arguments := strings.Fields(command)[1:]
 		cli.Run(t, "state", "rm", arguments[1])
 		cli.Run(t, arguments...)
 	}
+	// Nothing but the number of the gateway secret, which no import knows.
+	prints(t, cli.Run(t, "plan", "-no-color"), "0 to add, 1 to change, 0 to destroy.", "secret_value_wo_version")
+	cli.Run(t, "apply", "-no-color", "-auto-approve")
 	plansNothing(t, cli)
 
 	// The experiment by its name, in a directory of its own.
@@ -384,4 +419,52 @@ func TestAccDocs_secret(t *testing.T) {
 	// A new value without a new number is not sent, and no plan says so.
 	plansNothing(t, cli.With("TF_VAR_deployments_secret=another-"+secret))
 	given.Run(t, "destroy", "-no-color", "-auto-approve")
+}
+
+// TestAccDocs_gatewaySecret applies the pattern of the guide for a gateway
+// secret with a saved plan, and then does what the guide says of an import:
+// the plan after it has one change, and the apply sends the value of the
+// configuration.
+func TestAccDocs_gatewaySecret(t *testing.T) {
+	target := acctest.Use(t, acctest.Plain)
+	s := place{server: acctest.Plain}.open(t, target)
+	first, second := acctest.RandomName("key"), acctest.RandomName("key")
+	configuration := blockWith(t, "docs/guides/secrets.md", "terraform", "secret_value_wo_version = 1")
+	cli := acctest.NewCLI(t, configuration).With(environmentOf(target)...)
+	given, changed := cli.With("TF_VAR_openai_api_key="+first), cli.With("TF_VAR_openai_api_key="+second)
+	shows := func(value string) {
+		t.Helper()
+		if got, want := s.theSecret(t, "openai").MaskedValues, masks(map[string]string{"api_key": value}); fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("the server shows %v of the value, want %v", got, want)
+		}
+	}
+
+	given.Run(t, "plan", "-no-color", "-out=saved.plan")
+	prints(t, given.Run(t, "apply", "-no-color", "saved.plan"), "1 added, 0 changed, 0 destroyed.")
+	shows(first)
+	for _, text := range []string{first, masked(first)} {
+		if found := cli.FilesWith(t, text); len(found) != 0 {
+			t.Errorf("%q of the value is in %v", text, found)
+		}
+	}
+	if found := cli.FilesWith(t, `"api_key"`); !slices.Contains(found, "terraform.tfstate") {
+		t.Errorf("the name of the key is in %v, and the guide says that it is in the state", found)
+	}
+	// A new value without a new number is not sent, and no plan says so.
+	plansNothing(t, changed)
+	shows(first)
+
+	// After an import the state has no number, and the first apply sends the
+	// value of the configuration, which is another one by now.
+	id := s.theSecret(t, "openai").ID
+	changed.Run(t, "state", "rm", "mlflow_gateway_secret.openai")
+	changed.Run(t, "import", "-no-color", "mlflow_gateway_secret.openai", id)
+	prints(t, changed.Run(t, "plan", "-no-color"), "secret_value_wo_version", "0 to add, 1 to change, 0 to destroy.")
+	shows(first)
+	changed.Run(t, "apply", "-no-color", "-auto-approve")
+	shows(second)
+	if got := s.theSecret(t, "openai").ID; got != id {
+		t.Errorf("the secret is %s after the import and the apply, want the one that was imported, %s", got, id)
+	}
+	changed.Run(t, "destroy", "-no-color", "-auto-approve")
 }

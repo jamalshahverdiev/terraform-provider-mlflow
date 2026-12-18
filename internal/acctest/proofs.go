@@ -104,6 +104,38 @@ var proofs = map[string]map[Proof]string{
 		ProofDestroy:      webhookBasic,
 		ProofRecreate:     webhookBasic,
 	},
+	// A gateway secret and a model definition that uses it go through their
+	// lives in one test, each step with its checks for both: the servers
+	// with the auth app are what a run waits for.
+	"mlflow_gateway_secret": {
+		ProofCreate:     gatewayBasic,
+		ProofIdempotent: gatewayBasic,
+		// The import gives the state of the apply but for the version of
+		// the value, which no server returns. So the plan after an import
+		// is never empty: it sends the value of the configuration, which
+		// TestAccGatewaySecretResource_afterImport shows.
+		ProofImport:       gatewayBasic,
+		ProofUpdate:       gatewayBasic,
+		ProofReplace:      "TestAccGatewaySecretResource_replace",
+		ProofDriftChanged: gatewayDrift,
+		ProofDriftDeleted: gatewayDrift,
+		ProofDestroy:      gatewayBasic,
+		ProofRecreate:     gatewayBasic,
+	},
+	"mlflow_gateway_model_definition": {
+		ProofCreate:     gatewayBasic,
+		ProofIdempotent: gatewayBasic,
+		ProofImport:     gatewayBasic,
+		ProofUpdate:     gatewayBasic,
+		// All four arguments change in place. The workspace is the one
+		// attribute that cannot, so the proof is made on the server with
+		// workspaces.
+		ProofReplace:      "TestAccGatewayModelDefinitionResource_replace",
+		ProofDriftChanged: gatewayDrift,
+		ProofDriftDeleted: gatewayDrift,
+		ProofDestroy:      gatewayBasic,
+		ProofRecreate:     gatewayBasic,
+	},
 }
 
 // The tests that hold more than one proof.
@@ -116,6 +148,8 @@ const (
 	aliasDrift      = "TestAccRegisteredModelAliasResource_drift"
 	webhookBasic    = "TestAccWebhookResource_basic"
 	webhookDrift    = "TestAccWebhookResource_drift"
+	gatewayBasic    = "TestAccGatewayResources_basic"
+	gatewayDrift    = "TestAccGatewayResources_drift"
 )
 
 // ProofsOf returns the tests that hold the proofs of a resource, by proof.

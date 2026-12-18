@@ -22,7 +22,7 @@ func Guide() string {
 		}
 		fmt.Fprintf(&page, "| %s | %s | %s |\n", row.Label, sinceText(row.Since), needsText(row))
 	}
-	page.WriteString(guideWebhooks)
+	fmt.Fprintf(&page, guideRest, GatewaySwitch, Newest())
 	return page.String()
 }
 
@@ -88,10 +88,16 @@ provider found.
 |---|---|---|
 `
 
-const guideWebhooks = `
-One row is no requirement. Where the server cannot remove the description or
+const guideRest = `
+Two rows are no requirement. Where the server cannot remove the description or
 the secret of a webhook, the plan replaces the
-[` + "`mlflow_webhook`" + `](../resources/webhook.md) resource instead.
+[` + "`mlflow_webhook`" + `](../resources/webhook.md) resource instead; and where it
+cannot remove the ` + "`auth_config`" + ` of a gateway secret, the
+[` + "`mlflow_gateway_secret`" + `](../resources/gateway_secret.md) resource.
+
+The AI Gateway is switched on unless the server was started with
+` + "`%[1]s=false`" + `. A release that does not have that
+switch always serves the gateway.
 
 ## Without administrator rights
 
@@ -100,7 +106,7 @@ an administrator. This is what a user who is not one can do, with no further
 permission on a server without workspaces, and with the role ` + "`user`" + ` in the
 workspace on a server with them:
 
-| Experiments, registered models, aliases | Without workspaces | With workspaces |
+| Experiments, registered models, aliases, gateway secrets, model definitions | Without workspaces | With workspaces |
 |---|---|---|
 | created by this user | everything | everything |
 | of other users | read and import | nothing |
@@ -108,7 +114,7 @@ workspace on a server with them:
 Webhooks need an administrator on both.
 
 What the server refuses is an error that says ` + "`Permission denied`" + ` and names
-the object. Two things follow from the last column:
+the object. Three things follow from the table:
 
 - The server gives the same refusal for an object that does not exist. One that
   was removed on the server is therefore not planned to be created again: its
@@ -118,7 +124,11 @@ the object. Two things follow from the last column:
   for a ` + "`removed`" + ` block, and that read is refused as well.
 - A user without a role in a workspace can do nothing there. The server makes
   the roles ` + "`user`" + ` and ` + "`admin`" + ` for each workspace it creates, and none for
-  the workspace ` + "`default`" + `.
+  the workspace ` + "`default`" + `. MLflow %[2]s holds gateway secrets to this as well;
+  the older tested releases let such a user create one.
+- A model definition can name only a gateway secret that its user may use. The
+  secret of another user is refused, also on a server without workspaces, where
+  it can be read.
 
 An administrator gives a user the role through the API of the server. The first call
 lists the roles of the workspace, the second assigns one by its ` + "`id`" + `:
@@ -145,6 +155,9 @@ func needsText(row Requirement) string {
 	var needs []string
 	if row.SQLStore {
 		needs = append(needs, "a database as the backend store")
+	}
+	if row.GatewayEnabled {
+		needs = append(needs, "the AI Gateway switched on")
 	}
 	if row.Admin {
 		needs = append(needs, "an administrator as the provider's user where the basic-auth app runs")

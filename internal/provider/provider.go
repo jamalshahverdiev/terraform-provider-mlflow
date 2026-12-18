@@ -238,6 +238,8 @@ func (p *mlflowProvider) DataSources(context.Context) []func() datasource.DataSo
 func (p *mlflowProvider) Resources(context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		newExperimentResource,
+		newGatewayModelDefinitionResource,
+		newGatewaySecretResource,
 		newRegisteredModelAliasResource,
 		newRegisteredModelResource,
 		newWebhookResource,

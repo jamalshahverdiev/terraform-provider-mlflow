@@ -65,6 +65,9 @@ type scripted struct {
 	// storeType is the kind of store the server reports; a database when
 	// empty.
 	storeType string
+	// gatewayOff makes the server one that reports its AI Gateway as
+	// switched off, as a real one answered.
+	gatewayOff bool
 	// interrupt cancels the operation of the provider that is under way.
 	// The server calls it for an answer that is marked as interrupted.
 	interrupt func()
@@ -132,6 +135,9 @@ func (s *scripted) next(r *http.Request, body string) answer {
 		}
 		return ok("3.18.1")
 	case "GET /api/3.0/mlflow/server-info":
+		if s.gatewayOff {
+			return ok(recorded(s.t, "server-info-gateway-off.json"))
+		}
 		storeType := s.storeType
 		if storeType == "" {
 			storeType = "SqlStore"
@@ -202,9 +208,9 @@ func (s *scripted) configured(more map[string]any) *protocol {
 }
 
 // attributes is an object of a schema as Go values: string, bool, int64,
-// map[string]string, map[string]int64 for a map of numbers, events for the
-// events of a webhook, nil for null and unknown{} for a value that is not
-// known yet.
+// map[string]string, map[string]int64 for a map of numbers, []string for a
+// set of texts, events for the events of a webhook, nil for null and
+// unknown{} for a value that is not known yet.
 type attributes map[string]any
 
 // events is a set of events, each as "ENTITY ACTION". An event of which one
@@ -298,6 +304,16 @@ func goValue(t *testing.T, value tftypes.Value) any {
 			must(t, element.As(&number))
 			out[key], _ = number.Int64()
 		}
+		return out
+	case value.Type().Equal(tftypes.Set{ElementType: tftypes.String}):
+		var elements []tftypes.Value
+		must(t, value.As(&elements))
+		out := make([]string, len(elements))
+		for i, element := range elements {
+			must(t, element.As(&out[i]))
+		}
+		// A set has no order; the comparison needs one.
+		slices.Sort(out)
 		return out
 	case value.Type().Is(tftypes.Set{}):
 		var elements []tftypes.Value

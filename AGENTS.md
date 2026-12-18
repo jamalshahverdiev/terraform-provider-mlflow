@@ -14,6 +14,8 @@ internal/provider/            provider.go (schema, Configure, the address
                               what the resources share: object.go (the kinds of objects and the
                               sentences that are the same for all of them), workspace.go (the
                               workspace of an object, in the plan, the state and an import ID),
+                              clearing.go (the replacement for a value an older server cannot take
+                              away), gateway.go (what the resources of the AI Gateway share),
                               tags.go, validators.go
 internal/client/              the HTTP client: do.go (the one request path), errors.go, retry.go,
                               paginate.go, server.go (what the server is), one file per API area
@@ -75,7 +77,7 @@ here so that the failure is not a surprise.
 | the oldest supported Terraform or OpenTofu (`internal/capability`) | `hack/testacc.sh`, the matrix of `acceptance.yml`, README | `TestCLIFloorsAgree` |
 | the capability table | run `make docs` | `TestCompatibilityGuideMatchesTheTable` |
 | a provider attribute or its environment variable | its `MarkdownDescription` (name the variable), `EnvironmentVariables` in `config.go`, then `make docs` | `TestProviderDocsNameEveryAttributeAndEnvVar`, `TestEnvironmentVariables` |
-| add a data source or resource | `examples/data-sources/<name>/data-source.tf`, or `examples/resources/<name>/resource.tf` and `import.sh`; then `make docs`. The code lives in `internal/provider/<name>_data_source.go` or `<name>_resource.go`, and every operation starts with `data.server(ctx, capability.<Feature>)`. A resource gets its `kind` in `object.go`, and what it shares with the others (`workspaceAttribute`, `planWorkspace`, `importWorkspace`, `tagsAttribute`, `writeTags`) it takes from there and does not copy | `TestEveryResourceHasExamplesAndImport`, `TestEverySchema`, `TestEveryOperationAsksWhatTheServerIs` |
+| add a data source or resource | `examples/data-sources/<name>/data-source.tf`, or `examples/resources/<name>/resource.tf` and `import.sh`, which has two commands: an id the resource takes, and the same id behind `team-a/`; then `make docs`. The code lives in `internal/provider/<name>_data_source.go` or `<name>_resource.go`, and every operation starts with `data.server(ctx, capability.<Feature>)`. A resource gets its `kind` in `object.go`, and what it shares with the others (`workspaceAttribute`, `planWorkspace`, `importWorkspace`, `tagsAttribute`, `writeTags`) it takes from there and does not copy | `TestEveryResourceHasExamplesAndImport`, `TestImportExamplesAreIDsTheResourcesTake`, `TestEverySchema`, `TestEveryOperationAsksWhatTheServerIs` |
 | add a resource, or rename one of its acceptance tests | its row in `internal/acctest/proofs.go`: the test that holds each of the nine proofs | `TestEveryResourceHasTheNineProofs` |
 | a workflow | pin each action by commit hash with `# vX.Y.Z`, one `uses` to a line; keep `permissions: contents: read`, a timeout on each job, triggers on pull requests, main and schedules only; no secrets, no `continue-on-error`, no `|| true`, no `if` beyond the ones the test lists, no environment, no expression but the ones the test lists, and none but `matrix.*` inside a script. A key that no workflow had before, such as `shell` or `defaults`, is refused until the types of the test have it: add it there together with a check of what it may say | `TestActionsArePinnedByCommit`, `TestWorkflowsAreLeastPrivilegeAndBounded`, `TestWorkflowsCannotPassWithoutChecking`, `TestWorkflowsReadNoSecret`, `TestNoExpressionOfTheEventReachesAShell`, `TestUnknownKeysOfAWorkflowAreRefused` |
 | `release.yml` | it alone starts for a tag, and its job `publish` alone has `contents: write`, the environment `release`, the two secrets and the token. What each job runs and waits for, and the inputs of its checkout and of setup-go, are spelt out in the test | `TestReleaseWorkflowPublishesOnlyWhatWasChecked` |
@@ -96,7 +98,7 @@ here so that the failure is not a surprise.
 | the port or the static prefix of a test server, its administrator, or the configuration of its auth app (`test/server/*.ini`) | the address in `hack/testacc.sh`; `AdminUsername`, `AdminPassword` and `ChecksEveryLogin` in `internal/acctest/lane.go` | `TestTestServersAreReachedAsTheyAreStarted` |
 | the provider's address | `Address` in `internal/provider/provider.go`, then the examples, the README and `make docs` | `TestProviderAddressIsTheSameEverywhere` |
 | a Terraform or OpenTofu release named in the README, the changelog or the docs | it has to be one the acceptance matrix runs | `TestNothingNamesAnotherCLIRelease` |
-| an `MLFLOW_` variable named in the README, the changelog or the docs | it has to be one the provider reads, or one of the few settings of the server that the test lists, which the test servers are started with | `TestDocsNameOnlyVariablesTheProviderReads` |
+| an `MLFLOW_` variable named in the README, the changelog or the docs | it has to be one the provider reads, or one of the few settings of the server that the test lists. The test servers are started with each of those but the switch of the AI Gateway, which a server names itself in the recorded answer `gateway-disabled.json` | `TestDocsNameOnlyVariablesTheProviderReads` |
 | an MLflow release named in a page | it has to be a tested one, or the release of a row of the capability table | `TestNothingPinsAnotherMLflowRelease` |
 | the events of a webhook (`knownEvents` in `internal/provider/webhook.go`) | the list in `TestAccWebhookResource_events`, then `make docs` | the acceptance test, which holds its list to the docs and to the server |
 | anything a user can see | a line under `## Unreleased` in `CHANGELOG.md` | `TestChangelogHasAnUnreleasedSection` |
@@ -274,12 +276,16 @@ here so that the failure is not a surprise.
   what the server reported.
 - **What an older server cannot do is planned, never sent in vain.** Before
   MLflow 3.16.0 an update cannot take the description or the secret away from
-  a webhook: the server answers with a success and keeps both. The row
-  `capability.WebhookClearing` says from which release on it can, and for an
-  older server, or one that does not tell its release, the plan is a
-  replacement (`planReplacementToClear`). Whether a value that is not known
-  yet turns out to be null no plan can tell, and an apply cannot turn its
-  update into a replacement, so the plan warns of it (`warnOfOpenReplacement`).
+  a webhook: the server answers with a success and keeps both. Before 3.17.0
+  no update takes the `auth_config` away from a gateway secret. The rows
+  `capability.WebhookClearing` and `capability.GatewaySecretClearing` say from
+  which release on a server can, and for an older server, or one that does not
+  tell its release, the plan is a replacement (`planReplacementToClear`).
+  Whether a value that is not known yet turns out to be null no plan can tell,
+  and an apply cannot turn its update into a replacement, so the plan warns of
+  it (`warnOfOpenReplacement`). An update of a gateway secret that gets there
+  all the same sends nothing: the older server would store the request that
+  clears the map on a newer one.
 - **A replacement says what it may lose without a trace.** The server does not
   tell whether a webhook has a secret, and the state knows only of one that the
   configuration gave it. A plan that replaces a webhook whose state and
@@ -293,7 +299,19 @@ here so that the failure is not a surprise.
   before anything is sent. After an import the state has no version, so a
   secret in the configuration is planned and sent. When an update was not
   confirmed, or not read back, the state keeps the old version: the next apply
-  sends the secret again.
+  sends the secret again. The value of a gateway secret is required, so there
+  every import ends with an apply that sends the value of the configuration.
+- **What the server shows of a secret is no more in the state than the secret.**
+  MLflow answers every read of a gateway secret with its values masked, and the
+  mask of a value of eight characters is seven of them. The state has the keys
+  (`secret_value_keys`), which are names. They decide nothing: a plan keeps
+  them as the state has them unless the version of the value changes
+  (`keysOfSentValue`), so other keys on the server show after a refresh and
+  plan no update. Neither the keys nor a mask tell whether the server holds the
+  value of the configuration.
+- **No value of a secret reaches a diagnostic.** The provider writes none into
+  its own sentences, and what a server says after a request that carried one
+  goes through `withoutValues`.
 - **What has no unique name is never looked up by one.** The id of a webhook is
   in the answer to its create and nowhere else. When that answer is lost, the
   error lists the webhooks with exactly the settings that were asked for, each
@@ -306,6 +324,48 @@ here so that the failure is not a surprise.
   a proxy, or JSON without the id of the new object, is a `client.AnswerError`.
   To a write it is the same as an answer that was lost
   (`client.IsAmbiguousWrite`).
+- **An object of the AI Gateway that has a name is found through the list.**
+  MLflow reads a secret and a model definition by their ids and by nothing
+  else. A create whose name is taken, whose answer was lost or that the
+  database refused looks the holder up in the list of its workspace
+  (`nameConflict`), and so does a rename onto a name that is taken. The
+  lists are not paged.
+- **An import command is given for what the provider's user can read.** The
+  basic-auth app does not filter the lists of the gateway by owner, and on a
+  server with workspaces it refuses a user who is not an administrator the
+  read of what somebody else created. So a create reads the holder it found
+  in the list by its id before it names the import (`holderLookup`): after a
+  refusal the error names the holder and gives no command, which the server
+  would refuse in the same way.
+- **A refused create of a gateway secret on a server with workspaces names the
+  role.** A secret names nothing of somebody else, so the one reason for the
+  refusal is a user without a role in the workspace, which the sentences
+  about every refusal do not mention (`needsARole`).
+- **"Not found" is about the object the call was for, and a write that names a
+  second object asks which.** A model definition is created and updated with
+  the id of a secret, and MLflow answers a secret it does not have in the code
+  of an object that is gone. For a create that can only be the secret. For an
+  update the model definition is read: it is gone only when that read says so
+  (`modelDefinitionUpdateFailure`). The Read of a model definition names
+  nothing but itself, and a model definition whose secret was deleted comes
+  back without one, which is a change the plan shows.
+- **A secret that is in use is deleted, and the destroy says whom it left.**
+  MLflow does not refuse the delete, and neither does the provider: Terraform
+  replaces a secret by destroying the old one before the model definitions of
+  the same configuration get the new one, and a refusal would break that for
+  everybody who has not asked for `create_before_destroy`, which works only
+  with another name. The destroy asks first which model definitions use the
+  secret, which the server no longer knows afterwards, and warns with their
+  names when it is done.
+- **A model definition that an endpoint uses is not deleted, and that is no
+  fault of the server.** MLflow says so as `INVALID_STATE` with the status
+  500: it is sent once, nothing was applied, and the diagnostic names the
+  endpoints, which their list tells in one request (`attachedTo`).
+- **A gateway that is switched off is said in one sentence that names the
+  setting.** Where the server reports the switch, the capability check says
+  it before anything is sent. Where it does not, every route of the gateway
+  answers 501 `NOT_IMPLEMENTED` (`client.IsNotImplemented`), which is final
+  and never "the object is gone" (`gatewayFailure`).
 - **An update of a webhook sends what changed, and always the status**
   (`client.WebhookChange`). The server checks a URL whenever an update carries
   one, and resolves its host: with the URL in every update a webhook whose
@@ -508,6 +568,86 @@ Registered models, versions and aliases:
   The two older releases rename and delete, and the permission keeps the
   old name.
 
+The AI Gateway:
+
+- Its routes are under `/api/3.0/mlflow/gateway/` only. Every success is a 200.
+  A read takes its parameters in the query and every write in a JSON body, the
+  deletes included: an id in the query of a delete is answered as missing. A
+  list without an entry is `{}`, and none of the lists of secrets, model
+  definitions and endpoints is paged. The answers carry no workspace.
+- A server from MLflow 3.17.0 on reports `features_enabled.gateway`, and one
+  that is started with `MLFLOW_ENABLE_AI_GATEWAY=false` answers every route of
+  the gateway, whatever the method and the body, with 501 `NOT_IMPLEMENTED`
+  and a message that names the variable. The two older tested releases have
+  neither the key nor the switch.
+- A secret has the id `s-` and 32 hexadecimal digits, a model definition `d-`,
+  an endpoint `e-`. The names of secrets and of model definitions are unique in
+  their workspace, and free again after a delete. A name that is taken is
+  `RESOURCE_ALREADY_EXISTS` in MLflow's own words, on a create and on the
+  rename of a model definition.
+- Nothing is validated but that the name is not empty: a name of white space,
+  with slashes, colons, quotes or another script is stored as it is, and so
+  are the provider and the model name. PostgreSQL stores a name of 255
+  characters for both, a provider of 64 and a model name of 256; one more is
+  `BAD_REQUEST` with the words of the database, whose statement has the
+  encrypted value in it.
+- A secret without a provider comes back without the field, and so does one
+  that was created with an empty one. An update answers a new name or provider
+  with a success and keeps both.
+- The value of a secret never comes back. Every read has `masked_values`, with
+  the keys of the value: `***` for a value of less than eight characters, and
+  for a longer one its first three and its last four around three dots, so
+  seven of the eight characters of the shortest. The order of the keys is not
+  stable. MLflow keeps this map as JSON written by Python in a column of 500
+  characters, which is the one limit on the keys of a value; the values
+  themselves, and `auth_config`, have none.
+- An update replaces the value as a whole, and `auth_config` as a whole. An
+  empty map of either is no change. A create with an empty value stores a
+  secret without one.
+- From MLflow 3.17.0 on, seen on 3.17.0 itself and not on 3.16.1, the server
+  cuts the white space around `auth_config.api_base`, drops an address that is
+  empty then, and stores what is left of the map, also when that is nothing:
+  `{"api_base": ""}` takes the whole map away, whether there was an address or
+  not. It also checks an address: `https` only, a host that resolves, a public
+  IP address, each refusal a 400 with a sentence that can be passed on. Before
+  3.17.0 the address is stored as it is sent, an empty one included, and no
+  update takes the map away. Every other value is stored as it is on every
+  release, empty ones and empty keys too.
+- The server deletes a secret that model definitions use. They stay, are
+  returned without `secret_id`, and are in no list for a secret any more. An
+  update with a `secret_id` gives them one again.
+- A model definition is created with all four of its texts. An update changes
+  what it is given and takes an empty text for no change; it is applied as a
+  whole or not at all. A `secret_id` the server does not have is answered with
+  `RESOURCE_DOES_NOT_EXIST` and `GatewaySecret not found`, on a create and on
+  an update, and so is the id of a secret of another workspace.
+- The delete of a model definition that an endpoint uses is `INVALID_STATE`
+  with the status 500. The list of the endpoints has each with the model
+  definitions it routes to.
+- An endpoint that is created without `usage_tracking` set to `false` gets an
+  experiment `gateway/<name>` that its delete leaves behind, and the two older
+  tested releases answer a model without a `linkage_type` with a 500 after
+  they made that experiment.
+- The values are encrypted under a key derived from
+  `MLFLOW_CRYPTO_KEK_PASSPHRASE`. Without the variable the server works, on
+  the oldest and the newest tested release, with a passphrase that is built
+  into MLflow, and logs a warning. A server that is started with another
+  passphrase than its secrets were stored under answers every call about them
+  as before, and a call to a model through one of them fails with `Failed to
+  decrypt secret`.
+- Under the auth app a user who is not an administrator creates secrets and
+  model definitions and manages the ones it created. Those of others it reads
+  on a server without workspaces and does not on one with them, where every
+  call that names one by its id is a 403 in plain text, as for what does not
+  exist. The lists are not filtered by owner: on a server with workspaces the
+  lists of secrets, of model definitions and of endpoints show a holder of the
+  role `user` what everybody created in the workspace, the ids and the masked
+  values included. The oldest tested release lists the secrets for a user
+  without a role as well, whom the newest answers with an empty list. A model
+  definition that names the secret of somebody else is a 403 on both. Without
+  a role in a workspace the newest release refuses such a user the create of a
+  secret there, and the two older ones do not.
+
 Webhooks:
 
 - A webhook has a UUID for its id. Names are not unique, the server gives no
@@ -666,6 +806,23 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
 - What differs between the releases of the lanes is decided from the declared
   release and the capability table, as `clearingAction` does, and never from
   what the server reports: every lane then proves the behaviour of its kind.
+- The value of a gateway secret has no delivery to be seen in. What a test
+  proves of it is read off two things. The server shows the keys and a mask of
+  each value to the second client, and the values of a test are random and long
+  enough for their masks to differ (`masked`, `secretIs`). And a proxy between
+  the provider and the server writes down every request with its body
+  (`target.Sent(t)`, `site.through`): that no update was sent, and that one
+  carried no value. Neither shows that the server can call a model with the
+  value, which takes an endpoint and something in the place of the provider of
+  models.
+- The resources of the AI Gateway run in every place, the one of a member
+  included. An endpoint that a test needs is made by the second client
+  (`CreateGatewayEndpoint`), with usage tracking switched off, and the test
+  looks for the experiment that an endpoint would otherwise leave behind.
+- A server whose gateway is switched off is in no lane. Its answers were
+  recorded from one that was started by hand (`gateway-disabled.json`,
+  `server-info-gateway-off.json`), and the unit tests of the client and of both
+  resources replay them.
 - A server that the apply itself starts is `target.StartedLater(t)`: a
   proxy that answers 502 until the test says that the server is up.
 - What a test creates behind Terraform's back it puts out of the way again,
@@ -781,3 +938,7 @@ Dropping the oldest release is the same in reverse: the first entry of
 - The scripts of a release are tested with stand-ins for `git`, `gh`, `gpg`,
   `goreleaser` and the CLIs, and against a local server in the place of a
   registry (`release_test.go` and `publish_test.go` in `test/meta`).
+- A file that a test of `test/meta` goes on to run is written by `writeToRun`,
+  which lets no process start while the file is open: the tests start
+  processes side by side, and a process that was forked at that moment keeps
+  the file open for writing, which makes its run end with "Text file busy".

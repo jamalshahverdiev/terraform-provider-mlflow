@@ -66,7 +66,7 @@ func managedTags(ctx context.Context, onServer map[string]string, declared types
 	return value, diags
 }
 
-// tagsOf reads a map of tags; one that is null has none.
+// tagsOf reads a map of texts, such as tags; one that is null has none.
 func tagsOf(ctx context.Context, value types.Map, diags *diag.Diagnostics) map[string]string {
 	tags := map[string]string{}
 	if !value.IsNull() && !value.IsUnknown() {

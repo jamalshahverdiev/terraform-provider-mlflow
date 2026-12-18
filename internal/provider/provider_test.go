@@ -7,6 +7,9 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -151,7 +154,7 @@ func TestEverySchema(t *testing.T) {
 	for _, registered := range []string{
 		"data source mlflow_server", "data source mlflow_experiment", "resource mlflow_experiment",
 		"data source mlflow_registered_model", "resource mlflow_registered_model", "resource mlflow_registered_model_alias",
-		"resource mlflow_webhook",
+		"resource mlflow_webhook", "resource mlflow_gateway_secret", "resource mlflow_gateway_model_definition",
 	} {
 		if !names[registered] {
 			t.Errorf("the %s is not registered", registered)
@@ -218,6 +221,13 @@ func (p *protocol) object(schema *tfprotov6.Schema, values map[string]any) *tfpr
 			attributes[name] = tftypes.NewValue(attributeType, elements)
 		case events:
 			attributes[name] = tftypes.NewValue(attributeType, typed.elements(attributeType.(tftypes.Set).ElementType))
+		case []string:
+			// A set of texts.
+			elements := make([]tftypes.Value, len(typed))
+			for i, element := range typed {
+				elements[i] = tftypes.NewValue(tftypes.String, element)
+			}
+			attributes[name] = tftypes.NewValue(attributeType, elements)
 		default:
 			attributes[name] = tftypes.NewValue(attributeType, value)
 		}
@@ -299,6 +309,50 @@ func plain(t *testing.T, value tftypes.Value) any {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// TestImportExamplesAreIDsTheResourcesTake: the import.sh of a resource is
+// printed on its page, and a reader writes an own command after it. Each
+// file has two commands, the first for a server without workspaces and the
+// second with a workspace in front of the same id, and the ImportState of the
+// resource has to take both.
+func TestImportExamplesAreIDsTheResourcesTake(t *testing.T) {
+	command := regexp.MustCompile(`(?m)^terraform import (\S+)\.\S+ (\S+)$`)
+	const workspace = "team-a"
+	for _, factory := range New("test")().Resources(t.Context()) {
+		var metadata resource.MetadataResponse
+		factory().Metadata(t.Context(), resource.MetadataRequest{ProviderTypeName: "mlflow"}, &metadata)
+		typeName := metadata.TypeName
+		t.Run(typeName, func(t *testing.T) {
+			path := filepath.Join("..", "..", "examples", "resources", typeName, "import.sh")
+			content, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			commands := command.FindAllStringSubmatch(string(content), -1)
+			if len(commands) != 2 {
+				t.Fatalf("%s has %d import commands, want one without a workspace and one with: %q", path, len(commands), commands)
+			}
+			if got, want := commands[1][2], workspace+"/"+commands[0][2]; got != want {
+				t.Errorf("%s: the id with a workspace is %q, want %q", path, got, want)
+			}
+			for i, found := range commands {
+				if found[1] != typeName {
+					t.Errorf("%s imports a %s", path, found[1])
+				}
+				withWorkspaces := i == 1
+				server := &scripted{t: t, workspaces: withWorkspaces}
+				state, diagnostics := server.configured(nil).importing(typeName, found[2])
+				wantDiagnostics(t, diagnostics)
+				switch {
+				case state == nil:
+					t.Errorf("%s: the import of %q returns no state", path, found[2])
+				case withWorkspaces && state[attrWorkspace] != workspace:
+					t.Errorf("%s: the import of %q has the workspace %#v, want %q", path, found[2], state[attrWorkspace], workspace)
+				}
+			}
+		})
+	}
 }
 
 func texts(diagnostics []*tfprotov6.Diagnostic) string {

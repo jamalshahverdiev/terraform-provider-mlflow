@@ -44,6 +44,14 @@ var (
 		typeName: "mlflow_webhook", noun: "webhook",
 		keeper: "a webhook", keepers: "webhooks", moved: "the webhook", adminOnly: true,
 	}
+	gatewaySecretKind = kind{
+		typeName: "mlflow_gateway_secret", noun: "gateway secret",
+		keeper: "a gateway secret", keepers: "gateway secrets", moved: "the gateway secret",
+	}
+	gatewayModelDefinitionKind = kind{
+		typeName: "mlflow_gateway_model_definition", noun: "model definition",
+		keeper: "a model definition", keepers: "model definitions", moved: "the model definition",
+	}
 )
 
 // importCommand is the command that puts an existing object under a

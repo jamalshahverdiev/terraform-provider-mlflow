@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/client"
 )
@@ -394,5 +395,137 @@ func (v eventName) ValidateString(ctx context.Context, req validator.StringReque
 	if !eventNamePattern.MatchString(req.ConfigValue.ValueString()) {
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid event",
 			fmt.Sprintf("The name %q %s.", req.ConfigValue.ValueString(), v.Description(ctx)))
+	}
+}
+
+// The limits of the objects of the AI Gateway. MLflow validates none of
+// them: they are what the columns of a database hold, which PostgreSQL
+// enforces and SQLite does not. A value of a secret has no limit there, and
+// neither has auth_config. The keys of a secret have one together: see
+// maskedValuesLength.
+const (
+	maxGatewayNameLength   = 255
+	maxLLMProviderLength   = 64
+	maxGatewayModelLength  = 256
+	maxMaskedValuesLength  = 500
+	shortestMaskedValue    = 8
+	maskedValueShownBefore = 3
+	maskedValueShownAfter  = 4
+)
+
+// maskedValuesLength is the number of characters MLflow needs to keep the
+// keys of a secret. It stores them with the masked form of each value, as
+// one JSON text written by Python, in a column of 500 characters: braces
+// around it, each key and each mask in quotes with a colon and a space
+// between them, and a comma and a space between the entries.
+func maskedValuesLength(value map[string]string) int {
+	length := len("{}")
+	for key, element := range value {
+		length += pythonJSONLength(key) + len(": ") + pythonJSONLength(maskOf(element))
+	}
+	if len(value) > 1 {
+		length += len(", ") * (len(value) - 1)
+	}
+	return length
+}
+
+// maskOf is what MLflow shows of a value of a secret, which for a value of
+// eight characters is seven of them. Only its length matters here: the mask
+// itself goes nowhere.
+func maskOf(value string) string {
+	characters := []rune(value)
+	if len(characters) < shortestMaskedValue {
+		return "***"
+	}
+	return string(characters[:maskedValueShownBefore]) + "..." + string(characters[len(characters)-maskedValueShownAfter:])
+}
+
+// pythonJSONLength is the length of a text as Python's json module writes
+// it, the quotes included. It escapes everything outside printable ASCII:
+// the quote, the backslash and the five control characters with a short
+// form take two characters, every other one six, and a character beyond the
+// Basic Multilingual Plane twelve, as two halves.
+func pythonJSONLength(text string) int {
+	length := len(`""`)
+	for _, r := range text {
+		switch {
+		case strings.ContainsRune("\"\\\n\r\t\b\f", r):
+			length += 2
+		case r >= ' ' && r <= '~':
+			length++
+		case r > 0xFFFF:
+			length += 12
+		default:
+			length += 6
+		}
+	}
+	return length
+}
+
+// secretValue holds the value of a gateway secret to the one limit its keys
+// have. A value Terraform does not know yet has a mask of a length nobody
+// can tell, and the server is left to judge.
+type secretValue struct{}
+
+func (secretValue) Description(context.Context) string {
+	return fmt.Sprintf("must have keys that MLflow can keep: it stores them, each with the masked form of its "+
+		"value, as one JSON text of at most %d characters, which is what a server on PostgreSQL takes",
+		maxMaskedValuesLength)
+}
+
+func (v secretValue) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v secretValue) ValidateMap(ctx context.Context, req validator.MapRequest, resp *validator.MapResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	value := map[string]string{}
+	for key, element := range req.ConfigValue.Elements() {
+		text, ok := element.(types.String)
+		if !ok || text.IsNull() || text.IsUnknown() {
+			return
+		}
+		value[key] = text.ValueString()
+	}
+	if needed := maskedValuesLength(value); needed > maxMaskedValuesLength {
+		// The number, and nothing of the values it was counted from.
+		resp.Diagnostics.AddAttributeError(req.Path, "The keys of the secret are too long",
+			fmt.Sprintf("The value %s. The keys of this one need %d.", v.Description(ctx), needed))
+	}
+}
+
+// apiBase is the one key of auth_config that MLflow reads itself.
+const apiBase = "api_base"
+
+// authConfig refuses the api_base that the server would not keep as it is
+// written. From the release that checks the address on, MLflow cuts the
+// white space around it and takes an empty one for none: the state could
+// never agree with such a configuration. What address it accepts is the
+// server's to say.
+type authConfig struct{}
+
+func (authConfig) Description(context.Context) string {
+	return "must not have an " + apiBase + " that is empty or has white space around it: MLflow stores the address " +
+		"without that white space, and an empty one not at all"
+}
+
+func (v authConfig) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v authConfig) ValidateMap(ctx context.Context, req validator.MapRequest, resp *validator.MapResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	address, ok := req.ConfigValue.Elements()[apiBase].(types.String)
+	if !ok || address.IsNull() || address.IsUnknown() {
+		return
+	}
+	text := address.ValueString()
+	if text == "" || strings.TrimFunc(text, pythonSpace) != text {
+		resp.Diagnostics.AddAttributeError(req.Path.AtMapKey(apiBase), "Invalid "+apiBase,
+			"The value "+v.Description(ctx)+".")
 	}
 }

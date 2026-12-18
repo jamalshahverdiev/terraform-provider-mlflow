@@ -251,7 +251,7 @@ func importWorkspace(
 // importedBy names what the import ID of a kind is without a workspace.
 func importedBy(what kind) string {
 	switch what {
-	case experimentKind, webhookKind:
+	case experimentKind, webhookKind, gatewaySecretKind, gatewayModelDefinitionKind:
 		return "its id"
 	case aliasKind:
 		return "the name of its model and its own"
