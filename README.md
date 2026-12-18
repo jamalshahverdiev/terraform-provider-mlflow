@@ -14,7 +14,7 @@ terraform {
   required_providers {
     mlflow = {
       source  = "jamalshahverdiev/mlflow"
-      version = "0.1.0-rc.1"
+      version = "~> 0.1.0"
     }
   }
 }
