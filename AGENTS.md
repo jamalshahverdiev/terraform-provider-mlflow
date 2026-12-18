@@ -22,14 +22,16 @@ internal/provider/            provider.go (schema, Configure, the address
                               keeps it), tags.go, validators.go
 internal/client/              the HTTP client: do.go (the one request path), errors.go, retry.go,
                               paginate.go, server.go (what the server is), one file per API area
-internal/client/testdata/     answers of real MLflow servers, byte for byte, replayed by the unit tests
+internal/client/testdata/     answers of real MLflow servers, byte for byte, replayed by the unit tests,
+                              and the routes of each tested release (routes-<release>.txt)
 internal/capability/          the table of what each group of objects needs from a server, the list of
                               tested MLflow releases, the oldest supported CLIs, and the guide rendered from them
 internal/acctest/             what the acceptance tests share: the lane, the servers, provider blocks,
                               a second client, random names, users and workspaces for one test, the
                               table of the nine proofs every resource owes, the inbox for webhook
                               deliveries and for the calls of an endpoint to its model
-                              (receiver.go), and the CLI run as a user runs it (cli.go)
+                              (receiver.go), the CLI run as a user runs it (cli.go), and the last
+                              release of the provider, installed from the registry (released.go)
 internal/acctest/tally/       counts what a run of the acceptance tests did; hack/testacc.sh pipes into it
 examples/                     provider/provider.tf, data-sources/<name>/data-source.tf,
                               resources/<name>/resource.tf and import.sh
@@ -45,9 +47,13 @@ hack/                         server.sh (test servers, and `mlflow gc` inside on
                               the tag), archives.sh (checks and tries what was built),
                               check-install.sh (installs one version as a user does),
                               publish-release.sh (builds, signs, publishes), verify-release.sh
-                              (waits for the registries)
+                              (waits for the registries); and for MLflow itself: mlflow-routes.sh
+                              with mlflow-routes.py (the routes of a release, read off its image),
+                              mlflow-upstream.sh (the newest release of MLflow, and its routes
+                              against the client)
 tools/                        a module of its own that pins the documentation generator
-.github/workflows/            ci.yml, acceptance.yml, govulncheck.yml, and release.yml for a pushed tag
+.github/workflows/            ci.yml, acceptance.yml, govulncheck.yml, upstream.yml (every day, against
+                              the newest MLflow release), and release.yml for a pushed tag
 .goreleaser.yml               what a release is built of; terraform-registry-manifest.json goes with it
 RELEASING.md                  for the owner: the setup, the steps of a release, what to do when one fails
 CONTRIBUTING.md, SECURITY.md  for everybody else; with .github/ISSUE_TEMPLATE/ and the pull request template
@@ -78,7 +84,8 @@ here so that the failure is not a surprise.
 
 | When you change | Also change | The test that fails otherwise |
 |---|---|---|
-| the tested MLflow releases (`internal/capability`) | the Makefile default, the matrix of `acceptance.yml`, README, anything else that names a release | `TestNothingPinsAnotherMLflowRelease`, `TestMakefileDefaultsToTheNewestTestedRelease`, `TestEveryTestedReleaseHasALane`, `TestReadmeNamesEveryTestedRelease` |
+| the tested MLflow releases (`internal/capability`) | the Makefile default, the matrix of `acceptance.yml`, README, anything else that names a release; and the routes of each: `hack/mlflow-routes.sh <release> > internal/client/testdata/routes-<release>.txt` for a release that comes, and the file removed for one that goes | `TestNothingPinsAnotherMLflowRelease`, `TestMakefileDefaultsToTheNewestTestedRelease`, `TestEveryTestedReleaseHasALane`, `TestReadmeNamesEveryTestedRelease`, `TestEveryTestedReleaseHasItsRoutes`, `TestEveryRouteOfTheClientIsOneTheTestedReleasesServe` |
+| add a call to the client, or change the path of one | its entry in the table of calls of its test file (`experimentCalls` and its neighbours), and a new table in `everyCall` of `routes_test.go`. A path of a part of the API that the client did not call before gets its row of the capability table in `areas` there. A route that a tested release does not have is a call the provider must not send to it: the capability table says from which release on, and the resource asks before it calls. A second path for the same call is a second function with a literal of its own, never a branch in the first | `TestEveryRequestOfTheClientIsSentByATest`, `TestEveryRouteOfTheClientIsOneTheTestedReleasesServe` |
 | the oldest supported Terraform or OpenTofu (`internal/capability`) | `hack/testacc.sh`, the matrix of `acceptance.yml`, README | `TestCLIFloorsAgree` |
 | the capability table | run `make docs` | `TestCompatibilityGuideMatchesTheTable` |
 | a provider attribute or its environment variable | its `MarkdownDescription` (name the variable), `EnvironmentVariables` in `config.go`, then `make docs` | `TestProviderDocsNameEveryAttributeAndEnvVar`, `TestEnvironmentVariables` |
@@ -96,6 +103,9 @@ here so that the failure is not a surprise.
 | the acceptance matrix | every lane is one row under `include` with `mlflow`, `cli` and `cli-version`; the job passes all three on | `TestLanesRunWhatTheyDeclare`, `TestEveryTestedReleaseHasALane`, `TestCLIFloorsAgree` |
 | a Makefile target or a script under `hack/` | the workflows that call it; the recipes of `test`, `testacc`, `server-up` and `server-down` are spelt out in a test | `TestWorkflowsCallMakeTargetsThatExist`, `TestScriptsExistAndAreExecutable`, `TestMakefileRunsTheWholeSuite` |
 | add or remove an acceptance test or subtest | `ACCEPTANCE_TESTS` in `hack/testacc.sh`; a full run prints the number | the run itself: `make testacc` fails on another number |
+| a release of the provider is published | in the first pull request after it: `LastRelease` in `internal/acctest/released.go`, and the resources and data sources of that release in `releasedConfiguration` of `internal/provider/released_state_test.go`, each with every attribute a configuration can set, and each resource a second time without them; the entries of `upgraded` there go, for the schema versions that the release has. Not in the pull request that prepares the release: no registry has the version then | `TestReleasedStateTestFollowsTheLastRelease`, which fails when the release after it is prepared, a pre-release of it included; `TestAccReleasedState`, which holds the configuration to the schema that the installed release gives and names each entry of `upgraded` that is left over |
+| add a state upgrader and a schema version | its entry in `upgraded` of `internal/provider/released_state_test.go`: the resource, the attribute as the last release wrote it, the name it has now (none when it is gone), how its value is written now, and the schema version | `TestAccReleasedState`, which otherwise reports the attribute as lost or changed |
+| `upstream.yml`, `hack/mlflow-upstream.sh`, `hack/mlflow-routes.sh` or `hack/mlflow-routes.py` | the workflow runs `make upstream-routes` and names no release and no variable; the script names the test of the client it runs (`ROUTES_TEST`), which is the one test that reads the list the script writes, and waits for the line in which that test says what it compared (the release, and the number of routes that the script wrote); a list starts with the release that the MLflow of the image says it is; a release from outside is three numbers before it is used | `TestUpstreamWorkflowLooksAtTheNewestRelease`, `TestUpstreamRoutesCannotPassWithoutComparing`, `TestUpstreamFindsTheNewestFullReleaseWithAnImage`, `TestRoutesScriptAsksTheReleaseForItsRoutes`, `TestMakefileRunsTheWholeSuite` |
 | which servers the acceptance tests run | nothing: CI always runs all four | `TestLanesDeclareAllServers`, `TestWorkflowsCannotPassWithoutChecking` |
 | add a test server | `Servers()` and what its name promises in `internal/acctest/lane.go`, `ALL_SERVERS` and its address in `hack/testacc.sh`, the default of `hack/server.sh up` and its `gc`, `MLFLOW_ACC_SERVERS` in the Makefile, the service in `test/server/compose.yaml` | `TestLanesDeclareAllServers`, `TestMakefileRunsTheWholeSuite`, `TestTestaccSetsUpTheRun`, `TestServerScriptRemovesAnExperimentForGood`, `TestComposeServersAreWhatTheirNamesPromise` |
 | what a server of `test/server/compose.yaml` is started with (database, static prefix, administrator) | `gc` in `hack/server.sh`, which gives the same to `mlflow gc` | `TestServerScriptRemovesAnExperimentForGood` |
@@ -125,6 +135,19 @@ here so that the failure is not a surprise.
 - **One request path.** Every HTTP request goes through `do` in
   `internal/client/do.go`; every API method goes through `call`, which first
   makes sure the server is one the provider accepts.
+- **A request is written as a literal, one to a function.** `request{...}` is
+  how the tests find every request the client can send, and the function it
+  is in is how they tell that a test sent it. Each is held to the routes of
+  every tested release (`routes_test.go`): MLflow removes and moves routes
+  between releases, and a route that is gone is otherwise found by the apply
+  of a user.
+- **The method and the path of a request are in its literal**, written from
+  constants, the parameters of the function and the helpers that build a
+  path. A function that chose between two paths in a branch would be run by
+  a test for one of them, and the other would be held to no list. So a path
+  that MLflow moved gets a function of its own for the releases that have
+  it, with its call in the tables. Nothing outside `do.go` makes or sends a
+  request of `net/http`.
 - **Errors are classified by MLflow's `error_code`, not by the HTTP status.**
   `RESOURCE_ALREADY_EXISTS` is a 400; `INVALID_STATE` and `FEATURE_DISABLED`
   are 500. A 404 without an `error_code` is a missing route
@@ -907,7 +930,8 @@ Webhooks:
 | `make lint` | golangci-lint at the pinned version | nothing |
 | `make docs` | the generators; CI fails on a difference | `terraform` on the PATH |
 | `make govulncheck` | known vulnerabilities in reachable code | network |
-| `make server-up`, `make testacc [TF_CLI=tofu]`, `make server-down` | the acceptance tests | Docker, Terraform or OpenTofu |
+| `make server-up`, `make testacc [TF_CLI=tofu]`, `make server-down` | the acceptance tests | Docker, Terraform or OpenTofu, and for one test the registry of that CLI |
+| `make upstream-routes` | the routes the client calls against those of the newest MLflow release | Docker, `curl`, `jq`, network |
 
 The acceptance tests (`TestAcc*`) run the provider of the working tree
 inside the test process, driven by a real CLI, against the servers of
@@ -1069,6 +1093,32 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
   resources and data sources of the gateway replay them.
 - A server that the apply itself starts is `target.StartedLater(t)`: a
   proxy that answers 502 until the test says that the server is up.
+- One test needs the registry of the CLI: `TestAccReleasedState` applies a
+  configuration with the last release of the provider and then runs it with
+  the provider of the working tree. `acctest.Released(t)` downloads that
+  release once for the test, with `providers mirror` of the CLI, from the
+  Terraform Registry or, under OpenTofu, from its registry; every place of
+  the test installs it from that directory, so a lane makes one download of
+  some megabytes. The registry says where the archive is, and that is
+  GitHub for both: the download needs the registry of the CLI, `github.com`
+  and the host that `github.com` redirects the download of a release to. A
+  download that fails fails the test with a sentence that says so; it never
+  skips. Nothing else of the suite needs a network beyond the test servers.
+- That test sets two variables of the process, the settings file of the CLI
+  and `TF_ACC_PROVIDER_NAMESPACE`, under which the framework offers the
+  provider of the working tree: a state names its provider by the address of
+  the registry, and the framework's own namespace is `hashicorp`. The test
+  compares the address in the state of its two steps. So it does not run
+  beside other tests, and its places run one after the other.
+- What that test rests on, it checks itself. Which provider sent a request is
+  read off the request at the proxy, where each names itself and its version
+  (`sentByTheRelease`, `readByTheTree`): the step that writes the state is
+  the release's, and everything after it the working tree's. The
+  configuration is held to the schema that the installed release gives
+  (`covers`): every resource and data source of the release, every attribute
+  a configuration can set, between the places, and each resource once
+  without everything that a configuration may leave out. And every block of
+  the configuration is in the state that is compared (`blocksIn`).
 - What a test creates behind Terraform's back it puts out of the way again,
   under a name that frees the one it had: the servers of a lane have to
   serve a second run of the suite.
@@ -1079,6 +1129,72 @@ them to `internal/client/testdata/` with a line in its README. A call is
 tested twice: for what it sends, and against every answer a real server
 gives to such a call (`checkRequests` and `checkFailures` in
 `experiments_test.go`).
+
+The same tables say which routes the client calls. `routes_test.go` makes
+every call of every table once and writes down what leaves the client, with
+the functions that were on the stack; the source says which functions build
+a request. A function that builds one and was on no stack is a call without
+a test, and fails. What was sent is held to the routes of each tested
+release, which `hack/mlflow-routes.sh` read off the image of the release:
+it builds there the application that `mlflow server` would serve, without
+authentication, with the basic-auth app and with workspaces, and lists what
+it routes. Nothing is started. The lists say which routes there are, not
+what they answer: a route is listed also when a setting of the server
+switches it off, and a route that keeps its path may take other parameters.
+A route that only newer releases have is not looked for in the list of an
+older one when the capability table says so (`areas` gives every path its
+row); there is no list of exceptions.
+
+A list starts with the release it was read off, `# MLflow <release>`, as the
+MLflow of the image names itself: `hack/mlflow-routes.py` lists for no other
+release than the one it was asked for, and the tests hold that line to the
+name of the file. No route went away between the tested releases, so the
+list of one would otherwise pass for the list of another.
+
+What the tables send is not all that the code could send, and the source is
+held to what keeps the difference small (`readSource`). A stack says that a
+function ran, not which route it chose: so a literal that takes its method
+or its path from a variable the function sets itself is refused, and so is a
+path that is set after the literal. A request that does not go through `do`
+would be seen by no test: so the names of `net/http` that make or send a
+request are refused outside `do.go`, and the HTTP client of the provider is
+made in `client.go` alone. Two things stay open. A path that a helper or a
+caller of the function chooses in a branch is sent for the values the tables
+give it, and for no other. And a request that another package sends for the
+provider is not looked for at all: every request of the provider is one of
+`internal/client`.
+
+`make upstream-routes` does the same for a release that is not a tested
+one: the newest full release of MLflow that has an image, which
+`hack/mlflow-upstream.sh` asks the package index and the registry of the
+images for, without a token. The workflow `Upstream` runs it every day and
+for every pull request, and says in its log which release it looked at. The
+script is green only when the one test of the client that reads its list
+says what it compared: that release, the number of routes the script wrote,
+and no request of the client without a route. A test that passed without
+saying so compared something else, or nothing.
+When it fails:
+
+- It names a route and the release: MLflow removed or moved what the client
+  calls, and the first user of that release gets an error page for it. Find
+  where the route went, and begin with "A new MLflow release".
+- A failure that names the package index or the registry is not about
+  MLflow: the release could not be found. The next run asks again.
+- On a pull request it is about MLflow unless the pull request changed the
+  client or its tests: the last run on the schedule tells which.
+
+The target pulls the image of that release, which is some gigabytes: remove
+it afterwards on a machine with a small disk.
+
+The acceptance tests are not run against that release. A release that is
+newer than the newest tested one is a server the provider treats in another
+way on purpose: what the tested releases refuse in the plan, such as an
+event of a webhook that they do not have, is left to such a server. The
+tests of those refusals (`TestAccWebhookResource_refused`,
+`TestAccGatewayEndpointResource_refused`) expect the sentence of the plan,
+so a lane of such a release fails in them, and in nothing else as long as
+MLflow answers as before. A release older than the newest tested one runs
+as any lane: `make server-up testacc server-down MLFLOW_VERSION=<release>`.
 
 Unit tests of a resource talk to the provider as Terraform does, without
 Terraform (`protocol_test.go`), against a server that answers from a script
@@ -1129,7 +1245,11 @@ middle of an operation, an id that was given away.
    more, that call ends at the server itself (`extra_hosts` in
    `compose.yaml`) and `TestAccGatewaySecretResource_reachesTheModel` fails:
    find out where the release looks for the address before anything else, and
-   leave the entry where it is.
+   leave the entry where it is. A release that is newer than the tested ones
+   also fails in `TestAccWebhookResource_refused` and
+   `TestAccGatewayEndpointResource_refused`, and those failures are expected
+   until step 4: the provider leaves to such a server what it refuses in the
+   plan for a tested one.
 3. Compare its answers with the recorded ones in
    `internal/client/testdata/` for anything the client reads: the three
    questions of `server.go`, the error bodies. Behaviour has changed in patch
@@ -1137,7 +1257,13 @@ middle of an operation, an id that was given away.
 4. Add the release to `tested` in `internal/capability/capability.go`, in
    place of the previous newest one unless that one marks a boundary worth
    keeping. The tests of "Kept in step by hand" then name every other place.
-5. `make docs`, and the steps of "After a change".
+5. Record its routes, and remove the list of a release that is no longer
+   tested:
+   `hack/mlflow-routes.sh <release> > internal/client/testdata/routes-<release>.txt`.
+   The unit tests of the client then say which of its calls the release has
+   no route for. The daily run of `make upstream-routes` has said the same
+   since the day the release came out.
+6. `make docs`, and the steps of "After a change".
 
 Dropping the oldest release is the same in reverse: the first entry of
 `tested` is the oldest release the provider accepts.
@@ -1148,7 +1274,45 @@ Dropping the oldest release is the same in reverse: the first entry of
   green: checks (lint, unit tests, generated docs, the archives of a release
   built and installed), acceptance (every tested
   MLflow release, both CLIs at their oldest supported and a current release)
-  and vulnerabilities.
+  and vulnerabilities. A fourth, `Upstream`, compares the routes of the newest
+  release of MLflow, which is not a tested one, with what the client calls:
+  "Tests" says what its failure means.
+- **A schema that is released is in the state of every user.** An attribute
+  may be added, optional or computed, and a description, a validator that
+  refuses what the server refused anyway, or a plan modifier may change. What
+  changes how a state of the last release is read needs a state upgrader and
+  a new schema version, in the same change: an attribute that is renamed,
+  removed or gets another type; another format of an `id`; a computed value
+  that is written in another form. Two changes no upgrader covers, and they
+  wait for a major version: an import ID that no longer takes the form the
+  docs gave, and a default that changes what a configuration without the
+  attribute means. `TestAccReleasedState` is how the rule is held: it applies
+  a configuration with the last release from the registry, with every
+  resource and data source of that release, each once with everything set
+  and once with nothing but what is required, and the provider of the working
+  tree then has to plan nothing, keep every value of that state, send nothing
+  but reads, and destroy what the release created. A change that fails it is
+  not released as it is.
+- **A state upgrader says in the test what it does.** To the comparison of
+  the two states, an attribute that an upgrader renamed is one that is gone.
+  So the change that brings the upgrader adds an entry to `upgraded` in
+  `internal/provider/released_state_test.go`: the resource, the attribute as
+  the last release wrote it, its name now, the form of its value now, and
+  the schema version. The test then expects exactly that: the value under
+  its new name, the old name gone, a state of that version. It fails for an
+  entry that no upgrader acted on, and for one whose version the last
+  release already wrote, which is how the entry goes in the first pull
+  request after the release.
+- That test follows the last release, and no older one. `LastRelease` in
+  `internal/acctest/released.go` names it, and moves in the first pull
+  request after a release, together with the new resources in the
+  configuration of the test (`internal/provider/released_state_test.go`). A
+  pre-release moves nothing, and the release after a full one, a pre-release
+  of it too, is not prepared before the pin has moved.
+  Once there are schema versions, the states of older releases are the
+  business of the unit tests of the upgraders: each upgrader is tested with a
+  state as its release wrote it, and the acceptance test proves the newest
+  step with a real one.
 - The changelog is written with the change, not at release time.
 - A release is the pull request that `make release-prepare` writes, and a tag
   that the owner pushes. `RELEASING.md` has the steps, and what only the owner

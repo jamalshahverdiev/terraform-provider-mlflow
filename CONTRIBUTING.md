@@ -57,7 +57,10 @@ make server-up testacc MLFLOW_VERSION=3.15.2 TESTARGS='-run TestAccServerDataSou
 
 A run without `TESTARGS` is one of the whole suite. It fails when a test was
 skipped or when the number of tests that passed is not the one in
-`hack/testacc.sh`.
+`hack/testacc.sh`. One test, `TestAccReleasedState`, installs the last release of
+the provider as the CLI does, so the suite needs the network for that one
+download: the registry of the CLI, and `github.com` with the host it redirects a
+download to, because that is where the registry has the archive.
 
 ## A pull request
 
@@ -65,5 +68,9 @@ skipped or when the number of tests that passed is not the one in
   in the [changelog](CHANGELOG.md).
 - Commit what `make docs` writes, and never edit `docs/` by hand.
 - CI runs the checks above on every tested release of MLflow, with both CLIs.
+- The workflow "Upstream" compares what the provider calls with the newest
+  release of MLflow, every day and for every pull request. When it fails for a
+  pull request that did not change the client, it is about that release and
+  not about the pull request.
 
 Contributions are under the licence of the project, [Apache 2.0](LICENSE).

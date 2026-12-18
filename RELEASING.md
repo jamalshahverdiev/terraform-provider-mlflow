@@ -167,6 +167,32 @@ the registry wants at least one. That, and the OpenTofu registry, are part of
    the Terraform Registry and in the OpenTofu registry, install it in an empty
    directory and start it. The release is done when both are green.
 
+8. After a full release, the first pull request moves the test of the released
+   state to it, before anything else is merged. From now on every user has a
+   state that this version wrote, and `TestAccReleasedState` is what fails when a
+   change would read such a state differently:
+
+   - set `LastRelease` in `internal/acctest/released.go` to the version, without
+     the `v`;
+   - add what the release brought to `releasedConfiguration` in
+     `internal/provider/released_state_test.go`: every new resource and data
+     source, each with every attribute a configuration can set, and each new
+     resource a second time with none of them; and the new attributes of what
+     was there before. The test asks the installed release what it takes, and
+     names what the configuration leaves out;
+   - take out of `upgraded`, in the same file, the entries for the schema
+     versions that this release has. The test names each of them;
+   - run `make server-up testacc server-down`, once more with `TF_CLI=tofu`. The
+     test installs the version from the registry of the CLI, so it passes only
+     when step 7 did.
+
+   The pull request of the release itself cannot do this: no registry has the
+   version yet, and `make release-check` refuses a tree in which more than the
+   changelog and the README changed. A pre-release moves nothing. When the step
+   is forgotten, `make test` fails in the pull request that prepares the next
+   release, or the first pre-release of it, and that pull request is then
+   closed until the step is done.
+
 ## The first release
 
 The first release is a pre-release, because the first run through both

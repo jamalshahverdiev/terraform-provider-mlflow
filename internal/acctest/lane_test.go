@@ -633,7 +633,8 @@ func TestRecorded(t *testing.T) {
 	}
 }
 
-// The proxy of Sent hands the body on as it came, and keeps a copy.
+// The proxy of Sent hands the body on as it came, and keeps a copy, with
+// the name the sender gave itself.
 func TestSent(t *testing.T) {
 	t.Parallel()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -644,14 +645,15 @@ func TestSent(t *testing.T) {
 
 	target, sent := Target{Server: Plain, URL: upstream.URL}.Sent(t)
 	const body = `{"secret_id":"s-1","secret_value":{"api_key":"a value"}}`
-	for _, call := range []struct{ method, path, body string }{
-		{http.MethodGet, "/api/3.0/mlflow/gateway/secrets/get", ""},
-		{http.MethodPost, "/api/3.0/mlflow/gateway/secrets/update", body},
+	for _, call := range []struct{ method, path, body, agent string }{
+		{http.MethodGet, "/api/3.0/mlflow/gateway/secrets/get", "", "terraform-provider-mlflow/0.1.0"},
+		{http.MethodPost, "/api/3.0/mlflow/gateway/secrets/update", body, "terraform-provider-mlflow/acctest"},
 	} {
 		request, err := http.NewRequestWithContext(t.Context(), call.method, target.URL+call.path, strings.NewReader(call.body))
 		if err != nil {
 			t.Fatal(err)
 		}
+		request.Header.Set("User-Agent", call.agent)
 		response, err := plainHTTP.Do(request)
 		if err != nil {
 			t.Fatal(err)
@@ -663,8 +665,11 @@ func TestSent(t *testing.T) {
 		}
 	}
 	want := []Request{
-		{Method: http.MethodGet, Path: "/api/3.0/mlflow/gateway/secrets/get"},
-		{Method: http.MethodPost, Path: "/api/3.0/mlflow/gateway/secrets/update", Body: body},
+		{Method: http.MethodGet, Path: "/api/3.0/mlflow/gateway/secrets/get", Agent: "terraform-provider-mlflow/0.1.0"},
+		{
+			Method: http.MethodPost, Path: "/api/3.0/mlflow/gateway/secrets/update", Body: body,
+			Agent: "terraform-provider-mlflow/acctest",
+		},
 	}
 	if got := sent(); !slices.Equal(got, want) {
 		t.Errorf("Sent() recorded %+v, want %+v", got, want)
