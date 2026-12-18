@@ -338,19 +338,53 @@ func (target Target) Client(t *testing.T) *client.Client {
 // a path with a doubled slash like the path without it.
 func (target Target) Recorded(t *testing.T) (Target, func() []string) {
 	t.Helper()
+	proxied, sent := target.Sent(t)
+	return proxied, func() []string {
+		requests := sent()
+		paths := make([]string, len(requests))
+		for i, request := range requests {
+			paths[i] = request.Path
+		}
+		return paths
+	}
+}
+
+// Request is one request that went through the proxy of Sent.
+type Request struct {
+	Method string
+	// Path is the path as it was sent, with the prefix of the server.
+	Path string
+	// Body is what the request carried, as it was sent.
+	Body string
+}
+
+// Sent is Recorded with all of each request: the method, the path and the
+// body. It shows what no answer of the server does: that a request was not
+// sent at all, and what a request left out. The value of a secret travels
+// in such a body and comes back in no answer.
+func (target Target) Sent(t *testing.T) (Target, func() []Request) {
+	t.Helper()
 	var (
-		mu    sync.Mutex
-		paths []string
+		mu       sync.Mutex
+		requests []Request
 	)
 	proxied := target.proxied(t, nil, func(r *httputil.ProxyRequest) {
+		var body []byte
+		if r.Out.Body != nil {
+			// Read here and put back, so that the server gets what the
+			// provider sent. A body that cannot be read is sent on as far as
+			// it came, and the server answers for it.
+			body, _ = io.ReadAll(r.Out.Body)
+			r.Out.Body = io.NopCloser(bytes.NewReader(body))
+		}
 		mu.Lock()
-		paths = append(paths, r.In.URL.EscapedPath())
+		requests = append(requests, Request{Method: r.In.Method, Path: r.In.URL.EscapedPath(), Body: string(body)})
 		mu.Unlock()
 	})
-	return proxied, func() []string {
+	return proxied, func() []Request {
 		mu.Lock()
 		defer mu.Unlock()
-		return slices.Clone(paths)
+		return slices.Clone(requests)
 	}
 }
 

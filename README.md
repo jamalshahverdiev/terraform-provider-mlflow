@@ -1,8 +1,9 @@
 # Terraform provider for MLflow
 
 A Terraform and OpenTofu provider for an MLflow server that you run yourself:
-experiments, registered models and their aliases, and webhooks as code, with
-import for everything it manages.
+experiments, registered models and their aliases, webhooks, and the secrets and
+model definitions of the AI Gateway as code, with import for everything it
+manages.
 
 This is an independent project. It is not affiliated with or endorsed by the
 MLflow project. MLflow™ is a trademark of LF Projects, LLC.
@@ -55,10 +56,13 @@ resource "mlflow_registered_model" "fraud" {
 | Registered models | [`mlflow_registered_model`](docs/resources/registered_model.md) | [`mlflow_registered_model`](docs/data-sources/registered_model.md) |
 | Aliases of registered models | [`mlflow_registered_model_alias`](docs/resources/registered_model_alias.md) | in the one of the model |
 | Webhooks | [`mlflow_webhook`](docs/resources/webhook.md) | |
+| Secrets of the AI Gateway | [`mlflow_gateway_secret`](docs/resources/gateway_secret.md) | |
+| Model definitions of the AI Gateway | [`mlflow_gateway_model_definition`](docs/resources/gateway_model_definition.md) | |
 | The server itself | | [`mlflow_server`](docs/data-sources/server.md) |
 
 An experiment or a registered model that holds data is not destroyed unless the
-configuration says so. The secret of a webhook is in no plan and no state.
+configuration says so. The secret of a webhook and the value of a gateway secret
+are in no plan and no state.
 
 ## Compatibility
 

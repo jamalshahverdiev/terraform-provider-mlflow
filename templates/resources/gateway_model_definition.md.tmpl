@@ -1,0 +1,64 @@
+---
+page_title: "{{.Name}} {{.Type}} - {{.RenderedProviderName}}"
+subcategory: ""
+description: |-
+{{ .Description | plainmarkdown | trimspace | prefixlines "  " }}
+---
+
+# {{.Name}} ({{.Type}})
+
+{{ .Description | trimspace }}
+
+## Example Usage
+
+{{ tffile "examples/resources/mlflow_gateway_model_definition/resource.tf" }}
+
+## The secret
+
+`secret_id` is the id of a [gateway secret](gateway_secret.md) of the same
+workspace. Take it from the resource, as the example does: Terraform then
+creates the secret first, destroys it last, and gives the model definition the
+new id when the secret is replaced.
+
+MLflow deletes a secret that model definitions use and leaves them without one.
+For a model definition of this resource that is a change like any other: the
+next plan shows `secret_id` as missing on the server, and the apply sets it
+again. When the secret of the configuration is gone as well, the apply fails and
+says that it is the secret that does not exist.
+
+Under MLflow's basic-auth app a user who is not an administrator can name only a
+secret that it may use: one it created or was granted access to.
+
+## Endpoints
+
+MLflow does not delete a model definition that an endpoint of the AI Gateway
+routes to. The destroy then fails, changes nothing, and names the endpoints.
+Take the model definition out of them, or delete them, and destroy again.
+
+## Workspaces
+
+On a server started with `--enable-workspaces` a model definition lives in a
+workspace, the one of its secret. It cannot move: a change of the workspace
+replaces it. The guide [Workspaces](../guides/workspaces.md) has the rules, and
+what a misspelt workspace does.
+
+## Without administrator rights
+
+Under the basic-auth app a user who is not an administrator manages the model
+definitions it created. The guide
+[Compatibility](../guides/compatibility.md#without-administrator-rights) says what
+such a user can do with those of others.
+
+{{ .SchemaMarkdown | trimspace }}
+
+## Import
+
+A model definition is imported by its id: the server reads one by nothing else.
+On a server that runs with workspaces the workspace can go in front; without it,
+the model definition is looked for in the workspace of the provider
+configuration.
+
+{{ codefile "shell" "examples/resources/mlflow_gateway_model_definition/import.sh" }}
+
+The guide [Importing existing objects](../guides/importing.md) has the request
+that lists the ids, import blocks and generated configuration.

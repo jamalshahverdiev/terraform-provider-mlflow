@@ -5,6 +5,20 @@ its line to "Unreleased"; a release turns that section into its notes.
 
 ## Unreleased
 
+- Resource `mlflow_gateway_secret`: the credentials of a provider of models for
+  MLflow's AI Gateway, with its name, provider, `auth_config` and workspace. The
+  value is write-only and in no plan and no state, and neither is what the server
+  shows of it: the state has the names of its keys. An import does not bring the
+  value, so the first apply after one sends the value of the configuration. See
+  [Secrets](docs/guides/secrets.md).
+- Resource `mlflow_gateway_model_definition`: a model of a provider of models and
+  the gateway secret it is called with. Name, secret, provider and model name
+  change in place. One that an endpoint uses is not destroyed, and the error names
+  the endpoints.
+- A user of MLflow's basic-auth app who is not an administrator can manage the
+  gateway secrets and model definitions it created; see
+  [Compatibility](docs/guides/compatibility.md).
+
 ## v0.1.0
 
 The first release: experiments, registered models, their aliases and webhooks of

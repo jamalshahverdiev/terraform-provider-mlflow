@@ -175,17 +175,27 @@ func TestCheck(t *testing.T) {
 
 		{
 			name: "gateway switched off", info: noGateway, feature: Gateway,
-			want: "AI Gateway secrets, model definitions and endpoints: the AI Gateway must be enabled; this server reports it disabled",
+			want: "AI Gateway secrets and model definitions: the AI Gateway must be switched on, which is the setting " +
+				"MLFLOW_ENABLE_AI_GATEWAY of the server; this server reports it switched off",
 		},
 		{
 			name: "gateway on a file store", info: fileStore, feature: Gateway,
-			want: "AI Gateway secrets, model definitions and endpoints: a database as the backend store is needed; this server reports FileStore",
+			want: "AI Gateway secrets and model definitions: a database as the backend store is needed; this server reports FileStore",
 		},
 		{
 			name: "gateway on an old server", info: at(Version{3, 7, 9}), feature: Gateway,
-			want: "AI Gateway secrets, model definitions and endpoints: MLflow 3.8.0 or newer is needed; this server reports 3.7.9",
+			want: "AI Gateway secrets and model definitions: MLflow 3.8.0 or newer is needed; this server reports 3.7.9",
 		},
 		{name: "gateway as a non-admin", info: nonAdmin, feature: Gateway},
+		{
+			name: "removing a secret's auth_config on the last release that cannot", info: at(Version{3, 16, 1}),
+			feature: GatewaySecretClearing,
+			want:    "Removing the auth_config of a gateway secret in place: MLflow 3.17.0 or newer is needed; this server reports 3.16.1",
+		},
+		{
+			name: "removing a secret's auth_config on the first release that can", info: at(Version{3, 17, 0}),
+			feature: GatewaySecretClearing,
+		},
 
 		{
 			name: "budgets one patch too old", info: at(Version{3, 11, 0}), feature: GatewayBudgets,
@@ -194,7 +204,8 @@ func TestCheck(t *testing.T) {
 		{name: "budgets on the first release with them", info: at(Version{3, 11, 1}), feature: GatewayBudgets},
 		{
 			name: "budgets with the gateway off", info: noGateway, feature: GatewayBudgets,
-			want: "AI Gateway budget policies: the AI Gateway must be enabled; this server reports it disabled",
+			want: "AI Gateway budget policies: the AI Gateway must be switched on, which is the setting " +
+				"MLFLOW_ENABLE_AI_GATEWAY of the server; this server reports it switched off",
 		},
 
 		{
@@ -260,7 +271,9 @@ func TestCheck(t *testing.T) {
 
 func TestTableRows(t *testing.T) {
 	t.Parallel()
-	want := []Feature{Tracking, Registry, Webhooks, WebhookClearing, Gateway, GatewayBudgets, Workspaces, Auth}
+	want := []Feature{
+		Tracking, Registry, Webhooks, WebhookClearing, Gateway, GatewaySecretClearing, GatewayBudgets, Workspaces, Auth,
+	}
 	rows := Table()
 	if len(rows) != len(want) {
 		t.Fatalf("the table has %d rows, want %d", len(rows), len(want))
@@ -299,6 +312,12 @@ func TestGuide(t *testing.T) {
 			"an administrator as the provider's user where the basic-auth app runs |",
 		"| Removing the description or the secret of a webhook in place | 3.16.0 or newer | a database as the backend store; " +
 			"an administrator as the provider's user where the basic-auth app runs |",
+		"| AI Gateway secrets and model definitions | every supported release | a database as the backend store; " +
+			"the AI Gateway switched on |",
+		"| Removing the auth_config of a gateway secret in place | 3.17.0 or newer | a database as the backend store; " +
+			"the AI Gateway switched on |",
+		"unless the server was started with\n`MLFLOW_ENABLE_AI_GATEWAY=false`.",
+		"MLflow " + Newest().String() + " holds gateway secrets to this as well",
 		"**A server newer than " + Newest().String() + "** is used as if it were " + Newest().String() + ":",
 	} {
 		if !strings.Contains(guide, want) {

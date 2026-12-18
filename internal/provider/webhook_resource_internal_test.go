@@ -894,7 +894,13 @@ func TestWebhookPlan(t *testing.T) {
 		{
 			name: "a description that may turn out to be none: no replacement, and a warning", version: "3.14.0", state: webhookProbe(nil),
 			config: webhookConfig(attributes{"description": unknown{}}), want: attributes{"description": unknown{}, "id": probeWebhook},
-			wantWarnings: []string{openReplacement, "The value of description is known only during the apply.", "older than MLflow 3.16.0", "-replace"},
+			// The sentence is shared with the gateway secret, which gives it
+			// another noun and another release.
+			wantWarnings: []string{
+				openReplacement, "The value of description is known only during the apply.",
+				"the webhook has to be replaced, because a server older than MLflow 3.16.0 cannot remove it",
+				"and leaves the webhook as it is.", "-replace",
+			},
 		},
 		{
 			name: "a secret that may turn out to be none: the same", version: "3.14.0", state: webhookProbe(hasSecret),

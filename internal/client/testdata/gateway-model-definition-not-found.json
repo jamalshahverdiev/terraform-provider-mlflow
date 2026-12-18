@@ -1,0 +1,1 @@
+{"error_code": "RESOURCE_DOES_NOT_EXIST", "message": "GatewayModelDefinition not found (model_definition_id='d-00000000000000000000000000000000')", "sqlstate": "KAM00", "error_class": "RESOURCE_NOT_FOUND"}

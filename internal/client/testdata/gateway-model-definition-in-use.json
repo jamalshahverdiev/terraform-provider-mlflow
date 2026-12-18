@@ -1,0 +1,1 @@
+{"error_code": "INVALID_STATE", "message": "Cannot delete model definition that is currently in use by endpoints. Detach it from all endpoints first.", "sqlstate": "XXM00", "error_class": "CLIENT_INTERNAL_ERROR"}

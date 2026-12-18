@@ -22,6 +22,7 @@ const (
 	codeFeatureDisabled        = "FEATURE_DISABLED"
 	codeTemporarilyUnavailable = "TEMPORARILY_UNAVAILABLE"
 	codeInternalError          = "INTERNAL_ERROR"
+	codeNotImplemented         = "NOT_IMPLEMENTED"
 )
 
 // APIError is an answer of the server that is not a success.
@@ -269,6 +270,15 @@ func IsFeatureDisabled(err error) bool {
 	}
 	apiErr, ok := errors.AsType[*APIError](err)
 	return ok && apiErr.workspacesOff()
+}
+
+// IsNotImplemented reports MLflow's NOT_IMPLEMENTED: the server has the route
+// and, as it is started, does not serve it. It is the answer of every route
+// of the AI Gateway on a server whose gateway is switched off, and it is
+// final: nothing was applied, and the server says the same until it is
+// started in another way.
+func IsNotImplemented(err error) bool {
+	return hasCode(err, codeNotImplemented)
 }
 
 // IsUnauthenticated reports that the server wants credentials or rejected

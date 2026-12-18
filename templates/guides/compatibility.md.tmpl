@@ -59,10 +59,18 @@ provider found.
 | Registered models and aliases | every supported release | a database as the backend store |
 | Webhooks | every supported release | a database as the backend store; an administrator as the provider's user where the basic-auth app runs |
 | Removing the description or the secret of a webhook in place | 3.16.0 or newer | a database as the backend store; an administrator as the provider's user where the basic-auth app runs |
+| AI Gateway secrets and model definitions | every supported release | a database as the backend store; the AI Gateway switched on |
+| Removing the auth_config of a gateway secret in place | 3.17.0 or newer | a database as the backend store; the AI Gateway switched on |
 
-One row is no requirement. Where the server cannot remove the description or
+Two rows are no requirement. Where the server cannot remove the description or
 the secret of a webhook, the plan replaces the
-[`mlflow_webhook`](../resources/webhook.md) resource instead.
+[`mlflow_webhook`](../resources/webhook.md) resource instead; and where it
+cannot remove the `auth_config` of a gateway secret, the
+[`mlflow_gateway_secret`](../resources/gateway_secret.md) resource.
+
+The AI Gateway is switched on unless the server was started with
+`MLFLOW_ENABLE_AI_GATEWAY=false`. A release that does not have that
+switch always serves the gateway.
 
 ## Without administrator rights
 
@@ -71,7 +79,7 @@ an administrator. This is what a user who is not one can do, with no further
 permission on a server without workspaces, and with the role `user` in the
 workspace on a server with them:
 
-| Experiments, registered models, aliases | Without workspaces | With workspaces |
+| Experiments, registered models, aliases, gateway secrets, model definitions | Without workspaces | With workspaces |
 |---|---|---|
 | created by this user | everything | everything |
 | of other users | read and import | nothing |
@@ -79,7 +87,7 @@ workspace on a server with them:
 Webhooks need an administrator on both.
 
 What the server refuses is an error that says `Permission denied` and names
-the object. Two things follow from the last column:
+the object. Three things follow from the table:
 
 - The server gives the same refusal for an object that does not exist. One that
   was removed on the server is therefore not planned to be created again: its
@@ -89,7 +97,11 @@ the object. Two things follow from the last column:
   for a `removed` block, and that read is refused as well.
 - A user without a role in a workspace can do nothing there. The server makes
   the roles `user` and `admin` for each workspace it creates, and none for
-  the workspace `default`.
+  the workspace `default`. MLflow 3.18.1 holds gateway secrets to this as well;
+  the older tested releases let such a user create one.
+- A model definition can name only a gateway secret that its user may use. The
+  secret of another user is refused, also on a server without workspaces, where
+  it can be read.
 
 An administrator gives a user the role through the API of the server. The first call
 lists the roles of the workspace, the second assigns one by its `id`:

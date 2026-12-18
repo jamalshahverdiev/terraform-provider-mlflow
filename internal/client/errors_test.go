@@ -22,6 +22,7 @@ const (
 	classBadRequest       class = "bad request"
 	classInvalidParameter class = "invalid parameter"
 	classFeatureDisabled  class = "feature disabled"
+	classNotImplemented   class = "not implemented"
 	classUnauthenticated  class = "unauthenticated"
 	classPermissionDenied class = "permission denied"
 	classHostRefused      class = "host refused"
@@ -44,6 +45,7 @@ func classesOf(err error) []class {
 		{IsBadRequest, classBadRequest},
 		{IsInvalidParameter, classInvalidParameter},
 		{IsFeatureDisabled, classFeatureDisabled},
+		{IsNotImplemented, classNotImplemented},
 		{IsUnauthenticated, classUnauthenticated},
 		{IsPermissionDenied, classPermissionDenied},
 		{IsHostRefused, classHostRefused},
@@ -173,6 +175,31 @@ func TestErrorClassification(t *testing.T) {
 			wantClasses: []class{classFeatureDisabled}, wantCode: "FEATURE_DISABLED",
 			wantError: "GET /api/2.0/mlflow/thing: HTTP 500 FEATURE_DISABLED: Workspace APIs are not available: " +
 				"workspaces are not enabled on this server",
+		},
+		{
+			// The gateway is switched off. The status is one of a server at
+			// fault, and the write was not applied: nothing ambiguous.
+			name: "not implemented is a 501", method: "POST", status: 501, body: "gateway-disabled.json",
+			wantClasses: []class{classNotImplemented}, wantCode: "NOT_IMPLEMENTED",
+			wantError: "POST /api/2.0/mlflow/thing: HTTP 501 NOT_IMPLEMENTED: The AI Gateway feature is disabled. " +
+				"Set MLFLOW_ENABLE_AI_GATEWAY=true to enable it.",
+		},
+		{
+			// The delete of a model definition that an endpoint uses.
+			name: "a refusal for what is in use is a 500", method: "DELETE", status: 500,
+			body:        "gateway-model-definition-in-use.json",
+			wantClasses: []class{classInvalidState}, wantCode: "INVALID_STATE",
+			wantError: "DELETE /api/2.0/mlflow/thing: HTTP 500 INVALID_STATE: Cannot delete model definition that is " +
+				"currently in use by endpoints. Detach it from all endpoints first.",
+		},
+		{
+			// The message ends with the statement and its parameters, among
+			// them the encrypted value of the secret; the client cuts it there.
+			name: "a secret name longer than its column", method: "POST", status: 400,
+			body:        "gateway-secret-name-too-long-postgres.json",
+			wantClasses: []class{classBadRequest}, wantCode: "BAD_REQUEST",
+			wantError: "POST /api/2.0/mlflow/thing: HTTP 400 BAD_REQUEST: (psycopg.errors.StringDataRightTruncation) " +
+				"value too long for type character varying(255)",
 		},
 		{
 			name: "unauthenticated, plain text", status: 401, body: "unauthenticated.txt",

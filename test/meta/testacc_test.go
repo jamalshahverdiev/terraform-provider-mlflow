@@ -10,15 +10,31 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/capability"
 )
 
+// writeToRun writes a file that a test may go on to run: a stand-in for a
+// command, or the copy of a script.
+//
+// No process is started while the file is open for writing. The tests of
+// this package start processes side by side, a process that is forked
+// inherits every open file until it runs its own program, and Linux runs no
+// file that anybody has open for writing: the run would now and then end
+// with "Text file busy", on a busy machine more often. So the write holds
+// the lock that os/exec takes for a fork.
+func writeToRun(path string, content []byte, mode os.FileMode) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(path, content, mode)
+}
+
 // fakeTool writes an executable that stands in for a command on the PATH.
 func fakeTool(t *testing.T, dir, name, script string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+	if err := writeToRun(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }

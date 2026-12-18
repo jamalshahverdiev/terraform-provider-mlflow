@@ -16,6 +16,11 @@ import (
 // database. The other value MLflow reports is "FileStore".
 const SQLStore = "SqlStore"
 
+// GatewaySwitch is the environment variable an MLflow server is started with
+// to switch its AI Gateway on or off. A release that has the switch reports
+// its position; an older one has neither and always serves the gateway.
+const GatewaySwitch = "MLFLOW_ENABLE_AI_GATEWAY"
+
 // The oldest CLI releases the provider supports. hack/testacc.sh refuses to
 // run the acceptance tests with anything older, and a test holds the script,
 // the workflow matrix and the docs to these two values.
@@ -80,9 +85,12 @@ const (
 	// keeps both.
 	WebhookClearing Feature = "webhook_clearing"
 	Gateway         Feature = "gateway"
-	GatewayBudgets  Feature = "gateway_budgets"
-	Workspaces      Feature = "workspaces"
-	Auth            Feature = "auth"
+	// GatewaySecretClearing is taking the whole auth_config away from a
+	// gateway secret. An older server has no request that does it.
+	GatewaySecretClearing Feature = "gateway_secret_clearing"
+	GatewayBudgets        Feature = "gateway_budgets"
+	Workspaces            Feature = "workspaces"
+	Auth                  Feature = "auth"
 )
 
 // Requirement is one row of the table: what a feature needs from the server.
@@ -119,8 +127,12 @@ var table = []Requirement{
 		Since: Version{Major: 3, Minor: 16}, SQLStore: true, Admin: true,
 	},
 	{
-		Feature: Gateway, Label: "AI Gateway secrets, model definitions and endpoints",
-		Since: Version{Major: 3, Minor: 8}, SQLStore: true, GatewayEnabled: true, NotManaged: true,
+		Feature: Gateway, Label: "AI Gateway secrets and model definitions",
+		Since: Version{Major: 3, Minor: 8}, SQLStore: true, GatewayEnabled: true,
+	},
+	{
+		Feature: GatewaySecretClearing, Label: "Removing the auth_config of a gateway secret in place",
+		Since: Version{Major: 3, Minor: 17}, SQLStore: true, GatewayEnabled: true,
 	},
 	{
 		Feature: GatewayBudgets, Label: "AI Gateway budget policies",
@@ -174,8 +186,8 @@ func Check(info ServerInfo, feature Feature) error {
 		},
 		{
 			failed:   row.GatewayEnabled && !info.GatewayEnabled,
-			needed:   "the AI Gateway must be enabled",
-			reported: "it disabled",
+			needed:   "the AI Gateway must be switched on, which is the setting " + GatewaySwitch + " of the server",
+			reported: "it switched off",
 		},
 		{
 			failed:   row.WorkspacesEnabled && !info.WorkspacesEnabled,

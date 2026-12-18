@@ -8,7 +8,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
-	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -204,7 +203,7 @@ func (r *webhookResource) ModifyPlan(
 		func(_ *client.Client, info capability.ServerInfo) {
 			planEvents(ctx, info, resp)
 			if !clearsWebhooks(info) && !req.State.Raw.IsNull() {
-				open = planReplacementToClear(ctx, req, resp)
+				open = planWebhookReplacementToClear(ctx, req, resp)
 			}
 		})
 	if req.State.Raw.IsNull() || resp.Diagnostics.HasError() {
@@ -220,7 +219,7 @@ func (r *webhookResource) ModifyPlan(
 	case replaced && state.SecretWOVersion.IsNull() && planned.SecretWOVersion.IsNull():
 		warnOfLostSecret(state, resp)
 	case !replaced:
-		warnOfOpenReplacement(open, resp)
+		warnOfOpenReplacement(webhookKind, capability.WebhookClearing, open, resp)
 	}
 }
 
@@ -235,23 +234,6 @@ func warnOfLostSecret(state webhookModel, resp *resource.ModifyPlanResponse) {
 			"webhook will not have it: the server will not sign its calls, and a receiver that checks the signature "+
 			"will refuse them.\n\nTo give the new webhook a secret, set %s and %s.",
 			state.Name.ValueString(), state.ID.ValueString(), attrSecretWO, attrSecretWOVersion))
-}
-
-// warnOfOpenReplacement says how the apply ends when an attribute turns
-// out to be null on a server that cannot take its value away. Terraform
-// lets no apply turn an update into a replacement, and blames the provider
-// for the attempt. The plan cannot avoid that: a replacement that it plans
-// in advance is refused in the same way when there is a value after all.
-func warnOfOpenReplacement(open []string, resp *resource.ModifyPlanResponse) {
-	clearing, _ := capability.Lookup(capability.WebhookClearing)
-	for _, name := range open {
-		resp.Diagnostics.AddAttributeWarning(path.Root(name), "The apply may need another plan",
-			fmt.Sprintf("The value of %s is known only during the apply. If it turns out to be null, the webhook has "+
-				"to be replaced, because a server older than MLflow %s cannot remove it, and an apply cannot turn the "+
-				"update of this plan into a replacement. It then fails with \"Provider produced inconsistent final "+
-				"plan\" and leaves the webhook as it is.\n\nIn that case plan again if the value is known by then, or "+
-				"else plan the replacement yourself, with the -replace option.", name, clearing.Since))
-	}
 }
 
 // planEvents refuses the events that the server is known not to have: it
@@ -274,39 +256,25 @@ func planEvents(ctx context.Context, info capability.ServerInfo, resp *resource.
 			info.Version, strings.Join(eventNames(strange), ", "), strings.Join(eventNames(knownEvents), ", ")))
 }
 
-// planReplacementToClear plans a replacement where the configuration no
-// longer has the description or the secret and the server cannot take it
-// away. An update would be answered with a success and change nothing: the
-// description would show as a difference for ever, and the secret would go
-// on signing without anybody knowing. What is lost with the old webhook is
-// its id, and a secret that the state does not know of: see
+// planWebhookReplacementToClear plans a replacement where the configuration
+// no longer has the description or the secret and the server cannot take
+// it away. An update would be answered with a success and change nothing:
+// the description would show as a difference for ever, and the secret would
+// go on signing without anybody knowing. What is lost with the old webhook
+// is its id, and a secret that the state does not know of: see
 // warnOfLostSecret.
 //
 // The version of the secret stands for the secret here, because it is what
-// the state has. The attributes that are returned have a value in the state
-// and one in the plan that is not known yet, and so may turn out to be null.
-func planReplacementToClear(
+// the state has.
+func planWebhookReplacementToClear(
 	ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse,
 ) (open []string) {
 	var state, planned webhookModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	resp.Diagnostics.Append(resp.Plan.Get(ctx, &planned)...)
-	for _, attribute := range []struct {
-		name          string
-		held, planned attr.Value
-	}{
-		{attrDescription, state.Description, planned.Description},
-		{attrSecretWOVersion, state.SecretWOVersion, planned.SecretWOVersion},
-	} {
-		switch {
-		case attribute.held.IsNull():
-		case attribute.planned.IsNull():
-			resp.RequiresReplace = append(resp.RequiresReplace, path.Root(attribute.name))
-		case attribute.planned.IsUnknown():
-			open = append(open, attribute.name)
-		}
-	}
-	return open
+	return planReplacementToClear(resp,
+		clearable{attrDescription, state.Description, planned.Description},
+		clearable{attrSecretWOVersion, state.SecretWOVersion, planned.SecretWOVersion})
 }
 
 // settings is everything a create says about the webhook but its secret.

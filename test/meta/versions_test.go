@@ -405,7 +405,12 @@ func TestDocsNameOnlyVariablesTheProviderReads(t *testing.T) {
 	// What `mlflow gc` needs on a server with workspaces, which the guide to
 	// soft delete says.
 	const workspaces = "MLFLOW_ENABLE_WORKSPACES"
-	ofTheServer := append([]string{hosts, workspaces}, webhooks...)
+	// What a server keeps the values of gateway secrets under, which the
+	// test servers are started with; and the switch of the AI Gateway, which
+	// they are not: a server that was started with it switched off names the
+	// variable itself, in the answer that was recorded from it.
+	const passphrase, gatewaySwitch = "MLFLOW_CRYPTO_KEK_PASSPHRASE", capability.GatewaySwitch
+	ofTheServer := append([]string{hosts, workspaces, passphrase, gatewaySwitch}, webhooks...)
 	development := []string{"MLFLOW_VERSION", "MLFLOW_ACC_SERVERS"}
 	files := map[string][]string{"README.md": development, "AGENTS.md": development, "CHANGELOG.md": nil}
 	for _, path := range slices.Concat(walk(t, "docs"), walk(t, "templates"), walk(t, "examples")) {
@@ -446,6 +451,23 @@ func TestDocsNameOnlyVariablesTheProviderReads(t *testing.T) {
 					server, variable)
 			}
 		}
+	}
+	secretPage := read(t, "templates/resources/gateway_secret.md.tmpl")
+	if !strings.Contains(secretPage, "`"+passphrase+"`") {
+		t.Errorf("the page of mlflow_gateway_secret does not name %s", passphrase)
+	}
+	for _, server := range acctest.Servers() {
+		if compose.Services[string(server)].Environment[passphrase] == "" {
+			t.Errorf("the test server %q runs without %s, which the page of mlflow_gateway_secret tells users to set",
+				server, passphrase)
+		}
+	}
+	if answer := read(t, "internal/client/testdata/gateway-disabled.json"); !strings.Contains(answer, gatewaySwitch+"=true") {
+		t.Errorf("the recorded answer of a server whose gateway is switched off does not name %s, which the errors of "+
+			"the provider and the compatibility guide give as the setting", gatewaySwitch)
+	}
+	if guide := capability.Guide(); !strings.Contains(guide, "`"+gatewaySwitch+"=false`") {
+		t.Errorf("the compatibility guide does not name %s", gatewaySwitch)
 	}
 	// And every variable the provider reads is told to the user somewhere.
 	for _, variable := range provided {

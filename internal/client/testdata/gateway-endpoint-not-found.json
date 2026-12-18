@@ -1,0 +1,1 @@
+{"error_code": "RESOURCE_DOES_NOT_EXIST", "message": "GatewayEndpoint not found (endpoint_id='e-2fe2fc03c87b41769b27c258e5937b61')", "sqlstate": "KAM00", "error_class": "RESOURCE_NOT_FOUND"}
