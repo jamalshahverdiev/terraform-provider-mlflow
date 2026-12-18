@@ -222,14 +222,23 @@ func TestAccDocs_importing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, alias, found := strings.Cut(string(content), `resource "mlflow_registered_model_alias" "champion"`)
+	// Only in the block of the alias: the CLI writes the resources in another
+	// order each time, and an experiment after the alias that named the model
+	// would depend on it, and be destroyed with it.
+	t.Logf("generated.tf:\n%s", content)
+	const header = `resource "mlflow_registered_model_alias" "champion"`
+	before, rest, found := strings.Cut(string(content), header)
 	if !found {
 		t.Fatalf("no alias was generated:\n%s", content)
 	}
+	alias, after, found := strings.Cut(rest, "\n}\n")
+	if !found {
+		t.Fatalf("the block of the alias does not end:\n%s", rest)
+	}
 	alias = regexp.MustCompile(`(?m)^  name( +)= "fraud-detection"$`).
 		ReplaceAllString(alias, "  name$1= mlflow_registered_model.fraud.name")
-	if !strings.Contains(alias, "mlflow_registered_model.fraud.name") {
-		t.Fatalf("the generated alias does not name its model:\n%s", alias)
+	if strings.Count(alias, "mlflow_registered_model.fraud.name") != 1 {
+		t.Fatalf("the generated alias does not name its model once:\n%s", alias)
 	}
 	write := func(name, text string) {
 		t.Helper()
@@ -237,7 +246,7 @@ func TestAccDocs_importing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("generated.tf", before+`resource "mlflow_registered_model_alias" "champion"`+alias)
+	write("generated.tf", before+header+alias+"\n}\n"+after)
 	prints(t, cli.Run(t, "plan", "-no-color"), four)
 	prints(t, cli.Run(t, "apply", "-no-color", "-auto-approve"), "4 imported, 0 added, 0 changed, 0 destroyed.")
 	cli.Write(t, "")
@@ -250,9 +259,13 @@ func TestAccDocs_importing(t *testing.T) {
 	if model := s.modelNamed(t, "fraud-detection"); model.LatestVersion != 1 || len(model.Aliases) != 0 {
 		t.Errorf("a destroy that was refused left the registered model %+v, want it with its version and no alias", model)
 	}
-	cli.Run(t, "apply", "-no-color", "-auto-approve")
+	prints(t, cli.Run(t, "apply", "-no-color", "-auto-approve"), "Resources: 1 added, 0 changed, 0 destroyed.")
 	if model := s.modelNamed(t, "fraud-detection"); model.Aliases["champion"] != 1 {
 		t.Errorf("the apply did not put the alias back: %+v", model)
+	}
+	// The destroy of the model was for the model and its alias alone.
+	if got := s.experimentWithID(t, experiment); got.Name != "fraud-detection" || got.LifecycleStage != client.StageActive {
+		t.Errorf("the destroy of the registered model reached the experiment: %+v", got)
 	}
 
 	commands := replaced(t, blockWith(t, importingGuide, "shell", "terraform import mlflow_webhook"), map[string]string{
