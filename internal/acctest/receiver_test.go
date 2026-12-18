@@ -97,3 +97,41 @@ func TestDeliveries(t *testing.T) {
 		t.Errorf("the servers call %s and the test reads %s; want the same path on both sides", first.URL, first.outside)
 	}
 }
+
+// The call of a model carries the key of a gateway secret, and the check
+// for it says yes or no and nothing of the key.
+func TestCalledWithKey(t *testing.T) {
+	call := Delivery{Headers: map[string]string{"authorization": "Bearer the-key-of-the-test"}}
+	tests := []struct {
+		name string
+		call Delivery
+		key  string
+		want bool
+	}{
+		{name: "the key", call: call, key: "the-key-of-the-test", want: true},
+		{name: "another key", call: call, key: "another-key-of-the-test"},
+		{name: "the start of the key", call: call, key: "the-key"},
+		{name: "an empty key", call: call},
+		{name: "a call without credentials", call: Delivery{Headers: map[string]string{}}, key: "the-key-of-the-test"},
+		{
+			name: "a call with other credentials", key: "the-key-of-the-test",
+			call: Delivery{Headers: map[string]string{"authorization": "Basic the-key-of-the-test"}},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.call.CalledWithKey(tc.key); got != tc.want {
+				t.Errorf("CalledWithKey() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+// The path under an inbox is the same path on both sides.
+func TestInboxAt(t *testing.T) {
+	inbox := Inbox{URL: receiverInside + "/inbox-1", outside: "http://127.0.0.1:5005/inbox-1"}
+	under := inbox.At("/chat/completions")
+	if under.URL != receiverInside+"/inbox-1/chat/completions" || under.outside != "http://127.0.0.1:5005/inbox-1/chat/completions" {
+		t.Errorf("At() = %+v, want the path /chat/completions under both addresses of the inbox", under)
+	}
+}
