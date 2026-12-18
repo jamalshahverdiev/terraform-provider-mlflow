@@ -10,7 +10,7 @@ Manages the configuration of an [MLflow](https://mlflow.org) server that you
 run yourself, from Terraform or OpenTofu.
 
 This is an independent project. It is not affiliated with or endorsed by the
-MLflow project. MLflow is a trademark of LF Projects, LLC.
+MLflow project. MLflow™ is a trademark of LF Projects, LLC.
 
 The provider talks to the server's REST API. It does not install MLflow and
 does not manage its database or its artifact store. Managed MLflow on
