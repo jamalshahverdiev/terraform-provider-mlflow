@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -628,6 +630,44 @@ func TestRecorded(t *testing.T) {
 	}
 	if got := paths(); fmt.Sprint(got) != "[/mlflow/version /mlflow//api/2.0/mlflow/x]" {
 		t.Errorf("recorded paths = %v", got)
+	}
+}
+
+// The proxy of Sent hands the body on as it came, and keeps a copy.
+func TestSent(t *testing.T) {
+	t.Parallel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_, _ = fmt.Fprintf(w, "%s %s %s", r.Method, r.URL.Path, body)
+	}))
+	t.Cleanup(upstream.Close)
+
+	target, sent := Target{Server: Plain, URL: upstream.URL}.Sent(t)
+	const body = `{"secret_id":"s-1","secret_value":{"api_key":"a value"}}`
+	for _, call := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/3.0/mlflow/gateway/secrets/get", ""},
+		{http.MethodPost, "/api/3.0/mlflow/gateway/secrets/update", body},
+	} {
+		request, err := http.NewRequestWithContext(t.Context(), call.method, target.URL+call.path, strings.NewReader(call.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := plainHTTP.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if want := call.method + " " + call.path + " " + call.body; err != nil || string(answer) != want {
+			t.Errorf("the server behind the proxy saw %q, %v; want %q", answer, err, want)
+		}
+	}
+	want := []Request{
+		{Method: http.MethodGet, Path: "/api/3.0/mlflow/gateway/secrets/get"},
+		{Method: http.MethodPost, Path: "/api/3.0/mlflow/gateway/secrets/update", Body: body},
+	}
+	if got := sent(); !slices.Equal(got, want) {
+		t.Errorf("Sent() recorded %+v, want %+v", got, want)
 	}
 }
 
