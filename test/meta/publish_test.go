@@ -562,11 +562,33 @@ func TestPublishRefuses(t *testing.T) {
 
 // registry is a stand-in for a registry that answers the first requests for
 // the list of versions with the first answers, and the last one from then on.
+// It offers the package of a version at once.
 func registry(t *testing.T, answers ...string) (address string, asked *atomic.Int32) {
 	t.Helper()
+	return registryWithPackagesAfter(t, 0, answers...)
+}
+
+// registryWithPackagesAfter is a registry that answers the first questions for
+// the package of a version with a 404, as one does that lists a version
+// before it offers its packages.
+func registryWithPackagesAfter(t *testing.T, refused int32, answers ...string) (address string, asked *atomic.Int32) {
+	t.Helper()
 	asked = new(atomic.Int32)
+	var packages atomic.Int32
+	const provider = "/v1/providers/jamalshahverdiev/mlflow/"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/providers/jamalshahverdiev/mlflow/versions" {
+		version, isPackage := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, provider), "/download/linux/amd64")
+		switch {
+		case r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path, provider):
+			t.Errorf("the registry was asked %s %s", r.Method, r.URL.Path)
+		case isPackage && version != "" && !strings.Contains(version, "/"):
+			if packages.Add(1) <= refused {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write([]byte("{}"))
+			return
+		case r.URL.Path != provider+"versions":
 			t.Errorf("the registry was asked %s %s", r.Method, r.URL.Path)
 		}
 		switch answer := answers[min(int(asked.Add(1)), len(answers))-1]; answer {
@@ -613,14 +635,25 @@ func TestVerifyRelease(t *testing.T) {
 	tests := []struct {
 		name, cli string
 		answers   []string
-		want      []string
-		fails     bool
-		asked     int32
+		// refused is how often the registry answers the question for the
+		// package of the version with a 404.
+		refused int32
+		want    []string
+		fails   bool
+		asked   int32
 	}{
 		{name: "there at once", cli: "terraform", answers: []string{listed}, want: []string{"lists jamalshahverdiev/mlflow 0.1.0-rc.1", "installed and started"}, asked: 1},
 		{
 			name: "there after a while", cli: "tofu", answers: []string{"404", "503", "<html>", other, listed},
 			want: []string{"waiting for jamalshahverdiev/mlflow 0.1.0-rc.1 in the OpenTofu registry", "installed and started"}, asked: 5,
+		},
+		{
+			name: "listed before its packages", cli: "tofu", answers: []string{listed}, refused: 2, asked: 3,
+			want: []string{"(the version in its list, and no package of it yet (HTTP 404))", "installed and started"},
+		},
+		{
+			name: "the packages never come", cli: "tofu", answers: []string{listed}, refused: 100, fails: true, asked: 6,
+			want: []string{"after 6 questions", "does not offer its packages yet", "Never move or reuse the tag"},
 		},
 		{
 			name: "Terraform never learns of it", cli: "terraform", answers: []string{other}, fails: true, asked: 6,
@@ -658,7 +691,7 @@ func TestVerifyRelease(t *testing.T) {
 			bin := t.TempDir()
 			cliStandIn(t, bin, signedInstall, schema(t, dataSources, resources))
 			fakeTool(t, bin, "sleep", `echo "$1" >> "`+bin+`/slept"`)
-			address, asked := registry(t, tc.answers...)
+			address, asked := registryWithPackagesAfter(t, tc.refused, tc.answers...)
 			output, status := script(t, root, bin, "hack/verify-release.sh",
 				[]string{"TERRAFORM_REGISTRY=" + address, "TOFU_REGISTRY=" + address, "VERIFY_ATTEMPTS=6"}, "v"+version, tc.cli)
 			if (status != 0) != tc.fails {
