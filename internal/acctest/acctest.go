@@ -356,6 +356,9 @@ type Request struct {
 	Path string
 	// Body is what the request carried, as it was sent.
 	Body string
+	// Agent is the User-Agent of the request, in which the provider names
+	// itself and its version: it tells which provider sent the request.
+	Agent string
 }
 
 // Sent is Recorded with all of each request: the method, the path and the
@@ -378,7 +381,9 @@ func (target Target) Sent(t *testing.T) (Target, func() []Request) {
 			r.Out.Body = io.NopCloser(bytes.NewReader(body))
 		}
 		mu.Lock()
-		requests = append(requests, Request{Method: r.In.Method, Path: r.In.URL.EscapedPath(), Body: string(body)})
+		requests = append(requests, Request{
+			Method: r.In.Method, Path: r.In.URL.EscapedPath(), Body: string(body), Agent: r.In.UserAgent(),
+		})
 		mu.Unlock()
 	})
 	return proxied, func() []Request {

@@ -22,6 +22,7 @@ sends and not against what its source suggests.
 | `forbidden.txt` | `GET users/get` as a user who is not an administrator | 403 | 3.18.1 |
 | `server-info-<release>.json` | `GET server-info` | 200 | as named |
 | `server-info-gateway-off.json` | `GET server-info` of a server started with `MLFLOW_ENABLE_AI_GATEWAY=false` | 200 | 3.18.1 |
+| `routes-<release>.txt` | no request: the release in the first line and then every route of it, a method and a path to a line, as `hack/mlflow-routes.sh <release>` reads them off its image | | as named |
 | `users-current.json` | `GET users/current` as the administrator, auth app | 200 | 3.18.1 |
 | `experiment-create.json` | `POST experiments/create` | 200 | 3.18.1 |
 | `experiment-get.json` | `GET experiments/get` of an experiment with two tags, one of them empty, and an artifact location of its own | 200 | 3.18.1 |
@@ -197,6 +198,17 @@ exception is the answer of the host check, which is `text/plain`.
 The messages MLflow passes on from PostgreSQL differ between the releases:
 3.14.0 and 3.15.2 use a driver that sets the statement off with an empty
 line, 3.18.1 one that does not. The client cuts both before the statement.
+
+`routes-<release>.txt` is no answer. It is the list of the routes a server of
+that release has, without authentication, with the basic-auth app or with
+workspaces, written by `hack/mlflow-routes.sh`, which asks the MLflow of the
+image for them and starts no server. `routes_test.go` holds every request the
+client sends to the list of each tested release. The first line names the
+release, `# MLflow <release>`, as the MLflow of the image names itself, and the
+tests hold it to the name of the file. A value in a path is written
+`<name>`, and `<path:name>` when it takes the rest of the path. The list does
+not say what a route answers, and a route is in it also when a setting of the
+server switches it off.
 
 The password hash in `user-already-exists-3.14.0.json` belongs to a
 throwaway account of a test server. The file is kept because it shows why

@@ -1,0 +1,37 @@
+name: Upstream
+
+on:
+  pull_request:
+  schedule:
+    # Every day at 04:23 UTC: MLflow publishes a release without any change
+    # to this repository, and a route the provider calls may go with it.
+    - cron: "23 4 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# The job looks at the newest full release of MLflow that has an image, which
+# hack/mlflow-upstream.sh finds and names in its log. From the day it comes
+# out until it is a tested one, nothing else looks at it, and a failure here
+# says which call it breaks before the apply of a user does. The tested
+# releases are the business of the acceptance workflow.
+jobs:
+  # The routes the client calls against the routes that release serves, read
+  # off its image without starting a server.
+  routes:
+    name: Routes of the newest MLflow
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Compare the routes
+        run: make upstream-routes

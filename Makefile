@@ -99,6 +99,13 @@ testacc: ## Acceptance tests against the running test servers (TF_CLI=terraform|
 
 comma := ,
 
+# What .github/workflows/upstream.yml runs every day. The release is the
+# newest one MLflow has published, which hack/mlflow-upstream.sh finds: no
+# variable names it, and MLFLOW_VERSION does not choose it.
+.PHONY: upstream-routes
+upstream-routes: ## Fail when the client calls a route that the newest MLflow release does not serve.
+	hack/mlflow-upstream.sh routes
+
 ##@ Release
 
 # RELEASING.md has the steps of a release. A pushed tag does the rest, in
