@@ -1,9 +1,42 @@
 package client
 
 import (
+	"context"
 	"net/http"
 	"testing"
 )
+
+func userCalls(t *testing.T) []apiCall {
+	t.Helper()
+	return []apiCall{
+		{
+			name: "CreateUser", route: "POST /api/2.0/mlflow/users/create",
+			invoke: func(ctx context.Context, c *Client) error {
+				_, err := c.CreateUser(ctx, "probe-user", "probe-password-1234")
+				return err
+			},
+			wantBody: `{"password":"probe-password-1234","username":"probe-user"}`,
+			success:  `{"user":{"id":2,"is_admin":false,"username":"probe-user"}}`,
+		},
+		{
+			name: "DeleteUser", route: "DELETE /api/2.0/mlflow/users/delete",
+			invoke: func(ctx context.Context, c *Client) error {
+				return c.DeleteUser(ctx, "probe-user")
+			},
+			wantBody: `{"username":"probe-user"}`, success: testdata(t, "empty.json"), repeated: true,
+		},
+	}
+}
+
+func TestUserRequests(t *testing.T) {
+	t.Parallel()
+	checkRequests(t, userCalls(t))
+}
+
+func TestUserFailures(t *testing.T) {
+	t.Parallel()
+	checkFailures(t, userCalls(t))
+}
 
 func TestCreateUser(t *testing.T) {
 	t.Parallel()

@@ -483,6 +483,7 @@ func TestWorkflowsCallMakeTargetsThatExist(t *testing.T) {
 	for _, target := range []string{
 		"lint", "lint-config", "build", "test", "docs", "govulncheck", "server-up", "testacc", "server-down",
 		"release-config", "release-snapshot", "release-try", "release-build", "goreleaser",
+		"upstream-routes",
 	} {
 		if !called[target] {
 			t.Errorf("no workflow calls `make %s` any more; if that is intended, update this list", target)
@@ -555,6 +556,9 @@ func TestMakefileRunsTheWholeSuite(t *testing.T) {
 		"testacc":     {`hack/testacc.sh "$(TF_CLI)" $(TESTARGS)`},
 		"server-up":   {"hack/server.sh up $(subst $(comma), ,$(MLFLOW_ACC_SERVERS))"},
 		"server-down": {"hack/server.sh down"},
+		// The release is the one the script finds: no variable of make
+		// chooses it.
+		"upstream-routes": {"hack/mlflow-upstream.sh routes"},
 		// Nothing but the workflow publishes: what a person can call by hand
 		// leaves GitHub alone.
 		"release-prepare":  {`hack/release.sh prepare "$(VERSION)"`},

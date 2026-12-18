@@ -71,7 +71,9 @@ are in no plan and no state.
 The provider needs MLflow 3.14.0 or newer and refuses an older server. Every
 change is tested against real servers of MLflow 3.14.0, 3.15.2 and 3.18.1:
 without authentication, with the basic-auth app, and with the basic-auth app and
-workspaces, each on SQLite, and the last one on PostgreSQL too.
+workspaces, each on SQLite, and the last one on PostgreSQL too. Every day the
+routes the provider calls are compared with the ones that the newest release of
+MLflow serves.
 
 | CLI | Oldest supported release |
 |---|---|
