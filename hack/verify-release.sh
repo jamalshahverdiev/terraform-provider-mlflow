@@ -51,9 +51,9 @@ jq --null-input --compact-output --sort-keys \
   '{protocols: $protocols, platforms: ($platforms | split("\n") | sort)}' > "${work}/expected"
 
 # listed <address>: true when the registry lists the version as it was
-# published. Otherwise `seen` says what it answered: "unknown" when it does not
-# know the provider, "missing" when it knows other versions of it, and
-# anything else in words.
+# published, and offers a package of it. Otherwise `seen` says what it
+# answered: "unknown" when it does not know the provider, "missing" when it
+# knows other versions of it, and anything else in words.
 listed() {
   local status
   status="$(curl --silent --show-error --location --max-time 20 --output "${work}/versions" \
@@ -84,7 +84,16 @@ listed() {
   elif ! cmp --silent "${work}/found" "${work}/expected"; then
     seen="the version with $(cat "${work}/found"), and not with $(cat "${work}/expected")"
   else
-    return 0
+    # A registry can list a version before it offers its packages: the
+    # OpenTofu registry did so for five minutes, in which the CLI was told
+    # that the version has no package for the platform.
+    status="$(curl --silent --show-error --location --max-time 20 --output /dev/null \
+      --write-out '%{http_code}' "${1%/versions}/${version}/download/linux/amd64" 2> "${work}/error")" || {
+      seen="no answer: $(cat "${work}/error")"
+      return 1
+    }
+    if [ "${status}" = 200 ]; then return 0; fi
+    seen="the version in its list, and no package of it yet (HTTP ${status})"
   fi
   return 1
 }
@@ -93,6 +102,13 @@ listed() {
 # as its last answer tells.
 way_on() {
   case "$1:${seen}" in
+    *"no package of it yet"*)
+      cat << EOF
+The registry lists ${source} ${version} and does not offer its packages yet.
+It publishes the two one after the other, some minutes apart. Start this check
+again.
+EOF
+      ;;
     terraform:unknown)
       cat << EOF
 The Terraform Registry does not know ${source}. Publish it once by hand, when

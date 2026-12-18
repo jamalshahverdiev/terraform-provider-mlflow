@@ -262,7 +262,9 @@ refused it. Leave the tag and the release alone.
 This registry needs no webhook. If the release waited for its approval for
 long, it looks again only after a similar time. Start the job again some hours
 later. Where it says that no signature was checked, the registry has the
-provider and not its key: see the second form above.
+provider and not its key: see the second form above. The registry lists a
+version some minutes before `tofu init` can install it; the job waits for
+both.
 
 Both checks run outside GitHub too, in a checkout of the tag:
 `hack/verify-release.sh v1.2.3`, with `terraform` or `tofu` after it for one
