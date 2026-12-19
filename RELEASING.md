@@ -178,8 +178,16 @@ the registry wants at least one. That, and the OpenTofu registry, are part of
      `internal/provider/released_state_test.go`: every new resource and data
      source, each with every attribute a configuration can set, and each new
      resource a second time with none of them; and the new attributes of what
-     was there before. The test asks the installed release what it takes, and
+     was there before. The members of an object inside an attribute count as
+     attributes do. The test asks the installed release what it takes, and
      names what the configuration leaves out;
+   - an attribute that not every tested MLflow release takes goes into a
+     variant of the configuration, which the lanes of the other releases do
+     not apply: `scoped` in the same file does that for the target of a budget
+     policy, and decides from the release a lane declares. The test is given
+     the variants that the lanes of the tested releases apply, so it still
+     names what all of them leave out, and a lane of the newest tested release
+     has to apply everything on its own;
    - take out of `upgraded`, in the same file, the entries for the schema
      versions that this release has. The test names each of them;
    - run `make server-up testacc server-down`, once more with `TF_CLI=tofu`. The

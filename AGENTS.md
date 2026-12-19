@@ -1177,9 +1177,30 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
   the release's, and everything after it the working tree's. The
   configuration is held to the schema that the installed release gives
   (`covers`): every resource and data source of the release, every attribute
-  a configuration can set, between the places, and each resource once
-  without everything that a configuration may leave out. And every block of
-  the configuration is in the state that is compared (`blocksIn`).
+  a configuration can set, the members of an object inside an attribute
+  included, between the places, and each resource once without everything
+  that a configuration may leave out. What a release has and `covers` does
+  not read, it names as well: a block inside a schema, and a kind of object
+  that is neither a resource nor a data source. And every block of the
+  configuration is in the state that is compared (`blocksIn`).
+- An attribute of the release that not every tested MLflow release takes is
+  in the configuration of the lanes whose release takes it, and in no other:
+  the target of a budget policy, which the oldest tested release has no
+  scope for (`released.scoped`). Which of the two a lane applies is decided
+  from its declared release and the capability table (`targeted`), and
+  `covers` is given what the lanes of the tested releases apply between
+  them, so the configuration is held to all the release takes on every
+  lane. The lanes of the oldest release leave the state of such an attribute
+  to the others. A lane of the newest tested release leaves nothing to
+  another: what it applied in the places is held to the release on its own.
+  A lane that applied the wrong variant would otherwise take the attribute
+  out of every state without a word.
+- A value that the provider writes only for an object it does not create is
+  put there by the test: a gateway secret without a value, made behind
+  Terraform's back and read by a data source, is the one object whose keys
+  are an empty set in a state. And what a data source writes for a setting
+  that an object does not have is in a state only when a data source reads
+  such an object: one reads the endpoint that leaves out all it may.
 - What a test creates behind Terraform's back it puts out of the way again,
   under a name that frees the one it had: the servers of a lane have to
   serve a second run of the suite.
