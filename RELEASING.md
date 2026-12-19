@@ -152,9 +152,13 @@ the registry wants at least one. That, and the OpenTofu registry, are part of
    tests, compares the generated docs, builds the archives and installs the
    provider from them with Terraform and OpenTofu. Nothing is public yet.
 
-6. The job "Publish" then waits for you, for at most 30 days. Approve it the
-   same day: the OpenTofu registry looks at new tags four times an hour, and
-   waits longer each time it finds one without files.
+6. The job "Publish" then waits for you, for at most 30 days. Approve it as
+   soon as the jobs before it are green, which is about ten minutes after the
+   push of the tag. The OpenTofu registry looks at a new tag within about
+   twenty minutes. When it finds no files there, it looks again after half an
+   hour at the earliest, and then waits twice as long after every look that
+   finds none: an hour, two, four, eight. A release that is approved five
+   hours after its tag is in that registry almost four hours later.
 
    It builds the archives again, signs the checksums, and uploads everything
    to a draft. It makes the draft public only when the archives are those that
@@ -293,12 +297,21 @@ refused it. Leave the tag and the release alone.
 
 ### A version does not appear in the OpenTofu registry
 
-This registry needs no webhook. If the release waited for its approval for
-long, it looks again only after a similar time. Start the job again some hours
-later. Where it says that no signature was checked, the registry has the
-provider and not its key: see the second form above. The registry lists a
-version some minutes before `tofu init` can install it; the job waits for
-both.
+This registry needs no webhook, and nothing has to be sent to it: it looks at
+the tags of the repository by itself. A tag that it found without files it
+looks at again later, and waits twice as long each time. Its file for the
+provider, `providers/j/jamalshahverdiev/mlflow.json` in the repository
+`opentofu/registry` on GitHub, says where it is: under `versions_errors` there
+is an entry for each look that found no files, with its time. With one entry
+the next look is half an hour after it at the earliest, with two an hour, with
+three two hours, with four four hours. The entries go when the version is
+taken in, and the registry lists it some minutes after that.
+
+Start the job again then. Where it says that no signature was checked, the
+registry has the provider and not its key: see the second form above. The
+list of the versions and the address of a download do not change at the same
+moment, and either can be the first by some minutes. `tofu init` needs both,
+and the job waits for both.
 
 Both checks run outside GitHub too, in a checkout of the tag:
 `hack/verify-release.sh v1.2.3`, with `terraform` or `tofu` after it for one
