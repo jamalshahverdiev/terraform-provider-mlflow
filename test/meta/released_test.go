@@ -203,6 +203,14 @@ func TestReleasedStateProblemsAreFound(t *testing.T) {
 				"lists for a release up to 0.2.0"},
 		},
 		{
+			// A state of the last release has what the releases before it
+			// brought, and a configuration that follows the last one keeps it.
+			name: "the pin was moved, and what an older release brought left the configuration", changelog: header + second + first,
+			pinned: "0.2.0", configuration: strings.Replace(ofTheSecond, "data \"mlflow_server\" \"this\" {}\n", "", 1),
+			want: []string{"the configuration of the test has no `data \"mlflow_server\"`, which the changelog lists for a " +
+				"release up to 0.2.0"},
+		},
+		{
 			name: "the step was forgotten and the release after it is prepared", changelog: header + third + second + first,
 			pinned: "0.1.0", configuration: ofTheFirst,
 			want: []string{"the test is pinned to 0.1.0, and the changelog has 0.2.0 and 0.3.0 after it: the pin was not " +

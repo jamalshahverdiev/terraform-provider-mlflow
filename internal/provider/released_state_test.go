@@ -13,26 +13,42 @@ import (
 
 	tfjson "github.com/hashicorp/terraform-json"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/acctest"
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/capability"
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/client"
 )
 
 // releasedConfiguration has every resource and data source of the last
 // release (acctest.LastRelease). Between its blocks, every attribute which
-// that release lets a configuration set is set, and each resource that has
-// attributes a configuration may leave out is there a second time without
-// any of them: a default that changes shows in a configuration that leaves
-// the attribute out, and in no other. The test holds both to what the
-// installed release says it takes (covers), and a test of the repository
-// holds the blocks to the changelog: a resource that a release brought and
-// that is not here fails it.
+// that release lets a configuration set is set, the members of an object
+// inside an attribute included, and each resource that has attributes a
+// configuration may leave out is there a second time without any of them: a
+// default that changes shows in a configuration that leaves the attribute
+// out, and in no other. The test holds both to what the installed release
+// says it takes (covers), and a test of the repository holds the blocks to
+// the changelog: a resource that a release brought and that is not here
+// fails it.
 //
 // The lines that depend on the place are filled in: the workspace where the
-// place has one, and the artifact location where the server takes one.
+// place has one, and the artifact location where the server takes one. So
+// are the two that depend on the release of the server: the scope of the
+// budget policy and its target, which released.scoped says more about.
+//
+// One data source reads a secret that the test made behind Terraform's back,
+// without a value. The provider creates no such secret, and it is the one
+// object whose keys are an empty set in a state: a provider that wrote null
+// there would show nowhere else. Another reads the endpoint that leaves out
+// all it may: what a data source writes for a setting that an endpoint does
+// not have is in no state of an endpoint that has them all.
+//
+// Nothing here is called: no endpoint gets a request, so no server calls a
+// model with one of the secrets.
 const releasedConfiguration = `
 resource "mlflow_experiment" "this" {
   name          = "{{.Name}}"
@@ -82,6 +98,59 @@ resource "mlflow_webhook" "this" {
   secret_wo_version = 3
 }
 
+resource "mlflow_gateway_secret" "this" {
+  name         = "{{.Name}}"
+  llm_provider = "openai"
+  {{.Workspace}}
+
+  auth_config = {
+    auth_mode = "api_key"
+    empty     = ""
+  }
+
+  secret_value_wo         = { api_key = "{{.Key}}" }
+  secret_value_wo_version = 3
+}
+
+resource "mlflow_gateway_model_definition" "this" {
+  name         = "{{.Name}}"
+  secret_id    = mlflow_gateway_secret.this.id
+  llm_provider = "openai"
+  model_name   = "gpt-4o-mini"
+  {{.Workspace}}
+}
+
+resource "mlflow_gateway_endpoint" "this" {
+  name             = "{{.Name}}"
+  routing_strategy = "REQUEST_BASED_TRAFFIC_SPLIT"
+  usage_tracking   = true
+  experiment_id    = mlflow_experiment.this.id
+  {{.Workspace}}
+
+  models = [
+    { model_definition_id = mlflow_gateway_model_definition.this.id, linkage_type = "PRIMARY", weight = 0.7 },
+    { model_definition_id = mlflow_gateway_model_definition.this.id, linkage_type = "FALLBACK", fallback_order = 1 },
+  ]
+
+  fallback = { strategy = "SEQUENTIAL", max_attempts = 2 }
+
+  tags = {
+    team  = "a"
+    empty = ""
+  }
+}
+
+resource "mlflow_gateway_budget_policy" "this" {
+  budget_amount  = 1250.75
+  budget_unit    = "USD"
+  duration_unit  = "WEEKS"
+  duration_value = 2
+  target_scope   = "{{.Scope}}"
+  {{.Target}}
+  budget_action  = "REJECT"
+  {{.Workspace}}
+}
+
 resource "mlflow_experiment" "bare" {
   name = "{{.Name}}-bare"
 }
@@ -94,6 +163,32 @@ resource "mlflow_webhook" "bare" {
   name   = "{{.Name}}-bare"
   url    = "{{.URL}}"
   events = [{ entity = "BUDGET_POLICY", action = "EXCEEDED" }]
+}
+
+resource "mlflow_gateway_secret" "bare" {
+  name                    = "{{.Name}}-bare"
+  secret_value_wo         = { api_key = "{{.BareKey}}" }
+  secret_value_wo_version = 1
+}
+
+resource "mlflow_gateway_model_definition" "bare" {
+  name         = "{{.Name}}-bare"
+  secret_id    = mlflow_gateway_secret.bare.id
+  llm_provider = "openai"
+  model_name   = "gpt-4o"
+}
+
+resource "mlflow_gateway_endpoint" "bare" {
+  name   = "{{.Name}}-bare"
+  models = [{ model_definition_id = mlflow_gateway_model_definition.bare.id, linkage_type = "PRIMARY" }]
+}
+
+resource "mlflow_gateway_budget_policy" "bare" {
+  budget_amount  = 100
+  duration_unit  = "DAYS"
+  duration_value = 1
+  target_scope   = "GLOBAL"
+  budget_action  = "ALERT"
 }
 
 data "mlflow_experiment" "this" {
@@ -112,16 +207,59 @@ data "mlflow_registered_model" "this" {
 }
 
 data "mlflow_server" "this" {}
+
+data "mlflow_gateway_secret" "this" {
+  name = mlflow_gateway_secret.this.name
+  {{.Workspace}}
+}
+
+data "mlflow_gateway_secret" "by_id" {
+  id = mlflow_gateway_secret.this.id
+  {{.Workspace}}
+}
+
+data "mlflow_gateway_secret" "without_value" {
+  name = "{{.Name}}-without-value"
+  {{.Workspace}}
+}
+
+data "mlflow_gateway_model_definition" "this" {
+  name = mlflow_gateway_model_definition.this.name
+  {{.Workspace}}
+}
+
+data "mlflow_gateway_model_definition" "by_id" {
+  id = mlflow_gateway_model_definition.this.id
+  {{.Workspace}}
+}
+
+data "mlflow_gateway_endpoint" "this" {
+  name = mlflow_gateway_endpoint.this.name
+  {{.Workspace}}
+}
+
+data "mlflow_gateway_endpoint" "by_id" {
+  id = mlflow_gateway_endpoint.this.id
+  {{.Workspace}}
+}
+
+data "mlflow_gateway_endpoint" "bare" {
+  id = mlflow_gateway_endpoint.bare.id
+}
 `
 
 // released is what releasedConfiguration is filled in with.
 type released struct {
-	// Name is the name of the experiment, the registered model and the
-	// webhook, and Versioned the model of the alias, which has versions.
+	// Name is the name of everything that has one, and Versioned the model
+	// of the alias, which has versions.
 	Name, Versioned string
 	URL, Secret     string
-	// Workspace and Location are whole lines, or empty.
-	Workspace, Location string
+	// Key and BareKey are the values of the two gateway secrets.
+	Key, BareKey string
+	// Scope is the scope of the budget policy that sets everything.
+	Scope string
+	// Workspace, Location and Target are whole lines, or empty.
+	Workspace, Location, Target string
 }
 
 // in fills in the lines that depend on the place: the workspace where the
@@ -136,6 +274,35 @@ func (r released) in(named bool, workspace string) released {
 	return r
 }
 
+// scoped fills in what depends on the release of the server: whose spending
+// the budget policy counts. The one attribute of the release that not every
+// tested server takes is the target of a policy, which is for the scopes of
+// an endpoint and of a user alone: the oldest tested release has neither
+// scope, and the plan refuses both there. So a lane whose release has the
+// scope of an endpoint applies a policy for the endpoint of the
+// configuration, and a lane whose release has not applies one for the
+// workspace, which takes no target. The configuration is held to all the
+// release takes over what the lanes of the tested releases apply between
+// them (covers), whichever one this lane applies: a lane of the oldest
+// release leaves the state of a target to the others. A lane of the newest
+// one leaves nothing to another, and the test holds it to that.
+func (r released) scoped(forEndpoint bool) released {
+	r.Scope = client.BudgetWorkspace
+	if forEndpoint {
+		r.Scope, r.Target = client.BudgetEndpoint, "target_value   = mlflow_gateway_endpoint.this.id"
+	}
+	return r
+}
+
+// targeted reports whether a lane of a release of MLflow applies the budget
+// policy for the endpoint, which has a target: whether the release has that
+// scope, by its row of the capability table and by nothing a server says.
+// What else the row asks of a server, every place of this test is.
+func targeted(mlflow capability.Version) bool {
+	row, _ := capability.Lookup(capability.GatewayBudgetEndpointScope)
+	return !mlflow.Less(row.Since)
+}
+
 func (r released) configuration(t *testing.T) string {
 	t.Helper()
 	var written strings.Builder
@@ -148,8 +315,10 @@ func (r released) configuration(t *testing.T) string {
 // releasedPlaces are the places in which a state differs: a server without
 // workspaces, where no object names one, and a workspace of the test's own
 // on a server with them. The provider is the administrator, who alone can
-// manage a webhook under the auth app. Nothing of a state depends on the
-// database of the server.
+// manage a webhook under the auth app. One thing of a state depends on the
+// database of the server: a data source has the models of an endpoint in the
+// order of the server, which is the order they were sent in on SQLite and
+// another on PostgreSQL. Both places keep their data in SQLite.
 func releasedPlaces() []place {
 	return []place{
 		{name: "plain", server: acctest.Plain},
@@ -161,7 +330,9 @@ func releasedPlaces() []place {
 type declared struct {
 	// kind is "resource" or "data".
 	kind, typeName, name string
-	// sets are the attributes the block gives a value.
+	// sets are the attributes the block gives a value. What a value has
+	// inside, the member of an object or the key of a map, is there with the
+	// name of the attribute before it, as in "models.weight".
 	sets []string
 }
 
@@ -178,39 +349,94 @@ var (
 	blockStart = regexp.MustCompile(`^(resource|data) "(mlflow_[a-z_]+)" "([a-z_]+)" \{(\})?$`)
 	// An attribute of a block, as the CLI formats a configuration.
 	attributeSet = regexp.MustCompile(`^  ([a-z_]+) +=`)
+	// What the value of an attribute sets inside: on a line of its own, or
+	// after the brace or the comma of an object that is written on one line.
+	memberSet = regexp.MustCompile(`(?:^ {4,}|[{,] *)([a-z_]+) +=`)
+	// A string, and a comment up to the end of its line. Either may name an
+	// attribute and sets none.
+	quoted  = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+	comment = regexp.MustCompile(` *(?:#|//).*$`)
 )
+
+// settingsOf returns a line of a configuration without what its strings say
+// and without its comment. The strings go first: an address has two slashes.
+func settingsOf(line string) string {
+	return comment.ReplaceAllString(quoted.ReplaceAllString(line, `""`), "")
+}
 
 // declaredIn reads the blocks of a configuration that is formatted as the CLI
 // formats one. Text that it does not take for a block or an attribute is
-// missed by the checks that use it, and fails them.
+// missed by the checks that use it, and fails them. So is what lies deeper
+// than one object inside an attribute, which is named as if it were a member
+// of the attribute itself: no schema has that yet. What a string says and
+// what follows a # or two slashes sets nothing; a comment between /* and */
+// is not known and is read as configuration.
 func declaredIn(configuration string) []declared {
 	var (
 		blocks []declared
 		open   bool
+		// within is the attribute whose value the lines are in.
+		within string
 	)
 	for line := range strings.SplitSeq(configuration, "\n") {
 		if start := blockStart.FindStringSubmatch(line); start != nil {
 			blocks = append(blocks, declared{kind: start[1], typeName: start[2], name: start[3]})
-			open = start[4] == ""
+			open, within = start[4] == "", ""
 			continue
 		}
+		line = settingsOf(line)
 		if line == "}" {
 			open = false
 		}
-		if set := attributeSet.FindStringSubmatch(line); set != nil && open {
-			last := &blocks[len(blocks)-1]
-			last.sets = append(last.sets, set[1])
+		if !open {
+			continue
+		}
+		last, value := &blocks[len(blocks)-1], line
+		if set := attributeSet.FindStringSubmatch(line); set != nil {
+			within, value = set[1], line[len(set[0]):]
+			last.sets = append(last.sets, within)
+		}
+		for _, member := range memberSet.FindAllStringSubmatch(value, -1) {
+			last.sets = append(last.sets, within+"."+member[1])
 		}
 	}
 	return blocks
 }
 
+// settable returns the attributes of a schema that a configuration can set,
+// and those of them that it may leave out. A member of an object inside an
+// attribute is named with the attributes it is in, as in "models.weight".
+func settable(attributes map[string]*tfjson.SchemaAttribute, inside string) (all, optional []string) {
+	for _, name := range slices.Sorted(mapKeysOf(attributes)) {
+		attribute := attributes[name]
+		if !attribute.Required && !attribute.Optional {
+			continue
+		}
+		all = append(all, inside+name)
+		if attribute.Optional {
+			optional = append(optional, inside+name)
+		}
+		if nested := attribute.AttributeNestedType; nested != nil {
+			members, left := settable(nested.Attributes, inside+name+".")
+			all, optional = append(all, members...), append(optional, left...)
+		}
+	}
+	return all, optional
+}
+
 // covers says what of a release the configurations leave out: a resource or
 // a data source, an attribute that a configuration can set and that no
 // block sets, and a resource that is nowhere without the attributes a
-// configuration may leave out. The configurations are the ones of the
-// places, which set different attributes. The schema is the one the
-// installed release gave, so this follows the release and not the tree.
+// configuration may leave out. An attribute is also the member of an object
+// inside one: the weight of a model of an endpoint has a default like any
+// other. The configurations are the ones of the places and of the kinds of
+// lane, which set different attributes. The schema is the one the installed
+// release gave, so this follows the release and not the tree.
+//
+// What a release has and this does not read is a problem too, and is not
+// passed over: a block inside a schema, and every kind of object that is
+// neither a resource nor a data source. No release has one yet, and the
+// first that does has to be read here before the test follows it.
 func covers(schema *tfjson.ProviderSchema, configurations ...string) error {
 	configured := map[string][]declared{}
 	for _, configuration := range configurations {
@@ -233,15 +459,12 @@ func covers(schema *tfjson.ProviderSchema, configurations ...string) error {
 				problems = append(problems, fmt.Sprintf("there is no `%s %q`, which the release has", part.kind, name))
 				continue
 			}
-			attributes := part.schemas[name].Block.Attributes
-			var optional []string
-			for _, attribute := range slices.Sorted(mapKeysOf(attributes)) {
-				if !attributes[attribute].Required && !attributes[attribute].Optional {
-					continue
-				}
-				if attributes[attribute].Optional {
-					optional = append(optional, attribute)
-				}
+			for _, block := range slices.Sorted(mapKeysOf(part.schemas[name].Block.NestedBlocks)) {
+				problems = append(problems, fmt.Sprintf("`%s %q` has the block %s, and this test reads the attributes of a "+
+					"schema alone", part.kind, name, block))
+			}
+			all, optional := settable(part.schemas[name].Block.Attributes, "")
+			for _, attribute := range all {
 				if !slices.ContainsFunc(blocks, func(b declared) bool { return slices.Contains(b.sets, attribute) }) {
 					problems = append(problems, fmt.Sprintf("no `%s %q` sets %s, which the release lets a configuration set",
 						part.kind, name, attribute))
@@ -261,6 +484,21 @@ func covers(schema *tfjson.ProviderSchema, configurations ...string) error {
 		if !inRelease[key] {
 			kind, name, _ := strings.Cut(key, " ")
 			problems = append(problems, fmt.Sprintf("there is a `%s %q`, which the release does not have", kind, name))
+		}
+	}
+	for _, other := range []struct {
+		kind  string
+		names []string
+	}{
+		{"ephemeral resource", slices.Sorted(mapKeysOf(schema.EphemeralResourceSchemas))},
+		{"list resource", slices.Sorted(mapKeysOf(schema.ListResourceSchemas))},
+		{"action", slices.Sorted(mapKeysOf(schema.ActionSchemas))},
+		{"function", slices.Sorted(mapKeysOf(schema.Functions))},
+		{"resource identity", slices.Sorted(mapKeysOf(schema.ResourceIdentitySchemas))},
+	} {
+		for _, name := range other.names {
+			problems = append(problems, fmt.Sprintf("the release has the %s %q, and this test reads resources and data "+
+				"sources alone", other.kind, name))
 		}
 	}
 	if len(problems) > 0 {
@@ -285,6 +523,19 @@ func TestCovers(t *testing.T) {
 			"mlflow_link": {Block: &tfjson.SchemaBlock{Attributes: map[string]*tfjson.SchemaAttribute{
 				"name": {Required: true}, "id": {Computed: true},
 			}}},
+			// Objects inside its attributes: a list of them that every
+			// configuration has, and one that it may leave out as a whole.
+			"mlflow_route": {Block: &tfjson.SchemaBlock{Attributes: map[string]*tfjson.SchemaAttribute{
+				"name": {Required: true},
+				"hops": {Required: true, AttributeNestedType: &tfjson.SchemaNestedAttributeType{
+					Attributes: map[string]*tfjson.SchemaAttribute{
+						"to": {Required: true}, "share": {Optional: true, Computed: true}, "order": {Optional: true},
+					},
+				}},
+				"retry": {Optional: true, AttributeNestedType: &tfjson.SchemaNestedAttributeType{
+					Attributes: map[string]*tfjson.SchemaAttribute{"strategy": {Required: true}, "attempts": {Optional: true}},
+				}},
+			}}},
 		},
 		DataSourceSchemas: map[string]*tfjson.Schema{
 			"mlflow_thing": {Block: &tfjson.SchemaBlock{Attributes: map[string]*tfjson.SchemaAttribute{
@@ -296,19 +547,41 @@ func TestCovers(t *testing.T) {
 	const (
 		full = "resource \"mlflow_thing\" \"this\" {\n  name        = \"a\"\n  description = \"b\"\n  %s\n\n" +
 			"  tags = {\n    name = \"not an attribute of the block\"\n  }\n}\n\n"
-		bare     = "resource \"mlflow_thing\" \"bare\" {\n  name = \"c\"\n}\n\n"
-		link     = "resource \"mlflow_link\" \"this\" {\n  name = mlflow_thing.this.name\n}\n\n"
-		byName   = "data \"mlflow_thing\" \"this\" {\n  name = mlflow_thing.this.name\n}\n\n"
-		byID     = "data \"mlflow_thing\" \"by_id\" {\n  id = mlflow_thing.this.id\n}\n\n"
-		server   = "data \"mlflow_server\" \"this\" {}\n"
-		named    = `workspace = "w"`
-		located  = `location = "s3://bucket"`
-		notThere = "resource \"mlflow_other\" \"this\" {\n  name = \"d\"\n}\n\n"
+		bare = "resource \"mlflow_thing\" \"bare\" {\n  name = \"c\"\n}\n\n"
+		link = "resource \"mlflow_link\" \"this\" {\n  name = mlflow_thing.this.name\n}\n\n"
+		// One object on a line and one over several, as the CLI leaves both.
+		route = "resource \"mlflow_route\" \"this\" {\n  name = \"e\"\n\n  hops = [\n" +
+			"    { to = mlflow_thing.this.id, share = 0.7 },\n" +
+			"    {\n      to    = mlflow_thing.bare.id\n      order = 1\n    },\n  ]\n\n" +
+			"  retry = { strategy = \"again\", attempts = 2 }\n}\n\n"
+		bareRoute = "resource \"mlflow_route\" \"bare\" {\n  name = \"f\"\n  hops = [{ to = mlflow_thing.this.id }]\n}\n\n"
+		byName    = "data \"mlflow_thing\" \"this\" {\n  name = mlflow_thing.this.name\n}\n\n"
+		byID      = "data \"mlflow_thing\" \"by_id\" {\n  id = mlflow_thing.this.id\n}\n\n"
+		server    = "data \"mlflow_server\" \"this\" {}\n"
+		named     = `workspace = "w"`
+		located   = `location = "s3://bucket"`
+		notThere  = "resource \"mlflow_other\" \"this\" {\n  name = \"d\"\n}\n\n"
 	)
 	inWorkspace, elsewhere := fmt.Sprintf(full, named), fmt.Sprintf(full, located)
-	rest := bare + link + byName + byID + server
+	routes := route + bareRoute
+	rest := bare + link + routes + byName + byID + server
+	// A release with what the test does not read: a block inside a schema,
+	// and the kinds of object that are neither a resource nor a data source.
+	unread := &tfjson.ProviderSchema{
+		ResourceSchemas: map[string]*tfjson.Schema{"mlflow_link": {Block: &tfjson.SchemaBlock{
+			Attributes:   map[string]*tfjson.SchemaAttribute{"name": {Required: true}},
+			NestedBlocks: map[string]*tfjson.SchemaBlockType{"timeouts": {}},
+		}}},
+		EphemeralResourceSchemas: map[string]*tfjson.Schema{"mlflow_token": {}},
+		ListResourceSchemas:      map[string]*tfjson.Schema{"mlflow_link": {}},
+		ActionSchemas:            map[string]*tfjson.ActionSchema{"mlflow_test": {}},
+		Functions:                map[string]*tfjson.FunctionSignature{"parse_id": {}},
+		ResourceIdentitySchemas:  map[string]*tfjson.IdentitySchema{"mlflow_link": {}},
+	}
 	tests := []struct {
-		name           string
+		name string
+		// schema is the release; nil for the one above.
+		schema         *tfjson.ProviderSchema
 		configurations []string
 		want           []string // empty: no error
 	}{
@@ -319,8 +592,10 @@ func TestCovers(t *testing.T) {
 			want:           []string{"no `resource \"mlflow_thing\"` sets location, which the release lets a configuration set"},
 		},
 		{
-			name:           "no block without the attributes that may be left out",
-			configurations: []string{inWorkspace + link + byName + byID + server, elsewhere + link + byName + byID + server},
+			name: "no block without the attributes that may be left out",
+			configurations: []string{
+				inWorkspace + link + routes + byName + byID + server, elsewhere + link + routes + byName + byID + server,
+			},
 			want: []string{"every `resource \"mlflow_thing\"` sets one of description, location, workspace: one block has to " +
 				"leave out all"},
 		},
@@ -330,13 +605,53 @@ func TestCovers(t *testing.T) {
 			name: "a block that is bare in one of the places",
 			configurations: []string{
 				"resource \"mlflow_thing\" \"this\" {\n  name = \"a\"\n  " + named + "\n  " + located + "\n  description = \"b\"\n}\n" +
-					link + byName + byID + server,
-				"resource \"mlflow_thing\" \"this\" {\n  name = \"a\"\n  \n}\n" + link + byName + byID + server,
+					link + routes + byName + byID + server,
+				"resource \"mlflow_thing\" \"this\" {\n  name = \"a\"\n  \n}\n" + link + routes + byName + byID + server,
+			},
+		},
+		{
+			name:           "a member of an object that no block sets",
+			configurations: []string{inWorkspace + strings.Replace(rest, ", share = 0.7", "", 1), elsewhere},
+			want:           []string{"no `resource \"mlflow_route\"` sets hops.share, which the release lets a configuration set"},
+		},
+		{
+			// The default of a member shows in an object that leaves it out,
+			// as the default of an attribute does in a block.
+			name: "no block without the members that may be left out",
+			configurations: []string{
+				inWorkspace + strings.Replace(rest, "[{ to = mlflow_thing.this.id }]", "[{ to = mlflow_thing.this.id, share = 1 }]", 1),
+				elsewhere,
+			},
+			want: []string{"every `resource \"mlflow_route\"` sets one of hops.order, hops.share, retry, retry.attempts: one " +
+				"block has to leave out all"},
+		},
+		{
+			// The share is named by a comment and by a string, and set by
+			// neither. The two slashes of an address begin no comment: what
+			// follows them on the line still counts.
+			name: "a member that only a comment and a string name",
+			configurations: []string{
+				inWorkspace + strings.NewReplacer(
+					"{ to = mlflow_thing.this.id, share = 0.7 },", "{ to = \"the id, share = 0.7\" }, # a comment, share = 0.7",
+					"strategy = \"again\"", "strategy = \"http://again\"",
+					"      order = 1\n", "      order = 1 // and no, share = 0.7\n",
+				).Replace(rest),
+				elsewhere,
+			},
+			want: []string{"no `resource \"mlflow_route\"` sets hops.share, which the release lets a configuration set"},
+		},
+		{
+			name:           "an object that may be left out is in no block",
+			configurations: []string{inWorkspace + strings.Replace(rest, "  retry = { strategy = \"again\", attempts = 2 }\n", "", 1), elsewhere},
+			want: []string{
+				"no `resource \"mlflow_route\"` sets retry, which the release lets a configuration set",
+				"no `resource \"mlflow_route\"` sets retry.attempts, which the release lets a configuration set",
+				"no `resource \"mlflow_route\"` sets retry.strategy, which the release lets a configuration set",
 			},
 		},
 		{
 			name:           "a data source is read in one way only, and one is not there",
-			configurations: []string{inWorkspace + bare + link + byName, elsewhere},
+			configurations: []string{inWorkspace + bare + link + routes + byName, elsewhere},
 			want: []string{
 				"no `data \"mlflow_thing\"` sets id, which the release lets a configuration set",
 				"there is no `data \"mlflow_server\"`, which the release has",
@@ -344,16 +659,26 @@ func TestCovers(t *testing.T) {
 		},
 		{
 			name:           "a resource of the release is not there, and one is there that the release does not have",
-			configurations: []string{inWorkspace + elsewhere + bare + byName + byID + server + notThere},
+			configurations: []string{inWorkspace + elsewhere + bare + routes + byName + byID + server + notThere},
 			want: []string{
 				"there is no `resource \"mlflow_link\"`, which the release has",
 				"there is a `resource \"mlflow_other\"`, which the release does not have",
 			},
 		},
 		{
+			name: "a release with what the test does not read", schema: unread, configurations: []string{link},
+			want: []string{
+				"`resource \"mlflow_link\"` has the block timeouts, and this test reads the attributes of a schema alone",
+				"the release has the ephemeral resource \"mlflow_token\", and this test reads resources and data sources alone",
+				"the release has the list resource \"mlflow_link\"", "the release has the action \"mlflow_test\"",
+				"the release has the function \"parse_id\"", "the release has the resource identity \"mlflow_link\"",
+			},
+		},
+		{
 			name: "nothing",
 			want: []string{
-				"there is no `resource \"mlflow_link\"`", "there is no `resource \"mlflow_thing\"`",
+				"there is no `resource \"mlflow_link\"`", "there is no `resource \"mlflow_route\"`",
+				"there is no `resource \"mlflow_thing\"`",
 				"there is no `data \"mlflow_server\"`", "there is no `data \"mlflow_thing\"`",
 			},
 		},
@@ -361,7 +686,11 @@ func TestCovers(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			err := covers(schema, tc.configurations...)
+			release := schema
+			if tc.schema != nil {
+				release = tc.schema
+			}
+			err := covers(release, tc.configurations...)
 			if len(tc.want) == 0 {
 				if err != nil {
 					t.Errorf("covers() = %v, want nil", err)
@@ -713,7 +1042,8 @@ func TestLostOrChanged(t *testing.T) {
 // release wrote, and the provider sends nothing to the server but reads.
 // Which of the two providers sent a request is read off the request itself.
 // At the end the provider of the working tree destroys what the release
-// created.
+// created. No server is left with an experiment that it made for an endpoint
+// on its own, at any of these moments.
 //
 // It runs alone, not beside the other tests: acctest.Released says why.
 func TestAccReleasedState(t *testing.T) {
@@ -729,15 +1059,29 @@ func TestAccReleasedState(t *testing.T) {
 	}
 	// One download for all the places.
 	release := acctest.Released(t)
-	// What the places apply between them is all the release takes, whichever
-	// of them this lane has.
-	everywhere := make([]string, 0, len(releasedPlaces()))
+	// What the places and the lanes of the tested releases of MLflow apply
+	// between them is all the release takes, whichever of them this lane is
+	// and has. A kind of lane that no tested release makes is applied by
+	// nobody, and counts for nothing here.
+	var kinds []bool
+	for _, mlflow := range capability.Tested() {
+		if kind := targeted(mlflow); !slices.Contains(kinds, kind) {
+			kinds = append(kinds, kind)
+		}
+	}
+	everywhere := make([]string, 0, len(releasedPlaces())*len(kinds))
 	for _, where := range releasedPlaces() {
-		everywhere = append(everywhere, released{}.in(where.ownWorkspace, where.name).configuration(t))
+		for _, forEndpoint := range kinds {
+			everywhere = append(everywhere, released{}.in(where.ownWorkspace, where.name).scoped(forEndpoint).configuration(t))
+		}
 	}
 	if err := covers(release.Schema, everywhere...); err != nil {
 		t.Fatal(err)
 	}
+	// Decided from the release the lane declares, as every test decides what
+	// a server can do.
+	forEndpoint := targeted(lane.Version)
+	applied := make([]string, 0, len(places))
 
 	for _, where := range places {
 		t.Run(where.name, func(t *testing.T) {
@@ -746,12 +1090,20 @@ func TestAccReleasedState(t *testing.T) {
 			values := released{
 				Name: acctest.RandomName("released"), Versioned: acctest.RandomName("released-versions"),
 				URL: inbox.URL, Secret: acctest.RandomName("secret"),
-			}.in(s.named, s.workspace)
+				Key: acctest.RandomName("key"), BareKey: acctest.RandomName("key"),
+			}.in(s.named, s.workspace).scoped(forEndpoint)
 			s.modelWithVersions(t, values.Versioned, 2)
+			s.createSecret(t, s.server(), client.GatewaySecretSettings{Name: values.Name + "-without-value"}, map[string]string{})
 			configuration, bare := s.provider+values.configuration(t), values.Name+"-bare"
+			applied = append(applied, configuration)
+			// With usage tracking and no experiment of its own, a server makes
+			// one where the endpoint is. The bare endpoint names no workspace.
+			inDefault := s
+			inDefault.workspace = client.DefaultWorkspace
+			noExperiment := all(s.noExperimentOfTheServer(t, values.Name), inDefault.noExperimentOfTheServer(t, bare))
 
 			tags := map[string]string{"team": "a", "empty": "", "mlflow.note.content": "Written by the last release."}
-			holds := []statecheck.StateCheck{
+			holds := slices.Concat(values.gateway(s), []statecheck.StateCheck{
 				s.serverHolds(experimentAddress, held{name: values.Name, tags: tags, location: locationOf(values.Location)}),
 				s.modelIs(modelAddress, heldModel{
 					name: values.Name, description: "Written by the last release.",
@@ -769,19 +1121,19 @@ func TestAccReleasedState(t *testing.T) {
 				s.webhookIs("mlflow_webhook.bare", heldWebhook{
 					name: bare, url: inbox.URL, events: []string{quietEvent}, workspace: client.DefaultWorkspace,
 				}),
-			}
+			})
 			var asReleased stateValues
 			nothing := []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}
 
 			resource.Test(t, resource.TestCase{
-				CheckDestroy: all(s.checkDestroyed, s.modelsDestroyed, s.webhooksDestroyed),
+				CheckDestroy: all(s.checkDestroyed, s.modelsDestroyed, s.webhooksDestroyed, s.gatewayDestroyed, noExperiment),
 				Steps: []resource.TestStep{
 					{
 						ExternalProviders: release.Providers,
 						Config:            configuration,
 						ConfigStateChecks: append(slices.Clone(holds),
 							asReleased.remembered(release.Address), hasEveryBlock(configuration)),
-						Check: all(s.signsWith(t, inbox, values.Name, values.Secret), func(*terraform.State) error {
+						Check: all(s.signsWith(t, inbox, values.Name, values.Secret), noExperiment, func(*terraform.State) error {
 							return sentByTheRelease(sent())
 						}),
 					},
@@ -792,13 +1144,82 @@ func TestAccReleasedState(t *testing.T) {
 							PreApply: nothing, PostApplyPreRefresh: nothing, PostApplyPostRefresh: nothing,
 						},
 						ConfigStateChecks: append(slices.Clone(holds), asReleased.unchanged(upgraded)),
-						Check: all(s.signsWith(t, inbox, values.Name, values.Secret), func(*terraform.State) error {
+						Check: all(s.signsWith(t, inbox, values.Name, values.Secret), noExperiment, func(*terraform.State) error {
 							return readByTheTree(sent())
 						}),
 					},
 				},
 			})
 		})
+	}
+	// The newest tested release of MLflow takes all that the provider lets a
+	// configuration set, so its lane leaves nothing to another: what it
+	// applied in the places is held to the release on its own. Without this,
+	// a lane that applies the wrong kind of configuration would take an
+	// attribute out of every state without a word, because the kind it should
+	// have applied was counted above all the same.
+	if len(applied) == len(releasedPlaces()) && !lane.Version.Less(capability.Newest()) {
+		if err := covers(release.Schema, applied...); err != nil {
+			t.Errorf("this lane has MLflow %s, which is no older than the newest tested release, and every place of "+
+				"the test, so it has to apply all of the release on its own: %v", lane.Version, err)
+		}
+	}
+}
+
+// gateway returns what a state and the server have to say of the objects of
+// the AI Gateway that releasedConfiguration has, filled in with r.
+func (r released) gateway(s site) []statecheck.StateCheck {
+	const (
+		bareSecret, bareDefinition = "mlflow_gateway_secret.bare", "mlflow_gateway_model_definition.bare"
+		bareEndpoint, bareBudget   = "mlflow_gateway_endpoint.bare", "mlflow_gateway_budget_policy.bare"
+		bareEndpointRead           = "data.mlflow_gateway_endpoint.bare"
+	)
+	bare := r.Name + "-bare"
+	policy := heldBudget{amount: "1250.75", unit: "WEEKS", value: 2, scope: r.Scope, action: client.BudgetReject}
+	if r.Target != "" {
+		policy.targetOf = endpointAddress
+	}
+	return []statecheck.StateCheck{
+		s.secretIs(secretAddress, heldSecret{
+			name: r.Name, provider: "openai", value: map[string]string{"api_key": r.Key},
+			authConfig: map[string]string{"auth_mode": "api_key", "empty": ""}, version: 3,
+		}),
+		s.definitionIs(definitionAddress, heldDefinition{name: r.Name, provider: "openai", model: "gpt-4o-mini", secretOf: secretAddress}),
+		s.endpointIs(endpointAddress, heldEndpoint{
+			name:    r.Name,
+			models:  []routed{{of: "this", linkage: primary, weight: "0.7"}, {of: "this", linkage: fallback, order: "1"}},
+			routing: trafficSplit, strategy: sequential, attempts: 2, tracking: true, experimentOf: experimentAddress,
+			tags: map[string]string{"team": "a", "empty": ""},
+		}),
+		s.budgetIs(budgetAddress, policy),
+		// What names no workspace is in the default one of the server.
+		s.secretIs(bareSecret, heldSecret{
+			name: bare, value: map[string]string{"api_key": r.BareKey}, version: 1, workspace: client.DefaultWorkspace,
+		}),
+		s.definitionIs(bareDefinition, heldDefinition{
+			name: bare, provider: "openai", model: "gpt-4o", secretOf: bareSecret, workspace: client.DefaultWorkspace,
+		}),
+		// Without usage tracking, and its one model with the weight that is
+		// the default.
+		s.endpointIs(bareEndpoint, heldEndpoint{
+			name: bare, models: []routed{{of: "bare", linkage: primary}}, workspace: client.DefaultWorkspace,
+		}),
+		s.budgetIs(bareBudget, heldBudget{
+			amount: "100", unit: "DAYS", value: 1, scope: client.BudgetGlobal, action: client.BudgetAlert,
+			workspace: client.DefaultWorkspace,
+		}),
+		// The keys of the secret that has no value are a set without a
+		// member, which is not null.
+		statecheck.ExpectKnownValue("data.mlflow_gateway_secret.without_value", tfjsonpath.New("secret_value_keys"),
+			knownvalue.SetExact([]knownvalue.Check{})),
+		// What the bare endpoint does not have is null where a data source
+		// reads it, and its tags are a map without a member. Were one of them
+		// something else one day, the state of the release would no longer
+		// have the form that this data source is here for.
+		statecheck.ExpectKnownValue(bareEndpointRead, tfjsonpath.New("routing_strategy"), knownvalue.Null()),
+		statecheck.ExpectKnownValue(bareEndpointRead, tfjsonpath.New("experiment_id"), knownvalue.Null()),
+		statecheck.ExpectKnownValue(bareEndpointRead, tfjsonpath.New("fallback"), knownvalue.Null()),
+		statecheck.ExpectKnownValue(bareEndpointRead, tfjsonpath.New("tags"), knownvalue.MapExact(map[string]knownvalue.Check{})),
 	}
 }
 
@@ -906,11 +1327,12 @@ func TestBlocksIn(t *testing.T) {
 			}
 		})
 	}
-	// The attributes of a block are the ones of its own lines, not those of
-	// a map inside it, and none of the provider block.
+	// The attributes of a block are the ones of its own lines, and what a
+	// value sets inside is there under the name of its attribute. None is of
+	// the provider block.
 	got := declaredIn(configuration)
 	want := []declared{
-		{kind: "resource", typeName: "mlflow_experiment", name: "this", sets: []string{"name", "tags"}},
+		{kind: "resource", typeName: "mlflow_experiment", name: "this", sets: []string{"name", "tags", "tags.team"}},
 		{kind: "data", typeName: "mlflow_experiment", name: "by_id", sets: []string{"id"}},
 		{kind: "data", typeName: "mlflow_server", name: "this"},
 	}
