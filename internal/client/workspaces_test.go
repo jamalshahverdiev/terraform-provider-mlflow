@@ -15,22 +15,66 @@ func workspaceCalls(t *testing.T) []apiCall {
 	modes := map[WorkspaceDeleteMode]string{
 		WorkspaceRestrict: "mode=RESTRICT", WorkspaceCascade: "mode=CASCADE", WorkspaceSetDefault: "mode=SET_DEFAULT",
 	}
-	calls := make([]apiCall, 0, 1+len(modes))
-	calls = append(calls, apiCall{
-		name: "CreateWorkspace", route: "POST /api/3.0/mlflow/workspaces",
-		invoke: func(ctx context.Context, c *Client) error {
-			return c.CreateWorkspace(ctx, "probe-ws")
+	found := testdata(t, "workspace-get.json")
+	description, root := "", "s3://probe-bucket/team-a"
+	calls := make([]apiCall, 0, 4+len(modes))
+	calls = append(calls,
+		apiCall{
+			name: "CreateWorkspace", route: "POST /api/3.0/mlflow/workspaces",
+			invoke: func(ctx context.Context, c *Client) error {
+				_, err := c.CreateWorkspace(ctx, WorkspaceSettings{Name: "probe-ws"})
+				return err
+			},
+			// Neither a description nor an artifact root: the server would
+			// keep an empty description as one.
+			wantBody: `{"name":"probe-ws"}`, success: testdata(t, "workspace-create.json"), bare: true,
 		},
-		wantBody: `{"name":"probe-ws"}`, success: testdata(t, "workspace-create.json"), bare: true,
-	})
+		apiCall{
+			name: "CreateWorkspace with everything", route: "POST /api/3.0/mlflow/workspaces",
+			invoke: func(ctx context.Context, c *Client) error {
+				_, err := c.CreateWorkspace(ctx, WorkspaceSettings{
+					Name: "probe-ws", Description: "Team A", DefaultArtifactRoot: root,
+				})
+				return err
+			},
+			wantBody: `{"name":"probe-ws","description":"Team A","default_artifact_root":"s3://probe-bucket/team-a"}`,
+			success:  found, bare: true,
+		},
+		apiCall{
+			name: "GetWorkspace", route: "GET /api/3.0/mlflow/workspaces/probe-ws",
+			invoke: func(ctx context.Context, c *Client) error {
+				_, err := c.GetWorkspace(ctx, "probe-ws")
+				return err
+			},
+			success: found, repeated: true, bare: true,
+		},
+		apiCall{
+			// Only what changes, and an empty text for what goes: a field
+			// that is left out stays as it is.
+			name: "UpdateWorkspace", route: "PATCH /api/3.0/mlflow/workspaces/probe-ws",
+			invoke: func(ctx context.Context, c *Client) error {
+				return c.UpdateWorkspace(ctx, "probe-ws", WorkspaceChange{Description: &description})
+			},
+			wantBody: `{"description":""}`, success: testdata(t, "workspace-get-cleared.json"), repeated: true, bare: true,
+		},
+		apiCall{
+			name: "UpdateWorkspace of the artifact root", route: "PATCH /api/3.0/mlflow/workspaces/probe-ws",
+			invoke: func(ctx context.Context, c *Client) error {
+				return c.UpdateWorkspace(ctx, "probe-ws", WorkspaceChange{DefaultArtifactRoot: &root})
+			},
+			wantBody: `{"default_artifact_root":"s3://probe-bucket/team-a"}`, success: found, repeated: true, bare: true,
+		},
+	)
 	for mode, query := range modes {
 		calls = append(calls, apiCall{
 			name: "DeleteWorkspace with " + query, route: "DELETE /api/3.0/mlflow/workspaces/probe-ws",
 			invoke: func(ctx context.Context, c *Client) error {
 				return c.DeleteWorkspace(ctx, "probe-ws", mode)
 			},
-			// The server answers 204 without a body.
-			wantQuery: query, repeated: true, bare: true,
+			// The server answers 204 without a body. Not sent again after
+			// MLflow's 503: the second answer would be that of a workspace
+			// that was never there.
+			wantQuery: query, bare: true,
 		})
 	}
 	return calls
@@ -51,7 +95,21 @@ func TestWorkspaceFailures(t *testing.T) {
 
 func TestWorkspaceAnswers(t *testing.T) {
 	t.Parallel()
-	create := func(ctx context.Context, c *Client) error { return c.CreateWorkspace(ctx, "probe-ws") }
+	create := func(ctx context.Context, c *Client) error {
+		_, err := c.CreateWorkspace(ctx, WorkspaceSettings{Name: "probe-ws"})
+		return err
+	}
+	read := func(ctx context.Context, c *Client) error {
+		_, err := c.GetWorkspace(ctx, "probe-none")
+		return err
+	}
+	root := "relative/path"
+	update := func(ctx context.Context, c *Client) error {
+		return c.UpdateWorkspace(ctx, "probe-ws", WorkspaceChange{DefaultArtifactRoot: &root})
+	}
+	move := func(ctx context.Context, c *Client) error {
+		return c.DeleteWorkspace(ctx, "probe-ws", WorkspaceSetDefault)
+	}
 	remove := func(ctx context.Context, c *Client) error {
 		return c.DeleteWorkspace(ctx, "probe-ws", WorkspaceRestrict)
 	}
@@ -97,6 +155,66 @@ func TestWorkspaceAnswers(t *testing.T) {
 			invoke: remove, is: IsNotFound,
 			wantError: "DELETE /api/3.0/mlflow/workspaces/probe-ws: HTTP 404 RESOURCE_DOES_NOT_EXIST: Workspace 'probe-ws' " +
 				"not found",
+		},
+		{
+			// The same for a read, which is what lets a workspace leave
+			// the state of its resource.
+			name: "a read of a workspace that does not exist", route: "GET /api/3.0/mlflow/workspaces/probe-none",
+			answer: reply{status: 404, body: testdata(t, "workspace-get-not-found.json")},
+			invoke: read, is: IsNotFound,
+			wantError: "GET /api/3.0/mlflow/workspaces/probe-none: HTTP 404 RESOURCE_DOES_NOT_EXIST: Workspace " +
+				"'probe-none' not found",
+		},
+		{
+			// The basic-auth app, to a user without a role in the workspace:
+			// the same for a workspace that exists and for one that does
+			// not, so never "not found".
+			name: "a read that the auth app refuses", route: "GET /api/3.0/mlflow/workspaces/probe-none",
+			answer: reply{status: 403, body: testdata(t, "forbidden.txt")},
+			invoke: read, is: IsPermissionDenied,
+			wantError: "GET /api/3.0/mlflow/workspaces/probe-none: HTTP 403, and the body is not an MLflow error: " +
+				"Permission denied",
+		},
+		{
+			name: "an artifact root the server does not take", route: "PATCH /api/3.0/mlflow/workspaces/probe-ws",
+			answer: reply{status: 400, body: testdata(t, "workspace-artifact-root-refused.json")},
+			invoke: update, is: IsInvalidParameter,
+			wantError: "PATCH /api/3.0/mlflow/workspaces/probe-ws: HTTP 400 INVALID_PARAMETER_VALUE: Invalid value for " +
+				"'default_artifact_root'. Expected a URI (for example 's3://bucket/prefix' or 'mlflow-artifacts:/prefix') " +
+				"or an absolute path, got 'relative/path'.",
+		},
+		{
+			// What the provider leaves to the server, whose sentence it
+			// passes on: every tested release refuses params as it refuses
+			// a fragment.
+			name: "an artifact root with params", route: "PATCH /api/3.0/mlflow/workspaces/probe-ws",
+			answer: reply{status: 400, body: testdata(t, "workspace-artifact-root-params.json")},
+			invoke: update, is: IsInvalidParameter,
+			wantError: "PATCH /api/3.0/mlflow/workspaces/probe-ws: HTTP 400 INVALID_PARAMETER_VALUE: " +
+				"'default_artifact_root' URL can't include fragments or params.",
+		},
+		{
+			// Final, like the refusal of a workspace that is not empty:
+			// nothing was moved.
+			name: "names that are taken in the default workspace", route: "DELETE /api/3.0/mlflow/workspaces/probe-ws",
+			answer: reply{status: 500, body: testdata(t, "workspace-set-default-conflict.json")},
+			invoke: move, is: IsInvalidState,
+			wantError: "DELETE /api/3.0/mlflow/workspaces/probe-ws: HTTP 500 INVALID_STATE: Cannot reassign resources " +
+				"from workspace 'probe-ws' to 'default': the following resources already exist in the default workspace " +
+				"and would cause conflicts:\n  - registered_models: 'probe-model'\n  - secrets: 'probe-secret'\nRename or " +
+				"remove the conflicting resources before retrying.",
+		},
+		{
+			// The two older tested releases say that a secret's name is
+			// taken with the words of the database. The statement is cut.
+			name:   "the name of a secret that is taken in the default workspace, before MLflow 3.18",
+			route:  "DELETE /api/3.0/mlflow/workspaces/probe-ws",
+			answer: reply{status: 500, body: testdata(t, "workspace-set-default-conflict-3.15.2.json")},
+			invoke: move, is: IsInvalidState,
+			wantError: "DELETE /api/3.0/mlflow/workspaces/probe-ws: HTTP 500 INVALID_STATE: Cannot delete workspace " +
+				"'probe-ws': resources in this workspace conflict with existing resources in the 'default' workspace. " +
+				"Resolve naming conflicts before deleting. Error: (sqlite3.IntegrityError) UNIQUE constraint failed: " +
+				"secrets.workspace, secrets.secret_name",
 		},
 	}
 	for _, tc := range tests {
@@ -213,5 +331,152 @@ func TestPingWorkspace(t *testing.T) {
 					last.method, last.path, last.header.Get(workspaceHeader), tc.wantHeader)
 			}
 		})
+	}
+}
+
+// The answers a workspace is read from: with everything a workspace can
+// have, and after an update took the description and the artifact root
+// away, which leaves an empty description behind.
+func TestGetWorkspace(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		body string
+		want Workspace
+	}{
+		{
+			name: "everything", body: testdata(t, "workspace-get.json"),
+			want: Workspace{
+				WorkspaceSettings: WorkspaceSettings{
+					Name: "probe-ws", Description: "Team A", DefaultArtifactRoot: "s3://probe-bucket/team-a",
+				},
+				TraceArchival: &TraceArchivalConfig{Location: "s3://probe-bucket/traces", Retention: "30d"},
+			},
+		},
+		{
+			name: "after the description and the root were taken away", body: testdata(t, "workspace-get-cleared.json"),
+			want: Workspace{
+				WorkspaceSettings: WorkspaceSettings{Name: "probe-ws"},
+				TraceArchival:     &TraceArchivalConfig{Location: "s3://probe-bucket/traces", Retention: "30d"},
+			},
+		},
+		{
+			name: "nothing but the name", body: testdata(t, "workspace-create.json"),
+			want: Workspace{WorkspaceSettings: WorkspaceSettings{Name: "probe-ws"}},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			routes := authServer(t)
+			routes["GET /api/3.0/mlflow/workspaces/probe-ws"] = reply{status: http.StatusOK, body: tc.body}
+			c, _ := newTestClient(t, newFake(t, routes).URL)
+			got, err := c.GetWorkspace(t.Context(), "probe-ws")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.WorkspaceSettings != tc.want.WorkspaceSettings {
+				t.Errorf("GetWorkspace() = %+v, want %+v", got.WorkspaceSettings, tc.want.WorkspaceSettings)
+			}
+			if (got.TraceArchival == nil) != (tc.want.TraceArchival == nil) ||
+				(got.TraceArchival != nil && *got.TraceArchival != *tc.want.TraceArchival) {
+				t.Errorf("the trace archival configuration = %+v, want %+v", got.TraceArchival, tc.want.TraceArchival)
+			}
+		})
+	}
+}
+
+// A success that is not a workspace is no success: to a create it is an
+// answer that was lost.
+func TestWorkspaceAnswerWithoutAWorkspace(t *testing.T) {
+	t.Parallel()
+	// Without the key, and with a workspace that has no name.
+	for name, body := range map[string]string{"an empty object": testdata(t, "empty.json"), "a workspace without a name": `{"workspace":{}}`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			routes := authServer(t)
+			routes["GET /api/3.0/mlflow/server-info"] = reply{
+				status: http.StatusOK, body: `{"store_type":"SqlStore","workspaces_enabled":true}`,
+			}
+			routes["POST /api/3.0/mlflow/workspaces"] = reply{status: http.StatusCreated, body: body}
+			routes["GET /api/3.0/mlflow/workspaces/probe-ws"] = reply{status: http.StatusOK, body: body}
+			c, _ := newTestClient(t, newFake(t, routes).URL)
+
+			_, err := c.CreateWorkspace(t.Context(), WorkspaceSettings{Name: "probe-ws"})
+			if err == nil || !IsAmbiguousWrite(err) || !strings.Contains(err.Error(), `the answer has no "workspace" with a name`) {
+				t.Errorf("CreateWorkspace() = %v, want an answer that says nothing of the workspace", err)
+			}
+			_, err = c.GetWorkspace(t.Context(), "probe-ws")
+			if err == nil || IsAmbiguousWrite(err) || IsNotFound(err) ||
+				!strings.Contains(err.Error(), `the answer has no "workspace" with a name`) {
+				t.Errorf("GetWorkspace() = %v, want an error that is neither a lost write nor a missing workspace", err)
+			}
+		})
+	}
+}
+
+// The update of the tests: the one request that sets the trace archival
+// configuration, which no request of the provider names.
+func TestUpdateWorkspaceTraceArchival(t *testing.T) {
+	t.Parallel()
+	routes := authServer(t)
+	routes["PATCH /api/3.0/mlflow/workspaces/probe-ws"] = reply{status: http.StatusOK, body: testdata(t, "workspace-get.json")}
+	server := newFake(t, routes)
+	c, _ := newTestClient(t, server.URL)
+	err := c.UpdateWorkspace(t.Context(), "probe-ws", WorkspaceChange{
+		TraceArchival: &TraceArchivalConfig{Location: "s3://probe-bucket/traces", Retention: "30d"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := server.seenRequests()
+	want := `{"trace_archival_config":{"location":"s3://probe-bucket/traces","retention":"30d"}}`
+	if got := requests[len(requests)-1].body; got != want {
+		t.Errorf("body = %s\nwant   %s", got, want)
+	}
+}
+
+// The table a refusal names is read off the words of the tested releases,
+// and off nothing else.
+func TestNonEmptyTable(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		want   string
+	}{
+		{name: "a workspace with an experiment", status: 500, body: testdata(t, "invalid-state.json"), want: "experiments"},
+		{
+			// The list of the webhooks of that workspace was empty.
+			name: "a workspace with a webhook that was deleted", status: 500,
+			body: testdata(t, "workspace-not-empty-deleted-webhook.json"), want: TableOfDeletedWebhooks,
+		},
+		{name: "names that are taken in the default workspace", status: 500, body: testdata(t, "workspace-set-default-conflict.json")},
+		{name: "another refusal in that code", status: 500, body: testdata(t, "experiment-rename-deleted.json")},
+		{name: "a workspace that does not exist", status: 404, body: testdata(t, "workspace-get-not-found.json")},
+		{
+			name: "the words of a table in another code", status: 400,
+			body: `{"error_code":"BAD_REQUEST","message":"table 'webhooks' still contains 1 resource(s)"}`,
+		},
+		{name: "no answer of MLflow", status: 502, body: "<html><title>502 Bad Gateway</title></html>"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			routes := authServer(t)
+			routes["DELETE /api/3.0/mlflow/workspaces/probe-ws"] = reply{status: tc.status, body: tc.body}
+			c, _ := newTestClient(t, newFake(t, routes).URL)
+			err := c.DeleteWorkspace(t.Context(), "probe-ws", WorkspaceRestrict)
+			if err == nil {
+				t.Fatal("the delete succeeded")
+			}
+			if got := NonEmptyTable(err); got != tc.want {
+				t.Errorf("NonEmptyTable(%v) = %q, want %q", err, got, tc.want)
+			}
+		})
+	}
+	if got := NonEmptyTable(nil); got != "" {
+		t.Errorf("NonEmptyTable(nil) = %q", got)
 	}
 }

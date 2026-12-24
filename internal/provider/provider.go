@@ -248,5 +248,6 @@ func (p *mlflowProvider) Resources(context.Context) []func() resource.Resource {
 		newRegisteredModelAliasResource,
 		newRegisteredModelResource,
 		newWebhookResource,
+		newWorkspaceResource,
 	}
 }

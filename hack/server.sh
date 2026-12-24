@@ -48,21 +48,35 @@ case "${command}" in
     # remove the artifacts, so it needs both addresses as the server of
     # test/server/compose.yaml has them, and on a server with the auth app
     # the administrator of test/server/basic_auth.ini.
+    #
+    # On a server with workspaces it is told its workspace, the default one,
+    # where the tests have their experiments removed. The option is what
+    # makes the command open the database as one with workspaces: without
+    # it, the command refuses to start while a single experiment is in
+    # another workspace, such as one that a test of a run before left.
     store=sqlite:////data/mlflow.db
     address=http://127.0.0.1:5000
     login=(--env MLFLOW_TRACKING_USERNAME=admin --env MLFLOW_TRACKING_PASSWORD=admin-password-1234)
+    workspace=()
     case "${service}" in
       plain) login=() ;;
       auth) ;;
-      authws) address="${address}/mlflow" ;;
-      authws-pg) store=postgresql://mlflow:mlflow-test@postgres:5432/mlflow ;;
+      authws)
+        address="${address}/mlflow"
+        workspace=(--workspace default)
+        ;;
+      authws-pg)
+        store=postgresql://mlflow:mlflow-test@postgres:5432/mlflow
+        workspace=(--workspace default)
+        ;;
       *) usage ;;
     esac
     # With --experiment-ids it removes that experiment, which has to be
-    # deleted, and also every deleted run of every other experiment.
+    # deleted, and also every deleted run of every other experiment, of its
+    # workspace where the server has workspaces.
     MLFLOW_VERSION="${MLFLOW_VERSION:-0}" "${compose[@]}" --profile pg exec --no-TTY ${login[@]+"${login[@]}"} \
       "${service}" mlflow gc --backend-store-uri "${store}" --tracking-uri "${address}" \
-      --experiment-ids "${experiment}"
+      --experiment-ids "${experiment}" ${workspace[@]+"${workspace[@]}"}
     ;;
   down)
     MLFLOW_VERSION="${MLFLOW_VERSION:-0}" "${compose[@]}" --profile pg down --volumes --remove-orphans

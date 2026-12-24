@@ -127,6 +127,25 @@ func registryCalls(t *testing.T) []apiCall {
 			},
 			wantBody: `{"name":"probe-model","version":"2"}`, success: empty, repeated: true,
 		},
+		{
+			name: "SearchRegisteredModels", route: "GET" + registeredModels + "search",
+			invoke: func(ctx context.Context, c *Client) error {
+				_, err := c.SearchRegisteredModels(ctx, false)
+				return err
+			},
+			wantQuery: "max_results=1000", success: testdata(t, "registered-models-search-last.json"), repeated: true,
+		},
+		{
+			// The prompts, which the search above leaves out, with the
+			// filter of MLflow's own client.
+			name: "SearchRegisteredModels for the prompts", route: "GET" + registeredModels + "search",
+			invoke: func(ctx context.Context, c *Client) error {
+				_, err := c.SearchRegisteredModels(ctx, true)
+				return err
+			},
+			wantQuery: "filter=tags.%60mlflow.prompt.is_prompt%60+%3D+%27true%27&max_results=1000",
+			success:   testdata(t, "registered-models-search-prompts.json"), repeated: true,
+		},
 	}
 }
 

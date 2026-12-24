@@ -129,6 +129,18 @@ called for the events of that workspace. A webhook cannot move: a change of the
 workspace replaces it. The guide [Workspaces](../guides/workspaces.md) has the rules,
 and what a misspelt workspace does.
 
+## What a destroy does
+
+MLflow deletes a webhook by marking it. No list and no read shows it any more,
+and the server keeps the row for good and goes on comparing its name: with the
+webhooks of the workspace `default`, whenever a workspace is deleted and what it
+holds is moved there. So a destroy first disables the webhook and gives it the
+name `deleted-<id>`, which is in the way of nothing, and then deletes it. A
+destroy that fails between the two leaves the webhook disabled and under that
+name: the next destroy deletes it, and an apply gives it its settings back.
+[`mlflow_workspace`](workspace.md#what-counts-as-empty) has what a deleted
+webhook means for the workspace it was in.
+
 ## Administrator rights
 
 Under MLflow's basic-auth app only an administrator can read, create, change or

@@ -64,6 +64,13 @@ var (
 		keeper: "a budget policy", keepers: "budget policies", moved: "the budget policy",
 		adminOnly: true, readByAll: true,
 	}
+	// A workspace is in no workspace itself: nothing about it is explained
+	// by where a request went. Only an administrator writes one, and who
+	// may read one depends on the release: see workspaceFailure.
+	workspaceKind = kind{
+		typeName: "mlflow_workspace", noun: "workspace",
+		keeper: "a workspace", keepers: "workspaces", moved: "the workspace", adminOnly: true,
+	}
 )
 
 // administered names what the basic-auth app keeps for an administrator, for

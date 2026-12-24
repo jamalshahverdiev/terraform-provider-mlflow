@@ -28,6 +28,7 @@ Databricks is covered by the Databricks provider, not by this one.
 | Model definitions of the AI Gateway | [`mlflow_gateway_model_definition`](resources/gateway_model_definition.md) | [`mlflow_gateway_model_definition`](data-sources/gateway_model_definition.md) |
 | Endpoints of the AI Gateway | [`mlflow_gateway_endpoint`](resources/gateway_endpoint.md) | [`mlflow_gateway_endpoint`](data-sources/gateway_endpoint.md) |
 | Budget policies of the AI Gateway | [`mlflow_gateway_budget_policy`](resources/gateway_budget_policy.md) | |
+| Workspaces | [`mlflow_workspace`](resources/workspace.md) | |
 | The server itself | | [`mlflow_server`](data-sources/server.md) |
 
 Runs, traces and the versions of a model come from training code and are not
@@ -44,8 +45,9 @@ Guides:
   generated configuration.
 - [Experiments and soft delete](guides/experiments-and-soft-delete.md): what a
   destroy leaves behind, and how to get it back.
-- [Workspaces](guides/workspaces.md): where an object lives on a server with
-  workspaces, and what a change of the workspace does.
+- [Workspaces](guides/workspaces.md): a workspace and what lives in it in one
+  configuration, where an object lives on a server with workspaces, and what a
+  change of the workspace does.
 - [Secrets](guides/secrets.md): how a secret stays out of the plan and the state,
   for a webhook and for the AI Gateway.
 - [AI Gateway](guides/ai-gateway.md): a whole configuration, what the server has to

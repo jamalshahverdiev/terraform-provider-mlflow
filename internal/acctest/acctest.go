@@ -530,3 +530,22 @@ const noStatement = `(?s:[^\[]|\[[^S])*`
 func ErrorPatternWithoutSQL(sentence string) *regexp.Regexp {
 	return regexp.MustCompile(`^` + noStatement + ErrorPattern(sentence).String() + noStatement + `$`)
 }
+
+// noDatabase matches any text that holds none of "[S", "(s" and "(p". The
+// first announces the statement of a database. The other two are how the
+// error of a database starts where MLflow passes it on, with the driver and
+// the class of the error in brackets: "(sqlite3.IntegrityError)", and
+// "(psycopg2.errors.UniqueViolation)" or "(psycopg.errors.UniqueViolation)"
+// for PostgreSQL. The words of the database about a name that is taken
+// follow them, in front of the statement, so that a message that was cut
+// before the statement still has them.
+const noDatabase = `(?s:[^\[(]|\[[^S]|\([^sp])*`
+
+// ErrorPatternWithoutDatabase is ErrorPattern for an error about a name
+// that is taken, where the provider says in its own words who holds the
+// name. The whole output of the step has to match: the sentence is in it,
+// and nothing a database said is, neither its statement nor its words in
+// front of the statement.
+func ErrorPatternWithoutDatabase(sentence string) *regexp.Regexp {
+	return regexp.MustCompile(`^` + noDatabase + ErrorPattern(sentence).String() + noDatabase + `$`)
+}

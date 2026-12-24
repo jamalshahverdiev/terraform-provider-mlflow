@@ -94,8 +94,20 @@ const (
 	// older server answers either scope as a name it does not know.
 	GatewayBudgetEndpointScope Feature = "gateway_budget_endpoint_scope"
 	GatewayBudgetUserScope     Feature = "gateway_budget_user_scope"
-	Workspaces                 Feature = "workspaces"
-	Auth                       Feature = "auth"
+	// Workspaces is a server that runs with workspaces: what reading one
+	// needs. Creating, changing and deleting one is WorkspaceWrites, which
+	// also asks for an administrator.
+	Workspaces      Feature = "workspaces"
+	WorkspaceWrites Feature = "workspace_writes"
+	// WorkspaceDoubleHyphen is a workspace whose name has two hyphens in a
+	// row. An older server refuses such a name.
+	WorkspaceDoubleHyphen Feature = "workspace_double_hyphen"
+	// MCPServers and Skills are two kinds of object that a workspace keeps
+	// and the provider does not manage. It asks for them before it deletes
+	// a workspace, and only a server that has their routes.
+	MCPServers Feature = "mcp_servers"
+	Skills     Feature = "skills"
+	Auth       Feature = "auth"
 )
 
 // Requirement is one row of the table: what a feature needs from the server.
@@ -151,14 +163,31 @@ var table = []Requirement{
 		Feature: GatewayBudgetUserScope, Label: "AI Gateway budget policies for one user",
 		Since: Version{Major: 3, Minor: 16}, SQLStore: true, GatewayEnabled: true, AuthApp: true, Admin: true,
 	},
+	{Feature: Workspaces, Label: "Workspaces", Since: Version{Major: 3, Minor: 10}, WorkspacesEnabled: true},
 	{
-		Feature: Workspaces, Label: "Workspaces",
-		Since: Version{Major: 3, Minor: 10}, WorkspacesEnabled: true, NotManaged: true,
+		Feature: WorkspaceWrites, Label: "Creating, changing and deleting workspaces",
+		Since: Version{Major: 3, Minor: 10}, WorkspacesEnabled: true, Admin: true,
 	},
+	{
+		Feature: WorkspaceDoubleHyphen, Label: "Workspace names with two hyphens in a row",
+		Since: Version{Major: 3, Minor: 16}, WorkspacesEnabled: true, Admin: true,
+	},
+	{Feature: MCPServers, Label: "MCP servers", Since: Version{Major: 3, Minor: 15}, SQLStore: true, NotManaged: true},
+	{Feature: Skills, Label: "Skills", Since: Version{Major: 3, Minor: 18}, SQLStore: true, NotManaged: true},
 	{
 		Feature: Auth, Label: "Users, roles and permissions",
 		Since: Version{Major: 3, Minor: 13}, AuthApp: true, Admin: true, NotManaged: true,
 	},
+}
+
+// WorkspaceAccessChecked returns the first release whose basic-auth app
+// checks who reads, changes or deletes a single workspace: seen on 3.16.0
+// and not on 3.15.2, where every user may do all three to every workspace.
+// It is no row of the table, because nothing the provider does depends on
+// it: the provider holds every release to an administrator for a write. It
+// is what the guide and the tests say a user who is not one is answered.
+func WorkspaceAccessChecked() Version {
+	return Version{Major: 3, Minor: 16}
 }
 
 // Table returns every row, in the order the guide prints those it has.

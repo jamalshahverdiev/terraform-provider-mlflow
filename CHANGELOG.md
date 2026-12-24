@@ -5,6 +5,33 @@ its line to "Unreleased"; a release turns that section into its notes.
 
 ## Unreleased
 
+- Resource `mlflow_workspace`: a workspace of a server that runs with
+  workspaces, with its name, description and default artifact root. One
+  configuration can now create a workspace and what lives in it, and one
+  destroy removes both: see [Workspaces](docs/guides/workspaces.md).
+  `delete_mode` says what a destroy does with what the workspace holds:
+  `RESTRICT`, the default, refuses and says what is there, `SET_DEFAULT` moves it
+  to the workspace `default`, and `CASCADE` deletes it for good. What a destroy
+  of `mlflow_experiment` or `mlflow_webhook` leaves on the server does not
+  count, although the server counts it: a deleted experiment that holds
+  nothing, and a deleted webhook. Such a workspace is destroyed, and they are
+  moved to the workspace `default`. What the provider does not manage counts as
+  well: prompts, evaluation datasets, guardrails, MCP servers and skills. The
+  workspace `default` can be imported and changed and is never deleted. Where
+  the basic-auth app runs, only an administrator can create, change or delete a
+  workspace. The roles of a workspace and its trace archival configuration are
+  not managed.
+- A destroy of `mlflow_webhook` disables the webhook and gives it the name
+  `deleted-<id>` before it deletes it. MLflow keeps a deleted webhook for good,
+  shows it nowhere, and refuses to move a workspace to the workspace `default`
+  while a webhook of the one has the name of a webhook of the other, the deleted
+  ones included. Under the name it had, a webhook that was destroyed once stood
+  in the way of every later workspace with a webhook of that name. A webhook
+  that an older version of the provider destroyed keeps its name on the server.
+- The error for an object whose workspace the server no longer has says that
+  the next apply can create the object again, besides importing it from where
+  it is now.
+
 ## v0.2.0
 
 - Resource `mlflow_gateway_secret`: the credentials of a provider of models for

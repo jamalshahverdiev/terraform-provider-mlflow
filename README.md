@@ -60,11 +60,12 @@ resource "mlflow_registered_model" "fraud" {
 | Model definitions of the AI Gateway | [`mlflow_gateway_model_definition`](docs/resources/gateway_model_definition.md) | [`mlflow_gateway_model_definition`](docs/data-sources/gateway_model_definition.md) |
 | Endpoints of the AI Gateway | [`mlflow_gateway_endpoint`](docs/resources/gateway_endpoint.md) | [`mlflow_gateway_endpoint`](docs/data-sources/gateway_endpoint.md) |
 | Budget policies of the AI Gateway | [`mlflow_gateway_budget_policy`](docs/resources/gateway_budget_policy.md) | |
+| Workspaces | [`mlflow_workspace`](docs/resources/workspace.md) | |
 | The server itself | | [`mlflow_server`](docs/data-sources/server.md) |
 
-An experiment or a registered model that holds data is not destroyed unless the
-configuration says so. The secret of a webhook and the value of a gateway secret
-are in no plan and no state.
+An experiment, a registered model or a workspace that holds data is not destroyed
+unless the configuration says so. The secret of a webhook and the value of a
+gateway secret are in no plan and no state.
 
 ## Compatibility
 

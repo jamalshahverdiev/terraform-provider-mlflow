@@ -67,12 +67,20 @@ provider found.
 | AI Gateway budget policies | every supported release | a database as the backend store; the AI Gateway switched on; an administrator as the provider's user where the basic-auth app runs |
 | AI Gateway budget policies for one endpoint | 3.15.0 or newer | a database as the backend store; the AI Gateway switched on; an administrator as the provider's user where the basic-auth app runs |
 | AI Gateway budget policies for one user | 3.16.0 or newer | a database as the backend store; the AI Gateway switched on; the basic-auth app, with an administrator as the provider's user |
+| Workspaces | every supported release | workspaces switched on |
+| Creating, changing and deleting workspaces | every supported release | workspaces switched on; an administrator as the provider's user where the basic-auth app runs |
+| Workspace names with two hyphens in a row | 3.16.0 or newer | workspaces switched on; an administrator as the provider's user where the basic-auth app runs |
 
 Two rows are no requirement. Where the server cannot remove the description or
 the secret of a webhook, the plan replaces the
 [`mlflow_webhook`](../resources/webhook.md) resource instead; and where it
 cannot remove the `auth_config` of a gateway secret, the
 [`mlflow_gateway_secret`](../resources/gateway_secret.md) resource.
+
+The rows about workspaces are for the
+[`mlflow_workspace`](../resources/workspace.md) resource. Every other resource
+takes a `workspace` on a server that runs with workspaces, and needs nothing
+more for it: the [guide to workspaces](workspaces.md) has the rules.
 
 The AI Gateway is switched on unless the server was started with
 `MLFLOW_ENABLE_AI_GATEWAY=false`. A release that does not have that
@@ -95,6 +103,11 @@ secrets, model definitions and endpoints of the AI Gateway.
 
 Webhooks and budget policies need an administrator on both: the server lets
 another user read a budget policy and neither create, change nor delete one.
+
+A workspace itself is created, changed and deleted by an administrator alone.
+The provider holds every release to that. From MLflow 3.16.0 on the server does
+too, and lets another user read a workspace only with a role in it; before, it
+checks neither, and lets every user read, change and delete every workspace.
 
 What the server refuses is an error that says `Permission denied` and names
 the object. Four things follow from the table:

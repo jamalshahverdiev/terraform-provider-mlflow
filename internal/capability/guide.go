@@ -22,7 +22,7 @@ func Guide() string {
 		}
 		fmt.Fprintf(&page, "| %s | %s | %s |\n", row.Label, sinceText(row.Since), needsText(row))
 	}
-	fmt.Fprintf(&page, guideRest, GatewaySwitch, Newest())
+	fmt.Fprintf(&page, guideRest, GatewaySwitch, Newest(), WorkspaceAccessChecked())
 	return page.String()
 }
 
@@ -98,6 +98,11 @@ the secret of a webhook, the plan replaces the
 cannot remove the ` + "`auth_config`" + ` of a gateway secret, the
 [` + "`mlflow_gateway_secret`" + `](../resources/gateway_secret.md) resource.
 
+The rows about workspaces are for the
+[` + "`mlflow_workspace`" + `](../resources/workspace.md) resource. Every other resource
+takes a ` + "`workspace`" + ` on a server that runs with workspaces, and needs nothing
+more for it: the [guide to workspaces](workspaces.md) has the rules.
+
 The AI Gateway is switched on unless the server was started with
 ` + "`%[1]s=false`" + `. A release that does not have that
 switch always serves the gateway.
@@ -119,6 +124,11 @@ secrets, model definitions and endpoints of the AI Gateway.
 
 Webhooks and budget policies need an administrator on both: the server lets
 another user read a budget policy and neither create, change nor delete one.
+
+A workspace itself is created, changed and deleted by an administrator alone.
+The provider holds every release to that. From MLflow %[3]s on the server does
+too, and lets another user read a workspace only with a role in it; before, it
+checks neither, and lets every user read, change and delete every workspace.
 
 What the server refuses is an error that says ` + "`Permission denied`" + ` and names
 the object. Four things follow from the table:
@@ -169,6 +179,9 @@ func needsText(row Requirement) string {
 	}
 	if row.GatewayEnabled {
 		needs = append(needs, "the AI Gateway switched on")
+	}
+	if row.WorkspacesEnabled {
+		needs = append(needs, "workspaces switched on")
 	}
 	switch {
 	case row.AuthApp && row.Admin:

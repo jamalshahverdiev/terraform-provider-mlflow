@@ -1,0 +1,10 @@
+{
+  "workspace": {
+    "name": "probe-ws",
+    "description": "",
+    "trace_archival_config": {
+      "location": "s3://probe-bucket/traces",
+      "retention": "30d"
+    }
+  }
+}

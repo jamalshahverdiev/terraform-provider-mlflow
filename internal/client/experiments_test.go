@@ -101,6 +101,17 @@ func experimentCalls(t *testing.T) []apiCall {
 			},
 			wantBody: `{"experiment_id":"23","key":"team"}`, success: empty, repeated: true,
 		},
+		{
+			// Every experiment of the workspace, the deleted ones too. It
+			// is a POST and changes nothing.
+			name: "SearchExperiments", route: "POST" + experiments + "search",
+			invoke: func(ctx context.Context, c *Client) error {
+				_, err := c.SearchExperiments(ctx)
+				return err
+			},
+			wantBody: `{"max_results":1000,"view_type":"ALL"}`, success: testdata(t, "experiments-search-last.json"),
+			repeated: true, reads: true,
+		},
 	}
 }
 

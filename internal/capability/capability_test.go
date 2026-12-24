@@ -239,6 +239,39 @@ func TestCheck(t *testing.T) {
 			want: "Workspaces: MLflow 3.10.0 or newer is needed; this server reports 3.9.0",
 		},
 		{name: "workspaces without the auth app", info: noAuth, feature: Workspaces},
+		// Reading a workspace is not kept for an administrator; every write is.
+		{name: "reading a workspace as a non-admin", info: nonAdmin, feature: Workspaces},
+		{
+			name: "writing a workspace as a non-admin", info: nonAdmin, feature: WorkspaceWrites,
+			want: `Creating, changing and deleting workspaces: the provider's user must be an administrator; this server ` +
+				`reports user "reader" without the admin flag`,
+		},
+		{name: "writing a workspace without the auth app", info: noAuth, feature: WorkspaceWrites},
+		{
+			name: "writing a workspace on a server without workspaces", info: noWorkspaces, feature: WorkspaceWrites,
+			want: "Creating, changing and deleting workspaces: the server must run with workspaces; this server reports " +
+				"workspaces_enabled = false",
+		},
+		{
+			name: "two hyphens in a row before the release that takes them", info: at(Version{3, 15, 2}),
+			feature: WorkspaceDoubleHyphen,
+			want:    "Workspace names with two hyphens in a row: MLflow 3.16.0 or newer is needed; this server reports 3.15.2",
+		},
+		{name: "two hyphens in a row on the first release that takes them", info: at(Version{3, 16, 0}), feature: WorkspaceDoubleHyphen},
+		// Left to a server that does not tell its release.
+		{name: "two hyphens in a row on a server of an unknown release", info: at(Version{}), feature: WorkspaceDoubleHyphen},
+		// What a workspace keeps besides: asked for from the release that
+		// has the routes.
+		{
+			name: "MCP servers before the release that has them", info: at(Version{3, 14, 0}), feature: MCPServers,
+			want: "MCP servers: MLflow 3.15.0 or newer is needed; this server reports 3.14.0",
+		},
+		{name: "MCP servers on the first release that has them", info: at(Version{3, 15, 0}), feature: MCPServers},
+		{
+			name: "skills before the release that has them", info: at(Version{3, 17, 2}), feature: Skills,
+			want: "Skills: MLflow 3.18.0 or newer is needed; this server reports 3.17.2",
+		},
+		{name: "skills on the first release that has them", info: at(Version{3, 18, 0}), feature: Skills},
 
 		{
 			name: "auth without the auth app", info: noAuth, feature: Auth,
@@ -295,7 +328,8 @@ func TestTableRows(t *testing.T) {
 	t.Parallel()
 	want := []Feature{
 		Tracking, Registry, Webhooks, WebhookClearing, Gateway, GatewaySecretClearing, GatewayBudgets,
-		GatewayBudgetEndpointScope, GatewayBudgetUserScope, Workspaces, Auth,
+		GatewayBudgetEndpointScope, GatewayBudgetUserScope, Workspaces, WorkspaceWrites, WorkspaceDoubleHyphen,
+		MCPServers, Skills, Auth,
 	}
 	rows := Table()
 	if len(rows) != len(want) {
@@ -345,7 +379,13 @@ func TestGuide(t *testing.T) {
 			"the AI Gateway switched on; an administrator as the provider's user where the basic-auth app runs |",
 		"| AI Gateway budget policies for one user | 3.16.0 or newer | a database as the backend store; " +
 			"the AI Gateway switched on; the basic-auth app, with an administrator as the provider's user |",
+		"| Workspaces | every supported release | workspaces switched on |",
+		"| Creating, changing and deleting workspaces | every supported release | workspaces switched on; " +
+			"an administrator as the provider's user where the basic-auth app runs |",
+		"| Workspace names with two hyphens in a row | 3.16.0 or newer | workspaces switched on; " +
+			"an administrator as the provider's user where the basic-auth app runs |",
 		"Webhooks and budget policies need an administrator on both",
+		"A workspace itself is created, changed and deleted by an administrator alone.",
 		"unless the server was started with\n`MLFLOW_ENABLE_AI_GATEWAY=false`.",
 		"MLflow " + Newest().String() + " holds gateway secrets to this as well",
 		"**A server newer than " + Newest().String() + "** is used as if it were " + Newest().String() + ":",

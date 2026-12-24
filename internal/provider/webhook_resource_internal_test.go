@@ -687,65 +687,122 @@ func TestWebhookSecretThatTurnsOutNull(t *testing.T) {
 	}
 }
 
+// A destroy disables the webhook and gives it a name of its own, and then
+// deletes it: the server keeps a deleted webhook and goes on comparing its
+// name, with the webhooks of the default workspace when a workspace is
+// moved there.
 func TestWebhookDelete(t *testing.T) {
+	const (
+		tombstone  = "deleted-" + probeWebhook
+		renameLine = "PATCH " + webhookRead + ` {"name":"` + tombstone + `","status":"DISABLED"}`
+	)
+	renamed := func(*testing.T) answer {
+		return oneWebhook(webhookBody(probeWebhook, tombstone, "A webhook for the probes.", "DISABLED", 1797528322058))
+	}
+	lost := func(*testing.T) answer { return badGateway }
 	tests := []struct {
-		name         string
-		workspaces   bool
-		state        attributes
-		deleted      func(t *testing.T) answer
-		read         func(t *testing.T) answer // nil: not asked for
+		name       string
+		workspaces bool
+		state      attributes
+		// renamed is the answer to the request before the delete.
+		renamed func(t *testing.T) answer
+		deleted func(t *testing.T) answer // nil: not sent
+		read    func(t *testing.T) answer // nil: not asked for
+		// in is the workspace the requests go to, when they name one.
+		in           string
 		wantRequests []string
 		wantErrors   []string // empty: destroyed
 		wantAbsent   []string
 	}{
-		{name: "deleted", state: webhookProbe(nil), deleted: emptyAnswer, wantRequests: []string{webhookDeleteLine}},
+		{
+			name: "renamed and disabled, then deleted", state: webhookProbe(nil), renamed: renamed, deleted: emptyAnswer,
+			wantRequests: []string{renameLine, webhookDeleteLine},
+		},
+		{
+			// The request names the status whatever the webhook had: an
+			// older server sets a webhook active whose update does not.
+			name: "a webhook that was disabled already", state: webhookProbe(attributes{"status": "DISABLED"}),
+			renamed: renamed, deleted: emptyAnswer, wantRequests: []string{renameLine, webhookDeleteLine},
+		},
 		{
 			name: "in the workspace of the state", workspaces: true, state: webhookProbe(attributes{"workspace": "team-a"}),
-			deleted: emptyAnswer, wantRequests: []string{webhookDeleteLine + " [in team-a]"},
+			renamed: renamed, deleted: emptyAnswer, in: "team-a", wantRequests: []string{renameLine, webhookDeleteLine},
 		},
-		{name: "gone already", state: webhookProbe(nil), deleted: webhookNotFound, wantRequests: []string{webhookDeleteLine}},
+		{name: "gone already", state: webhookProbe(nil), renamed: webhookNotFound, wantRequests: []string{renameLine}},
+		{
+			name: "gone between the two requests", state: webhookProbe(nil), renamed: renamed, deleted: webhookNotFound,
+			wantRequests: []string{renameLine, webhookDeleteLine},
+		},
 		{
 			name: "refused", state: webhookProbe(nil),
-			deleted:      func(t *testing.T) answer { return refusedWith(t, http.StatusForbidden, "forbidden.txt") },
-			wantRequests: []string{webhookDeleteLine}, wantErrors: []string{"Cannot delete the webhook", "lets only an administrator"},
+			renamed:      func(t *testing.T) answer { return refusedWith(t, http.StatusForbidden, "forbidden.txt") },
+			wantRequests: []string{renameLine},
+			wantErrors: []string{
+				"Cannot delete the webhook", "lets only an administrator",
+				"That was the request before the delete, which disables the webhook and gives it a name of its own",
+				"The webhook was not deleted.",
+			},
+			// Nothing was applied, so nothing is said of another name.
+			wantAbsent: []string{tombstone},
 		},
 		{
 			name: "a workspace that is missing", workspaces: true, state: webhookProbe(attributes{"workspace": "team-a"}),
-			deleted:      func(t *testing.T) answer { return refusedWith(t, http.StatusNotFound, "workspace-not-found.json") },
-			wantRequests: []string{webhookDeleteLine + " [in team-a]"},
-			wantErrors:   []string{"Cannot delete the webhook", "The webhook is kept in the Terraform state."},
+			renamed: func(t *testing.T) answer { return refusedWith(t, http.StatusNotFound, "workspace-not-found.json") },
+			in:      "team-a", wantRequests: []string{renameLine},
+			wantErrors: []string{"Cannot delete the webhook", "The webhook is kept in the Terraform state."},
 		},
 		{
 			name: "a secret the server cannot decrypt", state: webhookProbe(nil),
-			deleted: func(t *testing.T) answer {
+			renamed: func(t *testing.T) answer {
 				return refusedWith(t, http.StatusInternalServerError, "webhook-secret-unreadable.json")
 			},
-			wantRequests: []string{webhookDeleteLine},
+			wantRequests: []string{renameLine},
 			wantErrors:   []string{"Cannot delete the webhook", "its row has to be removed from the table `webhooks`"},
 		},
 		{
-			name: "the answer is lost, and the webhook is gone", state: webhookProbe(nil),
-			deleted: func(*testing.T) answer { return badGateway }, read: webhookNotFound,
-			wantRequests: []string{webhookDeleteLine, webhookRead},
+			// Whether the webhook has the new name nobody knows, and the
+			// delete is not sent on a guess: the next destroy renames again.
+			name: "the answer to the request before the delete is lost", state: webhookProbe(nil), renamed: lost,
+			wantRequests: []string{renameLine},
+			wantErrors: []string{
+				"Cannot delete the webhook", "The webhook was not deleted.",
+				"If the server applied the request all the same, the webhook is disabled now and has the name " +
+					`"` + tombstone + `": the next destroy deletes it, and an apply gives it its settings back.`,
+			},
 		},
 		{
-			name: "the answer is lost, and the webhook is there", state: webhookProbe(nil),
-			deleted: func(*testing.T) answer { return badGateway }, read: webhookFound,
-			wantRequests: []string{webhookDeleteLine, webhookRead},
-			wantErrors:   []string{"Cannot delete the webhook", "The webhook is still there."},
+			name: "the delete is refused: the webhook has its other name", state: webhookProbe(nil), renamed: renamed,
+			deleted:      func(t *testing.T) answer { return refusedWith(t, http.StatusForbidden, "forbidden.txt") },
+			wantRequests: []string{renameLine, webhookDeleteLine},
+			wantErrors: []string{
+				"Cannot delete the webhook", "lets only an administrator",
+				`Before the delete the provider disabled the webhook and gave it the name "` + tombstone + `".`,
+				"If the webhook is still there: the next destroy deletes it, and an apply gives it its settings back.",
+			},
 		},
 		{
-			name: "the answer is lost, and the read too", state: webhookProbe(nil),
-			deleted: func(*testing.T) answer { return badGateway }, read: func(*testing.T) answer { return badGateway },
-			wantRequests: []string{webhookDeleteLine, webhookRead},
-			wantErrors:   []string{"Whether the webhook is deleted is not known, because reading it failed too"},
-			wantAbsent:   []string{"still there"},
+			name: "the answer is lost, and the webhook is gone", state: webhookProbe(nil), renamed: renamed,
+			deleted: lost, read: webhookNotFound, wantRequests: []string{renameLine, webhookDeleteLine, webhookRead},
+		},
+		{
+			name: "the answer is lost, and the webhook is there", state: webhookProbe(nil), renamed: renamed,
+			deleted: lost, read: renamed, wantRequests: []string{renameLine, webhookDeleteLine, webhookRead},
+			wantErrors: []string{"Cannot delete the webhook", "The webhook is still there.", "Before the delete the provider disabled"},
+		},
+		{
+			name: "the answer is lost, and the read too", state: webhookProbe(nil), renamed: renamed,
+			deleted: lost, read: lost, wantRequests: []string{renameLine, webhookDeleteLine, webhookRead},
+			wantErrors: []string{"Whether the webhook is deleted is not known, because reading it failed too"},
+			wantAbsent: []string{"The webhook is still there."},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			server := &scripted{t: t, workspaces: tc.workspaces}
-			server.on(webhookDeleteRoute, tc.deleted(t))
+			server.on(webhookUpdateRoute, tc.renamed(t))
+			if tc.deleted != nil {
+				server.on(webhookDeleteRoute, tc.deleted(t))
+			}
 			if tc.read != nil {
 				server.on(webhookGetRoute, tc.read(t))
 			}
@@ -757,8 +814,27 @@ func TestWebhookDelete(t *testing.T) {
 				want = nil
 			}
 			wantState(t, state, want)
-			wantRequests(t, server, tc.wantRequests...)
+			requests := slices.Clone(tc.wantRequests)
+			if tc.in != "" {
+				for i := range requests {
+					requests[i] += " [in " + tc.in + "]"
+				}
+			}
+			wantRequests(t, server, requests...)
 		})
+	}
+}
+
+// The name a webhook is deleted under is one the server takes: at most 63
+// characters, of which an id that is a UUID leaves 19.
+func TestDeletedWebhookName(t *testing.T) {
+	t.Parallel()
+	got := deletedWebhookName(probeWebhook)
+	if want := "deleted-362a60ac-5a8e-45d8-bc97-981bd4f29d21"; got != want {
+		t.Errorf("deletedWebhookName(%q) = %q, want %q", probeWebhook, got, want)
+	}
+	if diagnostics := newProtocol(t).validateResource(webhookType, webhookConfig(attributes{"name": got})); len(diagnostics) > 0 {
+		t.Errorf("the name %q is none the provider's own validation takes: %s", got, texts(diagnostics))
 	}
 }
 

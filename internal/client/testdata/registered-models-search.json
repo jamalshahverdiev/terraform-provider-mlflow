@@ -1,0 +1,11 @@
+{
+  "registered_models": [
+    {
+      "name": "probe-model",
+      "creation_timestamp": 1798097349452,
+      "last_updated_timestamp": 1798097349452,
+      "description": "d"
+    }
+  ],
+  "next_page_token": "eyJvZmZzZXQiOiAxfQ=="
+}

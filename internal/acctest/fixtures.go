@@ -75,24 +75,54 @@ func (target Target) Member(t *testing.T, workspace string) (username, password 
 func (target Target) Workspace(t *testing.T) string {
 	t.Helper()
 	admin := target.Client(t)
-	// A workspace name is lower case, and at most 63 characters.
-	name := "tfacc-" + strings.ToLower(testingacctest.RandStringFromCharSet(10, testingacctest.CharSetAlphaNum))
-	if err := admin.CreateWorkspace(t.Context(), name); err != nil {
+	name := WorkspaceName()
+	if _, err := admin.CreateWorkspace(t.Context(), client.WorkspaceSettings{Name: name}); err != nil {
 		t.Fatalf("create the workspace %q on %q: %v", name, target.Server, err)
 	}
 	cleanup := context.WithoutCancel(t.Context())
 	t.Cleanup(func() {
-		if err := admin.DeleteWorkspace(cleanup, name, client.WorkspaceCascade); err != nil {
+		if err := RemoveWorkspace(cleanup, admin, name); err != nil {
 			t.Errorf("delete the workspace %q on %q: %v", name, target.Server, err)
 		}
 	})
 	return name
 }
 
+// RemoveWorkspace deletes a workspace of a test with all it holds, for
+// good, and is content with one that is gone already. The client sends the
+// delete of a workspace once. So after an answer that leaves open whether
+// it was applied, the workspace is read, and one that is still there is
+// deleted once more: a test must not fail because the server was busy when
+// the test was over.
+func RemoveWorkspace(ctx context.Context, admin *client.Client, name string) error {
+	err := admin.DeleteWorkspace(ctx, name, client.WorkspaceCascade)
+	if !client.IsAmbiguousWrite(err) {
+		return ignoreNotFound(err)
+	}
+	if _, readErr := admin.GetWorkspace(ctx, name); client.IsNotFound(readErr) {
+		return nil
+	}
+	return ignoreNotFound(admin.DeleteWorkspace(ctx, name, client.WorkspaceCascade))
+}
+
+func ignoreNotFound(err error) error {
+	if client.IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+// WorkspaceName returns a name for a workspace of a test, which no other
+// test has: lower case, and at most 63 characters, as the server wants it.
+func WorkspaceName() string {
+	return "tfacc-" + strings.ToLower(testingacctest.RandStringFromCharSet(10, testingacctest.CharSetAlphaNum))
+}
+
 // RemoveForGood removes a deleted experiment of the server's default
 // workspace permanently, the way an administrator of a real server does
 // with `mlflow gc`. No API does that, so the command runs inside the
-// server's container, through hack/server.sh.
+// server's container, through hack/server.sh. Several experiments are
+// their ids with commas between, which is how the command takes them.
 //
 // It also removes every deleted run of every other experiment of that
 // server. A test that relies on deleted runs must not run in parallel with
@@ -102,10 +132,25 @@ func (target Target) RemoveForGood(t *testing.T, experimentID string) {
 	command := exec.CommandContext(t.Context(), filepath.Join(repositoryRoot(t), "hack", "server.sh"),
 		"gc", string(target.Server), experimentID)
 	command.Env = os.Environ()
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("remove the experiment %s of %q for good: %v\n%s", experimentID, target.Server, err, output)
+	output, err := command.CombinedOutput()
+	if err == nil {
+		return
 	}
+	hint := ""
+	if strings.Contains(string(output), movedArtifacts) {
+		// What no later run of the command gets past: see the rule about
+		// experiments that are moved in AGENTS.md.
+		hint = "\n\nThe default workspace of this server has a deleted run whose artifacts are under the path of a " +
+			"workspace that is gone: a delete of that workspace with SET_DEFAULT moved its experiment there. `mlflow gc` " +
+			"fails on it from then on, for every experiment. Start the servers anew (make server-down server-up), and " +
+			"look for the test that had an experiment with a run moved."
+	}
+	t.Fatalf("remove the experiment %s of %q for good: %v\n%s%s", experimentID, target.Server, err, output, hint)
 }
+
+// movedArtifacts is how the server refuses the artifacts of a run to the
+// default workspace when their path names another one.
+const movedArtifacts = "Artifact path targets workspace"
 
 // The environment of the test framework that StateRm reads: the CLI the
 // run drives, and where the framework keeps its working directories.

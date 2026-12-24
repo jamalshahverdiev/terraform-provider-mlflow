@@ -51,6 +51,34 @@ sends and not against what its source suggests.
 | `traces-search-one-3.14.0.json` | the same; this release adds a page token although there is no second trace | 200 | 3.14.0 |
 | `workspace-create.json` | `POST /api/3.0/mlflow/workspaces` | 201 | 3.18.1 |
 | `workspace-already-exists.json` | `POST /api/3.0/mlflow/workspaces` with a name in use | 400 | 3.18.1 |
+| `workspace-get.json` | `GET /api/3.0/mlflow/workspaces/probe-ws` of a workspace with a description, an artifact root and a trace archival configuration; `POST workspaces` and `PATCH workspaces/<name>` answer with the workspace in the same form | 200 | 3.18.1 |
+| `workspace-get-cleared.json` | `PATCH /api/3.0/mlflow/workspaces/probe-ws` with an empty description and an empty artifact root, for that workspace: the root is gone, the description stays as an empty text, and the trace archival configuration is as it was | 200 | 3.18.1 |
+| `workspace-get-not-found.json` | `GET /api/3.0/mlflow/workspaces/probe-none`; `PATCH` and `DELETE` of a workspace that does not exist answer in the same words | 404 | 3.18.1 |
+| `workspace-artifact-root-refused.json` | `PATCH /api/3.0/mlflow/workspaces/probe-ws` with the artifact root `relative/path`; 3.14.0 and 3.15.2 store such a root | 400 | 3.18.1 |
+| `workspace-artifact-root-params.json` | `PATCH /api/3.0/mlflow/workspaces/probe-ws` with the artifact root `/mnt/artifacts;v=1`: a path with params, which the server refuses in the words it has for a root with a fragment | 400 | 3.18.1 |
+| `workspace-set-default-conflict.json` | `DELETE /api/3.0/mlflow/workspaces/probe-ws?mode=SET_DEFAULT` of a workspace with a registered model and a gateway secret whose names are taken in the default workspace | 500 | 3.18.1 |
+| `workspace-set-default-conflict-3.15.2.json` | the same request for a workspace with a gateway secret whose name is taken in the default workspace: the two older tested releases name every other kind as 3.18.1 does, and this one in the words of the database | 500 | 3.15.2 |
+| `workspace-not-empty-deleted-webhook.json` | `DELETE /api/3.0/mlflow/workspaces/probe-ws` of a workspace whose one webhook was deleted, and whose list of webhooks is empty: the server keeps the row and counts it; the same on 3.14.0 and 3.18.1 | 500 | 3.15.2 |
+| `workspace-set-default-conflict-deleted-webhook.json` | `DELETE /api/3.0/mlflow/workspaces/probe-ws?mode=SET_DEFAULT` of a workspace whose one webhook was deleted, after a workspace with a deleted webhook of the same name was moved to the default workspace: the server compares the names of webhooks that no list shows; 3.14.0 and 3.15.2 say "names" where this says "resources" | 500 | 3.18.1 |
+| `experiments-search.json` | `POST experiments/search` with `max_results` 2 and `view_type` `ALL`, in a workspace with three experiments: one deleted under its name, one deleted under the name a destroy of the provider gives it, and a page token | 200 | 3.18.1 |
+| `experiments-search-last.json` | the same search with that page token: the third experiment, which is active, and no token | 200 | 3.18.1 |
+| `registered-models-search.json` | `GET registered-models/search?max_results=1` in a workspace with two registered models and a prompt: the first model, and a page token | 200 | 3.18.1 |
+| `registered-models-search-last.json` | the same search with that page token: the second model, no token, and no prompt | 200 | 3.18.1 |
+| `registered-models-search-prompts.json` | `GET registered-models/search` with the filter ``tags.`mlflow.prompt.is_prompt` = 'true'`` in that workspace: the prompt alone | 200 | 3.18.1 |
+| `datasets-search.json` | `POST /api/3.0/mlflow/datasets/search` in a workspace with one evaluation dataset | 200 | 3.18.1 |
+| `datasets-search-first.json` | `POST /api/3.0/mlflow/datasets/search` with `max_results` 1 in a workspace with two evaluation datasets: the newer one, and a page token | 200 | 3.18.1 |
+| `datasets-search-last.json` | the same search with that page token: the other dataset, and no token | 200 | 3.18.1 |
+| `dataset-create.json` | `POST /api/3.0/mlflow/datasets/create` with a name alone, which the tests send to put a dataset into a workspace | 200 | 3.18.1 |
+| `gateway-guardrails-list.json` | `GET /api/3.0/mlflow/gateway/guardrails/list?max_results=1` in a workspace with two guardrails: the newer one, and a page token | 200 | 3.18.1 |
+| `gateway-guardrails-list-last.json` | the same list with that page token: the other guardrail, and no token | 200 | 3.18.1 |
+| `mcp-servers-list.json` | `GET /api/3.0/mlflow/mcp-servers?max_results=1` in a workspace with two MCP servers: the first, and a page token | 200 | 3.18.1 |
+| `mcp-servers-list-last.json` | the same list with that page token: the second MCP server, and `null` for the token | 200 | 3.18.1 |
+| `mcp-servers-list-empty.json` | `GET /api/3.0/mlflow/mcp-servers` in a workspace without one: an empty list, where the lists of the AI Gateway answer `{}` | 200 | 3.18.1 |
+| `mcp-server-create.json` | `POST /api/3.0/mlflow/mcp-servers` with a name alone, which the tests send to put an MCP server into a workspace: the server itself, in no key | 200 | 3.18.1 |
+| `skills-list.json` | `GET /api/3.0/mlflow/skills?max_results=1` in a workspace with two skills: the one without an organization, and a page token | 200 | 3.18.1 |
+| `skills-list-last.json` | the same list with that page token: the skill of the organization `probe-org`, and `null` for the token | 200 | 3.18.1 |
+| `skills-list-empty.json` | `GET /api/3.0/mlflow/skills` in a workspace without one | 200 | 3.18.1 |
+| `skill-create.json` | `POST /api/3.0/mlflow/skills` with a name alone, which the tests send to put a skill into a workspace: the skill itself, in no key | 200 | 3.18.1 |
 | `roles-list.json` | `GET /api/3.0/mlflow/roles/list?workspace=probe-ws` for a workspace that was just created: the two roles the server makes with it | 200 | 3.18.1 |
 | `role-assign.json` | `POST /api/3.0/mlflow/roles/assign` | 200 | 3.18.1 |
 | `role-assign-already-exists.json` | `POST /api/3.0/mlflow/roles/assign` for a user who holds the role | 400 | 3.18.1 |
@@ -150,6 +178,26 @@ sends and not against what its source suggests.
 
 `DELETE /api/3.0/mlflow/workspaces/<name>` answers 204 without a body, so
 there is no file for it.
+
+The calls about workspaces were sent to 3.14.0, 3.15.2 and 3.18.1, on SQLite and
+on PostgreSQL, with the same answers but for what the rows above say and for two
+things. A name with two hyphens in a row is refused before 3.16.0, with a 400
+that quotes a pattern. And before 3.16.0 the basic-auth app does not check who
+reads, changes or deletes a single workspace: every user gets the answers of an
+administrator. From 3.16.0 on a user who is not one gets `forbidden.txt` for
+every `PATCH` and `DELETE`, and for the `GET` of a workspace without a role in
+it, whether the workspace exists or not. Creating one is `forbidden.txt` for such
+a user on every release. A workspace that is not empty is refused with
+`invalid-state.json`, which names the first table that has a row: registered
+models, then experiments, evaluation datasets, webhooks, the tables of the AI
+Gateway, and what else the release keeps in a workspace. The three searches
+answer `{}`, which is `empty.json`, when they find nothing, and so does the list
+of the guardrails.
+
+The list of the guardrails has the same form on 3.14.0, 3.15.2 and 3.18.1. MCP
+servers have routes from 3.15.0 on and skills from 3.18.0 on, read off the routes
+of 3.14.0, 3.15.0, 3.17.2 and 3.18.0: an older release answers either with
+`missing-route.html`, and the provider does not ask it.
 
 The writes of the model registry that return nothing (set-tag, delete-tag,
 setting and deleting an alias, deleting a model or a version) answer `{}`,

@@ -167,6 +167,17 @@ var proofs = map[string]map[Proof]string{
 		ProofDestroy:      endpointsBasic,
 		ProofRecreate:     endpointsBasic,
 	},
+	"mlflow_workspace": {
+		ProofCreate:       workspaceBasic,
+		ProofIdempotent:   workspaceBasic,
+		ProofImport:       workspaceBasic,
+		ProofUpdate:       workspaceBasic,
+		ProofReplace:      workspaceBasic,
+		ProofDriftChanged: workspaceDrift,
+		ProofDriftDeleted: workspaceDrift,
+		ProofDestroy:      workspaceBasic,
+		ProofRecreate:     workspaceBasic,
+	},
 }
 
 // The tests that hold more than one proof.
@@ -184,6 +195,8 @@ const (
 	gatewayReplace  = "TestAccGatewayResources_replace"
 	endpointsBasic  = "TestAccGatewayEndpoints_basic"
 	endpointsDrift  = "TestAccGatewayEndpoints_drift"
+	workspaceBasic  = "TestAccWorkspaceResource_basic"
+	workspaceDrift  = "TestAccWorkspaceResource_drift"
 )
 
 // ProofsOf returns the tests that hold the proofs of a resource, by proof.
