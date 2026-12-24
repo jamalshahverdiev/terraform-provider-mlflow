@@ -5,6 +5,24 @@ its line to "Unreleased"; a release turns that section into its notes.
 
 ## Unreleased
 
+- Resource `mlflow_user`: a user of MLflow's basic-auth app, with its name,
+  its password and whether it is an administrator. The password is write-only
+  and in no plan and no state, has at least 12 characters on every release of
+  MLflow, and is sent when the user is created and when `password_wo_version`
+  changes. A user that was imported can be managed without a password and keeps
+  the one it has; with a password in the configuration, the first apply after
+  the import sets it. The provider neither changes the password of the user it
+  logs in as, nor takes its administrator rights away, nor deletes it: each is
+  an error of the plan. The server deletes the roles of a user and the
+  permissions of its own with it: the plan of a destroy, and of another
+  `username`, which replaces the user, says in a warning which those are, and
+  the destroy says it once more. Another `username` that a user of the server
+  already has is an error of the plan, before the user is deleted. A user is in
+  no workspace, and its import ID is its name. Only an administrator can manage
+  users. The roles and the permissions of a user are not managed.
+- The error for a resource that needs an administrator, on a server that does
+  not say who the provider's user is, says that instead of naming a user
+  without a name.
 - Resource `mlflow_workspace`: a workspace of a server that runs with
   workspaces, with its name, description and default artifact root. One
   configuration can now create a workspace and what lives in it, and one

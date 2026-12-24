@@ -1,0 +1,1 @@
+{"error_code": "BAD_REQUEST", "message": "Users cannot delete their own account. Ask another admin to delete this user instead.", "sqlstate": "KAM00", "error_class": "INVALID_PARAMETER_VALUE"}

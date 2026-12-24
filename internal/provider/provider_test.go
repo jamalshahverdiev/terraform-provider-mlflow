@@ -97,7 +97,8 @@ func TestEnvironmentVariablesBelongToAttributes(t *testing.T) {
 
 // TestEverySchema checks each data source and resource the provider
 // registers: a valid schema, and a description on it and on every attribute,
-// because the descriptions are the reference documentation.
+// because the descriptions are the reference documentation. A write-only
+// attribute of a resource is a secret, and is marked as sensitive.
 func TestEverySchema(t *testing.T) {
 	t.Parallel()
 	mlflow := New("test")()
@@ -136,6 +137,7 @@ func TestEverySchema(t *testing.T) {
 		}
 		check("data source", metadata.TypeName, schema.Schema.MarkdownDescription, descriptions)
 	}
+	writeOnly := 0
 	for _, factory := range mlflow.Resources(t.Context()) {
 		managed := factory()
 		var metadata resource.MetadataResponse
@@ -148,8 +150,20 @@ func TestEverySchema(t *testing.T) {
 		descriptions := map[string]string{}
 		for name, attribute := range schema.Schema.Attributes {
 			descriptions[name] = attribute.GetMarkdownDescription()
+			// A value that is kept out of the plan and the state is one that
+			// must not be printed either: without the mark, the CLI shows it
+			// in the diff of the configuration and in every error about it.
+			if attribute.IsWriteOnly() {
+				writeOnly++
+				if !attribute.IsSensitive() {
+					t.Errorf("%s: the attribute %q is write-only and not sensitive", metadata.TypeName, name)
+				}
+			}
 		}
 		check("resource", metadata.TypeName, schema.Schema.MarkdownDescription, descriptions)
+	}
+	if writeOnly == 0 {
+		t.Error("no resource has a write-only attribute; the check of their marks looks at nothing")
 	}
 	for _, registered := range []string{
 		"data source mlflow_server", "data source mlflow_experiment", "resource mlflow_experiment",
@@ -157,6 +171,7 @@ func TestEverySchema(t *testing.T) {
 		"resource mlflow_webhook", "resource mlflow_gateway_secret", "resource mlflow_gateway_model_definition",
 		"resource mlflow_gateway_endpoint", "resource mlflow_gateway_budget_policy", "data source mlflow_gateway_endpoint",
 		"data source mlflow_gateway_model_definition", "data source mlflow_gateway_secret", "resource mlflow_workspace",
+		"resource mlflow_user",
 	} {
 		if !names[registered] {
 			t.Errorf("the %s is not registered", registered)
@@ -373,10 +388,17 @@ func plain(t *testing.T, value tftypes.Value) any {
 }
 
 // notInAWorkspace are the resources whose objects live in no workspace: a
-// workspace itself. Their import ID has no workspace in front, and what
-// holds every other resource to the conventions of the workspaces holds
-// these to having none.
-var notInAWorkspace = []string{"mlflow_workspace"}
+// workspace itself, and a user of the basic-auth app. Their import ID has
+// no workspace in front, and what holds every other resource to the
+// conventions of the workspaces holds these to having none.
+var notInAWorkspace = []string{"mlflow_workspace", "mlflow_user"}
+
+// importedWhole are those of notInAWorkspace whose import ID is a name that
+// may hold any character, a slash included, and the attribute the name goes
+// to. Such an id cannot be refused for a slash: a text with a workspace in
+// front is the name of another object, and has to be taken as that, whole,
+// with nothing of it read as a workspace.
+var importedWhole = map[string]string{"mlflow_user": attrUsername}
 
 // TestImportExamplesAreIDsTheResourcesTake: the import.sh of a resource is
 // printed on its page, and a reader writes an own command after it. Each
@@ -384,7 +406,8 @@ var notInAWorkspace = []string{"mlflow_workspace"}
 // second with a workspace in front of the same id, and the ImportState of the
 // resource has to take both. The file of a resource whose objects are in no
 // workspace has one command, and its ImportState refuses the id with a
-// workspace in front.
+// workspace in front, or, where every text is a name, takes it whole as the
+// name of another object.
 func TestImportExamplesAreIDsTheResourcesTake(t *testing.T) {
 	command := regexp.MustCompile(`(?m)^terraform import (\S+)\.\S+ (\S+)$`)
 	const workspace = "team-a"
@@ -416,7 +439,19 @@ func TestImportExamplesAreIDsTheResourcesTake(t *testing.T) {
 				if _, has := state[attrWorkspace]; has {
 					t.Errorf("%s has a workspace attribute, and its objects are in no workspace", typeName)
 				}
-				if state, diagnostics := mlflow.importing(typeName, workspace+"/"+id); state != nil || !hasError(diagnostics) {
+				prefixed := workspace + "/" + id
+				state, diagnostics = mlflow.importing(typeName, prefixed)
+				if named, whole := importedWhole[typeName]; whole {
+					wantDiagnostics(t, diagnostics)
+					if state == nil || state[named] != prefixed {
+						t.Errorf("%s: the import of %q has the state %s, want all of the id as its %s", path, prefixed, state, named)
+					}
+					if _, has := state[attrWorkspace]; has {
+						t.Errorf("%s: the import of %q made a workspace of a part of the id", path, prefixed)
+					}
+					return
+				}
+				if state != nil || !hasError(diagnostics) {
 					t.Errorf("%s: the import of %q with a workspace in front is taken, with the state %s", path, id, state)
 				}
 				return

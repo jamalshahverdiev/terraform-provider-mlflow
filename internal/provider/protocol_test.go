@@ -62,6 +62,10 @@ type scripted struct {
 	// nonAdmin makes the provider's user on such a server one who is no
 	// administrator.
 	nonAdmin bool
+	// unnamed makes such a server one that does not say who the provider's
+	// user is: it refuses the question, as it refuses what a user may not
+	// do.
+	unnamed bool
 	// storeType is the kind of store the server reports; a database when
 	// empty.
 	storeType string
@@ -149,6 +153,9 @@ func (s *scripted) next(r *http.Request, body string) answer {
 		}
 		return ok(fmt.Sprintf(`{"store_type":%q,"workspaces_enabled":%t}`, storeType, s.workspaces))
 	case "GET /api/2.0/mlflow/users/current":
+		if s.auth && s.unnamed {
+			return answer{status: http.StatusForbidden, body: recorded(s.t, "forbidden.txt")}
+		}
 		if s.auth {
 			current := recorded(s.t, "users-current.json")
 			if s.nonAdmin {

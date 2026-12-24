@@ -807,6 +807,7 @@ var areas = []area{
 	{mcpServersPath, capability.MCPServers},
 	{skillsPath, capability.Skills},
 	{api2 + "/users/", capability.Auth},
+	{api3 + "/users/", capability.Auth},
 	{api3 + "/roles/", capability.Auth},
 }
 

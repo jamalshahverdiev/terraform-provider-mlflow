@@ -101,7 +101,8 @@ cannot remove the ` + "`auth_config`" + ` of a gateway secret, the
 The rows about workspaces are for the
 [` + "`mlflow_workspace`" + `](../resources/workspace.md) resource. Every other resource
 takes a ` + "`workspace`" + ` on a server that runs with workspaces, and needs nothing
-more for it: the [guide to workspaces](workspaces.md) has the rules.
+more for it: the [guide to workspaces](workspaces.md) has the rules. The one
+exception is [` + "`mlflow_user`" + `](../resources/user.md): a user is in no workspace.
 
 The AI Gateway is switched on unless the server was started with
 ` + "`%[1]s=false`" + `. A release that does not have that
@@ -129,6 +130,12 @@ A workspace itself is created, changed and deleted by an administrator alone.
 The provider holds every release to that. From MLflow %[3]s on the server does
 too, and lets another user read a workspace only with a role in it; before, it
 checks neither, and lets every user read, change and delete every workspace.
+
+A user is managed by an administrator alone as well. The server lets every
+other user read itself and no other user, and lets whoever may manage a
+workspace create a user that it can then neither read nor delete, so the
+provider asks for an administrator before it sends anything. The roles and the
+permissions of a user are given through the API of the server, as shown below.
 
 What the server refuses is an error that says ` + "`Permission denied`" + ` and names
 the object. Four things follow from the table:

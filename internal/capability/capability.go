@@ -174,10 +174,9 @@ var table = []Requirement{
 	},
 	{Feature: MCPServers, Label: "MCP servers", Since: Version{Major: 3, Minor: 15}, SQLStore: true, NotManaged: true},
 	{Feature: Skills, Label: "Skills", Since: Version{Major: 3, Minor: 18}, SQLStore: true, NotManaged: true},
-	{
-		Feature: Auth, Label: "Users, roles and permissions",
-		Since: Version{Major: 3, Minor: 13}, AuthApp: true, Admin: true, NotManaged: true,
-	},
+	// The users of the basic-auth app. Its roles and permissions are on the
+	// same routes and have no resource yet, so the label does not name them.
+	{Feature: Auth, Label: "Users", Since: Version{Major: 3, Minor: 13}, AuthApp: true, Admin: true},
 }
 
 // WorkspaceAccessChecked returns the first release whose basic-auth app
@@ -244,7 +243,7 @@ func Check(info ServerInfo, feature Feature) error {
 		{
 			failed:   row.Admin && info.AuthEnabled && !info.IsAdmin,
 			needed:   "the provider's user must be an administrator",
-			reported: fmt.Sprintf("user %q without the admin flag", info.CurrentUser),
+			reported: userText(info.CurrentUser),
 		},
 	} {
 		if unmet.failed {
@@ -252,6 +251,17 @@ func Check(info ServerInfo, feature Feature) error {
 		}
 	}
 	return nil
+}
+
+// userText says who the server reported as the provider's user. A server
+// that checks permissions and does not answer the question leaves the name
+// empty: the provider then cannot tell who it is, and is taken for a user
+// who is not an administrator.
+func userText(username string) string {
+	if username == "" {
+		return "nothing about who the provider's user is"
+	}
+	return fmt.Sprintf("user %q without the admin flag", username)
 }
 
 func storeTypeText(storeType string) string {

@@ -198,3 +198,7 @@ workspace.
 [Compatibility](compatibility.md#without-administrator-rights) says how to get one
 and what such a user can manage. The workspace itself is created, changed and
 deleted by an administrator alone.
+
+A user is in no workspace: an [`mlflow_user`](../resources/user.md) has no
+`workspace`, and one user can have roles in several of them. A workspace that is
+deleted takes its roles along, and with them what its users could do there.

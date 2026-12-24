@@ -275,15 +275,23 @@ func TestCheck(t *testing.T) {
 
 		{
 			name: "auth without the auth app", info: noAuth, feature: Auth,
-			want: "Users, roles and permissions: the server must run the basic-auth app; this server reports no auth app",
+			want: "Users: the server must run the basic-auth app; this server reports no auth app",
 		},
 		{
 			name: "auth as a non-admin", info: nonAdmin, feature: Auth,
-			want: `Users, roles and permissions: the provider's user must be an administrator; this server reports user "reader" without the admin flag`,
+			want: `Users: the provider's user must be an administrator; this server reports user "reader" without the admin flag`,
+		},
+		{
+			// An auth app that does not say who the provider's user is: the
+			// provider cannot tell, and is no administrator to itself.
+			name: "auth for a user the server does not name", feature: Auth,
+			info: change(func(i *ServerInfo) { i.CurrentUser, i.IsAdmin = "", false }),
+			want: "Users: the provider's user must be an administrator; this server reports nothing about who the " +
+				"provider's user is",
 		},
 		{
 			name: "auth on an old server", info: at(Version{3, 12, 0}), feature: Auth,
-			want: "Users, roles and permissions: MLflow 3.13.0 or newer is needed; this server reports 3.12.0",
+			want: "Users: MLflow 3.13.0 or newer is needed; this server reports 3.12.0",
 		},
 
 		{
@@ -297,7 +305,7 @@ func TestCheck(t *testing.T) {
 		{
 			name: "the version is named before anything else that is missing",
 			info: ServerInfo{Version: Version{3, 0, 0}}, feature: Auth,
-			want: "Users, roles and permissions: MLflow 3.13.0 or newer is needed; this server reports 3.0.0",
+			want: "Users: MLflow 3.13.0 or newer is needed; this server reports 3.0.0",
 		},
 		{
 			name: "a feature that is not in the table", info: full(), feature: Feature("prompts"),
