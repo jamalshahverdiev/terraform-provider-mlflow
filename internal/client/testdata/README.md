@@ -84,6 +84,21 @@ sends and not against what its source suggests.
 | `role-assign-already-exists.json` | `POST /api/3.0/mlflow/roles/assign` for a user who holds the role | 400 | 3.18.1 |
 | `role-assign-user-not-found.json` | `POST /api/3.0/mlflow/roles/assign` for a user the server does not have | 404 | 3.18.1 |
 | `role-assign-role-not-found.json` | `POST /api/3.0/mlflow/roles/assign` with the id of no role | 404 | 3.18.1 |
+| `user-create.json` | `POST /api/2.0/mlflow/users/create` | 200 | 3.18.1 |
+| `user-get.json` | `GET users/get?username=probe-user` | 200 | 3.18.1 |
+| `user-get-admin.json` | the same after `PATCH users/update-admin` made the user an administrator | 200 | 3.18.1 |
+| `user-not-found.json` | `GET users/get` with a name nobody has; the other calls that name such a user answer in the same words | 404 | 3.18.1 |
+| `user-already-exists.json` | `POST users/create` with a name in use | 400 | 3.18.1 |
+| `user-already-exists-postgres-3.15.2.json` | the same, PostgreSQL | 400 | 3.15.2 |
+| `user-password-too-short.json` | `POST users/create` with a password of eleven characters; also the answer of `PATCH users/update-password` with one | 400 | 3.18.1 |
+| `user-password-too-short-3.14.0.json` | `POST users/create` with a password of eleven characters | 400 | 3.14.0 |
+| `user-name-empty.txt` | `POST users/create` with an empty name | 400 | 3.18.1 |
+| `user-name-too-long.json` | `POST users/create` with a name of 256 characters | 400 | 3.18.1 |
+| `user-name-too-long-postgres-3.15.2.json` | the same, PostgreSQL | 400 | 3.15.2 |
+| `user-own-password.json` | `PATCH users/update-password` for the user that sent it, without its current password | 400 | 3.18.1 |
+| `user-delete-self.json` | `DELETE users/delete` for the user that sent it | 400 | 3.18.1 |
+| `user-roles-list.json` | `GET /api/3.0/mlflow/users/roles/list?username=probe-user` for a user with the role `user` of the workspace `probe-ws` who created an experiment and a registered model there | 200 | 3.18.1 |
+| `user-roles-list-empty.json` | the same for a user without a role and without a permission | 200 | 3.18.1 |
 | `registered-model-create.json` | `POST registered-models/create` with a description and two tags, one of them empty | 200 | 3.18.1 |
 | `registered-model-get.json` | `GET registered-models/get` of that model | 200 | 3.18.1 |
 | `registered-model-get-minimal.json` | `GET registered-models/get` of a model with nothing but its name; also the answer of `PATCH registered-models/update` that clears a description | 200 | 3.18.1 |
@@ -210,6 +225,31 @@ does not exist. For `GET model-versions/get` of a model that does not exist
 such a user gets `model-version-not-found.json` from 3.14.0 and 3.15.2 and
 `forbidden.txt` from 3.18.1.
 
+The calls about users were sent to 3.14.0, 3.15.2 and 3.18.1, on SQLite and on
+PostgreSQL, with the same answers but for what the rows above say and for three
+things. The two older releases answer a name that is taken with the statement of
+the database after MLflow's own sentence, as in `user-already-exists-3.14.0.json`.
+The two older releases have no limit of their own for a name: SQLite stores one
+of 256 characters, and PostgreSQL refuses it as
+`user-name-too-long-postgres-3.15.2.json` shows. And they hold a password to its
+twelve characters when a user is created and at no other time: `PATCH
+users/update-password` stores a shorter one, an empty one included, where 3.18.1
+answers `user-password-too-short.json`. A password and a name are counted in
+characters, and a name is stored and compared as it is sent, white space
+included. `PATCH users/update-password`, `PATCH users/update-admin` and `DELETE
+users/delete` answer `{}`, which is `empty.json`.
+
+Under the auth app a user who is not an administrator gets `forbidden.txt` for
+every call about another user, the read and the list of its roles included, and
+for a user that does not exist; it reads itself, and changes its own password
+with the current one. A holder of `MANAGE` on a workspace is the one exception:
+`POST users/create` answers it with a success, on every release, and it can
+neither read nor delete the user it made. Deleting a user removes the roles it
+was given and the roles `__user_<id>__` in which the server keeps its direct
+permissions; what the user created stays, and so does a budget policy for its
+name. SQLite gives the id of the newest user to the next one when that user is
+deleted, and PostgreSQL gives no id twice.
+
 The calls about webhooks were sent to 3.14.0, 3.15.2, 3.16.0 and 3.18.1, with
 the same answers but for one thing: before 3.16.0 a `PATCH` with an empty
 description or an empty secret answers 200 and keeps both, and a `PATCH`
@@ -259,9 +299,12 @@ tests hold it to the name of the file. A value in a path is written
 not say what a route answers, and a route is in it also when a setting of the
 server switches it off.
 
-The password hash in `user-already-exists-3.14.0.json` belongs to a
-throwaway account of a test server. The file is kept because it shows why
-the client cuts such a message before the statement. For the same reason
+The password hashes in `user-already-exists-3.14.0.json`,
+`user-already-exists-postgres-3.15.2.json` and
+`user-name-too-long-postgres-3.15.2.json` belong to throwaway accounts of a
+test server, with the password of the test above them. The files are kept
+because they show why the client cuts such a message before the statement. For
+the same reason
 `gateway-secret-name-too-long-postgres.json` is kept as it came: its statement
 has the start of the encrypted form of a value that was the word `short`, under
 the passphrase of the test servers.

@@ -178,6 +178,21 @@ var proofs = map[string]map[Proof]string{
 		ProofDestroy:      workspaceBasic,
 		ProofRecreate:     workspaceBasic,
 	},
+	"mlflow_user": {
+		ProofCreate:     userBasic,
+		ProofIdempotent: userBasic,
+		// The import gives the state of the apply but for the version of the
+		// password, which no server returns. An import that plans nothing
+		// is the one of a user whose configuration has no password, which
+		// TestAccUserResource_import shows.
+		ProofImport:       userBasic,
+		ProofUpdate:       userBasic,
+		ProofReplace:      userBasic,
+		ProofDriftChanged: userDrift,
+		ProofDriftDeleted: userDrift,
+		ProofDestroy:      userBasic,
+		ProofRecreate:     userBasic,
+	},
 }
 
 // The tests that hold more than one proof.
@@ -197,6 +212,8 @@ const (
 	endpointsDrift  = "TestAccGatewayEndpoints_drift"
 	workspaceBasic  = "TestAccWorkspaceResource_basic"
 	workspaceDrift  = "TestAccWorkspaceResource_drift"
+	userBasic       = "TestAccUserResource_basic"
+	userDrift       = "TestAccUserResource_drift"
 )
 
 // ProofsOf returns the tests that hold the proofs of a resource, by proof.

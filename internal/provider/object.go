@@ -71,6 +71,12 @@ var (
 		typeName: "mlflow_workspace", noun: "workspace",
 		keeper: "a workspace", keepers: "workspaces", moved: "the workspace", adminOnly: true,
 	}
+	// A user is in no workspace either. Only an administrator manages one,
+	// and the app lets every other user read itself alone: see userFailure.
+	userKind = kind{
+		typeName: "mlflow_user", noun: "user",
+		keeper: "a user", keepers: "users", moved: "the user", adminOnly: true,
+	}
 )
 
 // administered names what the basic-auth app keeps for an administrator, for

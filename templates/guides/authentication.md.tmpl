@@ -57,6 +57,12 @@ The user does not have to be an administrator.
 [Compatibility](compatibility.md#without-administrator-rights) lists what a user
 who is not one can manage.
 
+The users of the server are objects the provider manages, with
+[`mlflow_user`](../resources/user.md), and the user it logs in as can be one of
+them. Its password stays outside of that resource: the provider changes neither
+the password nor the administrator rights of its own user, and does not delete
+it.
+
 The basic-auth app does not accept tokens. A `token` sent to it is refused
 like a missing password.
 

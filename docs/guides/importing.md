@@ -2,14 +2,14 @@
 page_title: "Importing existing objects"
 subcategory: ""
 description: |-
-  How to bring experiments, registered models, aliases, webhooks and the objects of the AI Gateway that already exist under Terraform: the ids, import blocks, generated configuration, and what to look at afterwards.
+  How to bring experiments, registered models, aliases, webhooks, the objects of the AI Gateway, workspaces and users that already exist under Terraform: the ids, import blocks, generated configuration, and what to look at afterwards.
 ---
 
 # Importing existing objects
 
 Everything this provider manages can be imported. The provider never takes over
 an object on its own. Where the name of an experiment, a registered model, an
-alias, a gateway secret, a model definition or an endpoint is taken, the create fails, and the
+alias, a gateway secret, a model definition, an endpoint, a workspace or a user is taken, the create fails, and the
 error gives the import command for the object that holds it. The command is missing where the provider's user may not read
 that object, which on a server with workspaces is so for what other users created.
 
@@ -29,6 +29,8 @@ one, and the server calls the receiver of the webhook twice.
 | [`mlflow_gateway_model_definition`](../resources/gateway_model_definition.md) | the id of the model definition | `d-3f2b8c1e5d474a9b8e069c1d2f7a4b35` |
 | [`mlflow_gateway_endpoint`](../resources/gateway_endpoint.md) | the id of the endpoint | `e-3f2b8c1e5d474a9b8e069c1d2f7a4b35` |
 | [`mlflow_gateway_budget_policy`](../resources/gateway_budget_policy.md) | the id of the budget policy | `bp-3f2b8c1e5d474a9b8e069c1d2f7a4b35` |
+| [`mlflow_workspace`](../resources/workspace.md) | the name of the workspace | `team-a` |
+| [`mlflow_user`](../resources/user.md) | the name of the user | `alice` |
 
 The MLflow UI shows the id of an experiment in the address of its page. MLflow's
 own command lists all of them:
@@ -71,10 +73,13 @@ one with the header `X-MLFLOW-WORKSPACE: <name>`.
 
 ## Workspaces
 
-On a server that runs with workspaces every id can have the name of a workspace
+On a server that runs with workspaces the id of everything that lives in a
+workspace can have the name of that workspace
 in front: `team-a/12`, `team-a/fraud-detection`,
 `team-a/fraud-detection/champion`, `team-a/s-3f2b8c1e5d474a9b8e069c1d2f7a4b35`. Without it, the object is looked for in the
-workspace of the provider configuration. After an import with a workspace in
+workspace of the provider configuration. A workspace and a user are in no
+workspace, and their ids take nothing in front: the name of a user may have a
+slash in it, and all of the id is read as the name. After an import with a workspace in
 front, set `workspace` in the resource to the same name: otherwise the next plan
 wants to replace the object with one in the provider's workspace.
 
@@ -188,6 +193,36 @@ terraform import mlflow_gateway_endpoint.chat e-3f2b8c1e5d474a9b8e069c1d2f7a4b35
 terraform import mlflow_gateway_budget_policy.monthly_alert bp-3f2b8c1e5d474a9b8e069c1d2f7a4b35
 ```
 
+## Users
+
+A user of MLflow's basic-auth app is imported by its name. The server lists
+them, with what else it knows of each:
+
+```shell
+curl --user admin "$MLFLOW_TRACKING_URI/api/2.0/mlflow/users/list"
+```
+
+Whether the import leaves the password of the account alone is decided by the
+configuration. Without `password_wo` the user keeps the password it has, and
+the provider never sends one:
+
+```terraform
+import {
+  to = mlflow_user.alice
+  id = "alice"
+}
+
+resource "mlflow_user" "alice" {
+  username = "alice"
+}
+```
+
+With `password_wo` and `password_wo_version` in the resource, the first apply
+sets that password, and the one the account had is gone. For an administrator,
+`is_admin = true` belongs in the resource before the first apply: without it
+the plan takes the rights away. [`mlflow_user`](../resources/user.md#import) has
+the rest, and what holds for the user the provider itself logs in as.
+
 ## What to look at after an import
 
 - **What the configuration leaves out is removed by the next apply**: every tag whose
@@ -205,6 +240,9 @@ terraform import mlflow_gateway_budget_policy.monthly_alert bp-3f2b8c1e5d474a9b8
   [Experiments and soft delete](experiments-and-soft-delete.md).
 - **The secret of a webhook** is not imported, and nothing says whether there is
   one. See [Secrets](secrets.md).
+- **The password of a user** is not imported, and stays as it is for as long
+  as the configuration has none. With one in the configuration, the first apply
+  sets it. See [Users](#users).
 - **The value of a gateway secret** is not imported either, and the first apply
   after the import sends the one of the configuration. The plan shows that as a
   change of `secret_value_wo_version`. See [Secrets](secrets.md#after-an-import).

@@ -162,7 +162,7 @@ func TestUseFeature(t *testing.T) {
 		{
 			name: "access management without the auth app is a mistake in the test", lane: at("3.18.1"), server: Plain,
 			feature: capability.Auth, want: fail,
-			wantReason: `the test asks for a feature the server "plain" cannot have: Users, roles and permissions`,
+			wantReason: `the test asks for a feature the server "plain" cannot have: Users`,
 		},
 		{
 			name: "a feature that is not in the table", lane: at("3.18.1"), server: Plain,
@@ -563,7 +563,7 @@ func TestRequires(t *testing.T) {
 			// has nothing to run against, whatever else is wrong with it.
 			name: "a release older than a feature the server could not have either", env: lane("3.11.0"), server: Plain,
 			features: []capability.Feature{capability.Auth, capability.GatewayBudgets},
-			want:     skip, wantReason: "Users, roles and permissions: in MLflow since 3.13.0",
+			want:     skip, wantReason: "Users: in MLflow since 3.13.0",
 		},
 		{
 			name: "a run that declares nothing", env: map[string]string{envEnabled: "1"}, server: Plain,

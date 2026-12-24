@@ -7,10 +7,11 @@ description: |-
 
 # Secrets
 
-This provider writes two secrets to the server: the one that signs the calls of an
-[`mlflow_webhook`](../resources/webhook.md), and the value of an
+This provider writes three secrets to the server: the one that signs the calls of an
+[`mlflow_webhook`](../resources/webhook.md), the value of an
 [`mlflow_gateway_secret`](../resources/gateway_secret.md), which is the credentials
-the AI Gateway calls a provider of models with. Each is a write-only attribute:
+the AI Gateway calls a provider of models with, and the password of an
+[`mlflow_user`](../resources/user.md). Each is a write-only attribute:
 Terraform hands the value to the provider and keeps it in no plan and no state.
 
 ## The pattern
@@ -26,6 +27,7 @@ Two attributes belong together:
 |---|---|---|
 | `mlflow_webhook` | `secret_wo`, a text; optional | `secret_wo_version` |
 | `mlflow_gateway_secret` | `secret_value_wo`, a map of texts; required | `secret_value_wo_version` |
+| `mlflow_user` | `password_wo`, a text; needed for a new user, optional for one that was imported | `password_wo_version` |
 
 ```terraform
 variable "deployments_secret" {
@@ -107,6 +109,11 @@ For a gateway secret it is the second step alone: the new value and a higher
 `secret_value_wo_version` in one change. The map is sent as a whole, so a key
 that is no longer in it is gone from the server.
 
+For a user it is the same one step, with `password_wo` and
+`password_wo_version`. The password it had is refused from then on. Removing
+both attributes sends nothing: nothing takes a password away from a user, and
+the user keeps the one it has.
+
 ## What no plan can show
 
 MLflow never returns the secret, nor whether there is one. If somebody changes it
@@ -120,6 +127,10 @@ that either. The state has the names of the keys, in `secret_value_keys`. A valu
 that somebody replaced by one with other keys shows there after a refresh, and
 the plan stays empty all the same: only a higher `secret_value_wo_version` sends
 your value again.
+
+A password is the same, and every user can change its own. Where the password
+of an account has to be the one of the configuration, raise
+`password_wo_version`.
 
 ## After an import
 
@@ -136,6 +147,10 @@ secret of the configuration, which replaces the one the server had.
   `(write-only attribute)` and nothing of the value. Have the value that the
   secret is meant to have in the configuration before you apply: afterwards the
   server has that one.
+- **A user** keeps the password it had for as long as the configuration has
+  neither `password_wo` nor `password_wo_version`, which is how the people who
+  are already on the server are imported. With both in the configuration, the
+  first apply sets that password on the account.
 
 ## What is in the state all the same
 
@@ -152,6 +167,10 @@ secret of the configuration, which replaces the one the server had.
 The provider block is not kept in the state. For `password`, `token` and `headers`
 the rule about variables is the same: an `ephemeral` variable, or the environment
 variables that [Authentication](authentication.md) lists.
+
+The password the provider logs in with is not one it changes. For the user it
+logs in as, a new password in an [`mlflow_user`](../resources/user.md#the-user-the-provider-logs-in-as)
+is an error of the plan.
 
 The provider logs the method, the path, the status and the duration of each
 request, and neither headers nor bodies, also with `TF_LOG=TRACE`.

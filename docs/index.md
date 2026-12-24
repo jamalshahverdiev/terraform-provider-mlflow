@@ -29,10 +29,11 @@ Databricks is covered by the Databricks provider, not by this one.
 | Endpoints of the AI Gateway | [`mlflow_gateway_endpoint`](resources/gateway_endpoint.md) | [`mlflow_gateway_endpoint`](data-sources/gateway_endpoint.md) |
 | Budget policies of the AI Gateway | [`mlflow_gateway_budget_policy`](resources/gateway_budget_policy.md) | |
 | Workspaces | [`mlflow_workspace`](resources/workspace.md) | |
+| Users of the basic-auth app | [`mlflow_user`](resources/user.md) | |
 | The server itself | | [`mlflow_server`](data-sources/server.md) |
 
 Runs, traces and the versions of a model come from training code and are not
-managed here.
+managed here. Neither are the roles and the permissions of a user.
 
 Guides:
 
@@ -49,7 +50,7 @@ Guides:
   configuration, where an object lives on a server with workspaces, and what a
   change of the workspace does.
 - [Secrets](guides/secrets.md): how a secret stays out of the plan and the state,
-  for a webhook and for the AI Gateway.
+  for a webhook, for the AI Gateway and for the password of a user.
 - [AI Gateway](guides/ai-gateway.md): a whole configuration, what the server has to
   be started with, and the order in which its objects change.
 

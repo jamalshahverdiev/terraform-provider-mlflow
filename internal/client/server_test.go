@@ -810,6 +810,7 @@ func TestWorkspace(t *testing.T) {
 	t.Run("sent with API calls where the server has workspaces", func(t *testing.T) {
 		t.Parallel()
 		routes := withWorkspaces(t)
+		routes["POST /api/2.0/mlflow/experiments/create"] = reply{status: 200, body: testdata(t, "experiment-create.json")}
 		routes["POST /api/2.0/mlflow/users/create"] = created
 		server := newFake(t, routes)
 		c, _ := newTestClient(t, server.URL)
@@ -823,13 +824,21 @@ func TestWorkspace(t *testing.T) {
 			{client: c.InWorkspace("team-a").InWorkspace("team-b"), want: "team-b"},
 			{client: c.InWorkspace("team-a").InWorkspace(""), want: ""},
 		} {
-			if _, err := tc.client.CreateUser(t.Context(), "bob", "a-long-password-1"); err != nil {
-				t.Fatalf("CreateUser() = %v", err)
+			if _, err := tc.client.CreateExperiment(t.Context(), "probe-experiment", "", nil); err != nil {
+				t.Fatalf("CreateExperiment() = %v", err)
 			}
 			requests := server.seenRequests()
 			last := requests[len(requests)-1]
 			if got := strings.Join(last.header.Values(workspaceHeader), "|"); got != tc.want {
 				t.Errorf("workspace header = %q, want %q", got, tc.want)
+			}
+			// A user is in no workspace, and neither is a call about one.
+			if _, err := tc.client.CreateUser(t.Context(), "bob", "a-long-password-1"); err != nil {
+				t.Fatalf("CreateUser() = %v", err)
+			}
+			requests = server.seenRequests()
+			if got := requests[len(requests)-1].header.Values(workspaceHeader); len(got) != 0 {
+				t.Errorf("the create of a user carried the workspace header %q", got)
 			}
 		}
 		if c.workspace != "" {

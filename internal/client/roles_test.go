@@ -18,6 +18,14 @@ func roleCalls(t *testing.T) []apiCall {
 			wantQuery: "workspace=probe-ws", success: testdata(t, "roles-list.json"), repeated: true, bare: true,
 		},
 		{
+			name: "ListUserRoles", route: "GET /api/3.0/mlflow/users/roles/list",
+			invoke: func(ctx context.Context, c *Client) error {
+				_, err := c.ListUserRoles(ctx, "probe-user")
+				return err
+			},
+			wantQuery: "username=probe-user", success: testdata(t, "user-roles-list.json"), repeated: true, bare: true,
+		},
+		{
 			name: "AssignRole", route: "POST /api/3.0/mlflow/roles/assign",
 			invoke: func(ctx context.Context, c *Client) error {
 				return c.AssignRole(ctx, "probe-user", 2)
@@ -53,8 +61,12 @@ func TestListRoles(t *testing.T) {
 			// administrators and the role of its members.
 			name: "the roles of a new workspace", answer: testdata(t, "roles-list.json"),
 			want: []Role{
-				{ID: 1, Name: "admin", Workspace: "probe-ws"},
-				{ID: 2, Name: MemberRole, Workspace: "probe-ws"},
+				{ID: 1, Name: "admin", Workspace: "probe-ws", Permissions: []RolePermission{
+					{ResourceType: "workspace", ResourcePattern: "*", Permission: "MANAGE"},
+				}},
+				{ID: 2, Name: MemberRole, Workspace: "probe-ws", Permissions: []RolePermission{
+					{ResourceType: "workspace", ResourcePattern: "*", Permission: "USE"},
+				}},
 			},
 		},
 		{
@@ -70,10 +82,85 @@ func TestListRoles(t *testing.T) {
 			c, _ := newTestClient(t, newFake(t, routes).URL)
 
 			got, err := c.ListRoles(t.Context(), "probe-ws")
-			if err != nil || !slices.Equal(got, tc.want) {
+			if err != nil || !slices.EqualFunc(got, tc.want, sameRole) {
 				t.Fatalf("ListRoles() = %+v, %v; want %+v", got, err, tc.want)
 			}
 		})
+	}
+}
+
+func sameRole(a, b Role) bool {
+	return a.ID == b.ID && a.Name == b.Name && a.Workspace == b.Workspace && slices.Equal(a.Permissions, b.Permissions)
+}
+
+func TestListUserRoles(t *testing.T) {
+	t.Parallel()
+	const route = "GET /api/3.0/mlflow/users/roles/list"
+	tests := []struct {
+		name   string
+		answer reply
+		want   []Role
+		is     func(error) bool // nil: success
+	}{
+		{
+			// A member of a workspace who created an experiment and a
+			// registered model there: the role it was given, and the role
+			// of its own in which the server keeps what it holds directly.
+			name: "a role and direct permissions", answer: reply{status: 200, body: testdata(t, "user-roles-list.json")},
+			want: []Role{
+				{ID: 5, Name: MemberRole, Workspace: "probe-ws", Permissions: []RolePermission{
+					{ResourceType: "workspace", ResourcePattern: "*", Permission: "USE"},
+				}},
+				{ID: 6, Name: "__user_2__", Workspace: "probe-ws", Permissions: []RolePermission{
+					{ResourceType: "experiment", ResourcePattern: "42", Permission: "MANAGE"},
+					{ResourceType: "registered_model", ResourcePattern: "probe-model", Permission: "MANAGE"},
+				}},
+			},
+		},
+		{name: "nothing", answer: reply{status: 200, body: testdata(t, "user-roles-list-empty.json")}, want: []Role{}},
+		{name: "no such user", answer: reply{status: 404, body: testdata(t, "user-not-found.json")}, is: IsNotFound},
+		{
+			// For every user but oneself, to a user who is not an
+			// administrator.
+			name: "refused", answer: reply{status: 403, body: testdata(t, "forbidden.txt")},
+			is: func(err error) bool { return IsPermissionDenied(err) && !IsNotFound(err) },
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			routes := authServer(t)
+			routes[route] = tc.answer
+			c, _ := newTestClient(t, newFake(t, routes).URL)
+
+			got, err := c.ListUserRoles(t.Context(), "probe-user")
+			switch {
+			case tc.is == nil && (err != nil || !slices.EqualFunc(got, tc.want, sameRole)):
+				t.Fatalf("ListUserRoles() = %+v, %v; want %+v", got, err, tc.want)
+			case tc.is != nil && !tc.is(err):
+				t.Fatalf("ListUserRoles() = %v, not the expected class of error", err)
+			}
+		})
+	}
+}
+
+// The roles of a user as a real server listed them: the one that an
+// assignment gave, and the one of the server's own for what the user holds
+// directly.
+func TestRoleDirect(t *testing.T) {
+	t.Parallel()
+	routes := authServer(t)
+	routes["GET /api/3.0/mlflow/users/roles/list"] = reply{status: 200, body: testdata(t, "user-roles-list.json")}
+	c, _ := newTestClient(t, newFake(t, routes).URL)
+	roles, err := c.ListUserRoles(t.Context(), "probe-user")
+	if err != nil || len(roles) != 2 {
+		t.Fatalf("ListUserRoles() = %+v, %v; want two roles", roles, err)
+	}
+	if roles[0].Direct() {
+		t.Errorf("the role %q is taken for the one of the direct permissions", roles[0].Name)
+	}
+	if !roles[1].Direct() {
+		t.Errorf("the role %q is not taken for the one of the direct permissions", roles[1].Name)
 	}
 }
 

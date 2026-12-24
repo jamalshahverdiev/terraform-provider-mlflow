@@ -92,7 +92,10 @@ here so that the failure is not a surprise.
 | the capability table | run `make docs` | `TestCompatibilityGuideMatchesTheTable` |
 | a provider attribute or its environment variable | its `MarkdownDescription` (name the variable), `EnvironmentVariables` in `config.go`, then `make docs` | `TestProviderDocsNameEveryAttributeAndEnvVar`, `TestEnvironmentVariables` |
 | add a data source or resource | `examples/data-sources/<name>/data-source.tf`, or `examples/resources/<name>/resource.tf` and `import.sh`, which has two commands: an id the resource takes, and the same id behind `team-a/`; then `make docs`. The code lives in `internal/provider/<name>_data_source.go` or `<name>_resource.go`, and every operation starts with `data.server(ctx, capability.<Feature>)`. A resource gets its `kind` in `object.go`, and what it shares with the others (`workspaceAttribute`, `planWorkspace`, `importWorkspace`, `tagsAttribute`, `writeTags`) it takes from there and does not copy | `TestEveryResourceHasExamplesAndImport`, `TestImportExamplesAreIDsTheResourcesTake`, `TestEverySchema`, `TestEveryOperationAsksWhatTheServerIs` |
-| add a resource whose objects are in no workspace, as `mlflow_workspace` is | `notInAWorkspace` in `internal/provider/provider_test.go`; its `import.sh` has one command, the id alone, and its `ImportState` refuses a workspace in front. It has no `workspace` attribute and its calls are `bare` | `TestImportExamplesAreIDsTheResourcesTake` |
+| add a resource whose objects are in no workspace, as `mlflow_workspace` and `mlflow_user` are | `notInAWorkspace` in `internal/provider/provider_test.go`; its `import.sh` has one command, the id alone, and its `ImportState` refuses a workspace in front. It has no `workspace` attribute and its calls are `bare`. Where the id is a name that may hold any character, a slash included, as the name of a user, nothing can be refused: the resource goes into `importedWhole` there as well, with the attribute the id goes to, and its `ImportState` takes all of such a text as the name | `TestImportExamplesAreIDsTheResourcesTake` |
+| the shortest password or the longest name of a user (`minPasswordLength`, `maxUsernameLength` in `internal/provider/user_resource.go`) | the cases at the limits in the three unit tests, and the lengths in `TestAccUserResource_limits`; the descriptions and the errors read the constants; then `make docs` | `TestUserValidate`, `TestUserApplyRefusesWhatNoPlanKnew` and `TestUserImport`, which hold the provider to the constants. `TestAccUserResource_limits` holds the server on PostgreSQL to the same numbers, asked directly: it does not fail for a constant that lets more through |
+| a call of the client that writes to a user, or a helper of the acceptance tests that puts a user into a configuration | `writesToAUser` in `test/meta/users_test.go`: a function of the acceptance tests that calls one of them, or that has a block of `mlflow_user`, names the administrator of the test servers nowhere but in a read or a login (`namesAUserFreely`, and a call that is handed `AdminPassword`). A new call that only reads or logs in goes into that list | `TestNoTestChangesTheAdministratorOfATestServer`, and `TestAdministratorIsSeenInAFunctionThatWritesToAUser`, which holds it to the detours it sees: a variable, a text that is put together, a block written by hand |
+| a group of objects of the basic-auth app gets its first resource (the roles, their permissions) | the label of the row `capability.Auth`, which names what has a resource and nothing else, and the sentences of `internal/capability/guide.go` and of the page of `mlflow_user` that say what is not managed; then `make docs` | `TestCompatibilityGuideMatchesTheTable` |
 | the release from which the basic-auth app checks who reads, changes or deletes a workspace (`capability.WorkspaceAccessChecked`) | nothing: the compatibility guide and `TestAccWorkspaceResource_notAnAdministrator` read it; then `make docs` | `TestCompatibilityGuideMatchesTheTable` |
 | what the destroy of a workspace asks the server for (`lookInto` in `workspace_content.go`) | `listedKinds` and `comparedTables` there, the list under "What counts as empty" in `templates/resources/workspace.md.tmpl`, then `make docs`. A kind that only newer releases have gets a row of the capability table with `NotManaged`, and its path a line in `areas` of `routes_test.go`. A request that is new to the look gets its case in `TestWorkspaceDeleteStopsAtAQuestionThatFails` and its kinds in `TestWorkspacePageNamesEveryKindOfTheLook` | `TestWorkspaceDelete`, which holds the requests of a look and the sentence; `TestWorkspaceDeleteStopsAtAQuestionThatFails`, which has every request of a look fail once; `TestWorkspacePageNamesEveryKindOfTheLook`, which holds the list of the page and `listedKinds` to what a look finds; `TestEveryRouteOfTheClientIsOneTheTestedReleasesServe` |
 | add a resource, or rename one of its acceptance tests | its row in `internal/acctest/proofs.go`: the test that holds each of the nine proofs | `TestEveryResourceHasTheNineProofs` |
@@ -343,6 +346,8 @@ here so that the failure is not a surprise.
   confirmed, or not read back, the state keeps the old version: the next apply
   sends the secret again. The value of a gateway secret is required, so there
   every import ends with an apply that sends the value of the configuration.
+  The password of a user is the one secret that a create needs and an import
+  must not: see the rules about users.
 - **What the server shows of a secret is no more in the state than the secret.**
   MLflow answers every read of a gateway secret with its values masked, and the
   mask of a value of eight characters is seven of them. The state has the keys
@@ -623,6 +628,95 @@ here so that the failure is not a surprise.
   release, for a gateway secret in those of its database. The provider has
   what the workspace holds, asks for what the default one holds, and names
   what both have (`namesTaken`).
+- **A user is in no workspace either.** `mlflow_user` has no `workspace`
+  attribute, every call about a user is `bare`, and its import ID is its
+  name, all of it: a name may hold any character but NUL, a slash included,
+  so no part of the id is ever read as a workspace. A NUL is refused by the
+  validator, by the import and once more by the apply (`withoutNUL`): the
+  newest tested release refuses it, and the older ones leave it to the
+  database, where PostgreSQL answers with a fault of the server. The server compares a name
+  exactly, white space and the case of the letters included, and so does
+  the provider. The import command of an error is one word of a shell,
+  whatever the name holds (`shellWord`).
+- **A user has an `id`, and it does not identify the user.** The server
+  gives every user a number, which the attribute `id` has as a number, and
+  names other objects after it. What every call names a user by is its
+  name, and so does every resource that refers to one: it takes
+  `username`, which orders its create after the user's and its destroy
+  before it.
+- **Users belong to the administrators** (`capability.Auth`), for the read
+  as for every write: the app lets every other user read itself alone, and
+  lets a holder of `MANAGE` on a workspace create a user that it can then
+  neither read nor delete. A server that runs the app and does not say who
+  the provider's user is has no administrator to the provider, and the
+  check says that it said nothing.
+- **A new user needs a password, and a user that was imported does not.**
+  `password_wo` is optional in the schema. A plan that creates a user, which
+  a replacement does too, is an error without it, before anything is sent
+  (`newUserNeedsPassword`); the provider invents no password. A user whose
+  state has no version and whose configuration has no password is managed
+  without one, and no request names its password: that is how the people
+  who are already on a server are imported. With a password in the
+  configuration the rule of the other secrets holds: the state of an import
+  has no version, so the password is planned and sent, which resets it.
+- **Nothing takes a password away.** A version that leaves the configuration
+  is an update that sends nothing: the state loses the version, the plan
+  warns that the user keeps its password, and the next plan is empty.
+- **A password has twelve characters on every release, for a change too**,
+  counted in characters. The two older tested releases hold a change to
+  nothing, and would store an empty password. The validator says it, and
+  the apply once more for a value that no plan knew (`passwordToSend`),
+  with no value in any diagnostic. What the server says after a request
+  that carried a password goes through `withoutPassword`.
+- **An administrator is created with two requests**, because the server
+  ignores the flag in a create. After the first the user is in the state,
+  as what it is, whatever becomes of the second (`promote`): a lost answer
+  is resolved by a read, and a failure is an error beside the state.
+- **The provider does three things to no user that is its own**: it sends
+  no new password, takes no administrator rights away, and does not delete
+  it, which a replacement would (`ownUserRefusals`). Who the provider is,
+  the server said when it was asked what it is (`ServerInfo.CurrentUser`).
+  Each is an error of the plan in the provider's own sentence, and of the
+  apply once more for what no plan knew. The server would ask for the
+  current password, which leaves the provider with a wrong one in the
+  middle of an apply; would take the rights from its last administrator
+  without a word; and refuses the delete. A create of that user is an
+  error with the import command: the server answered it, so it exists.
+  Imported as the administrator it is, and without a password, it plans
+  nothing.
+- **A name under another id is another account.** A user has no time of
+  creation, so the id is all that tells a user from one that somebody
+  deleted and created again, with another password and without its roles.
+  A Read that finds the name under another id than the state has takes the
+  resource out of the state, with a warning that says why and what the
+  create of the next plan will be told: the name is taken, and nothing is
+  taken over. SQLite gives the id of its newest user to the next one, and
+  then nothing tells the two apart.
+- **The destroy of a user says what the server deleted with it**: the
+  roles it was given and the permissions it held directly, asked for in one
+  request before the delete (`heldByUser`), because the server no longer
+  knows afterwards. A question that fails does not stop the delete, and the
+  warning then says that nobody knows. What the user created stays, and
+  the warning says who can still change it.
+- **The plan that deletes a user says it first** (`warnOfWhatGoes`): the
+  plan of a destroy, and of another `username`, which is a replacement,
+  asks the same question and warns with the same list, while there is still
+  a choice. `mlflow_user` has no `force_destroy`: what goes with a user are
+  rights, which can be given again, and nothing that the user created; and
+  every user that created anything holds a permission of its own, so the
+  switch would be set on every user. The look is no condition: a server
+  that cannot be asked, or that the destroy will refuse, is left to the
+  destroy. A replacement that Terraform decides on its own, of a resource
+  that is tainted or named with `-replace`, is not told to the provider
+  that plans it: there the destroy alone says what went.
+- **A replacement of a user by a name that is taken is refused by the
+  plan** (`heldName`). Terraform destroys before it creates, so the apply
+  would delete the user, with its roles and permissions, and then be told
+  that the name is taken. The plan reads the new name, which an
+  administrator may do for every user, and a read that fails is an error:
+  no plan deletes a user on a guess. A name that is not known yet, and one
+  that is taken between the plan and the apply, still end with the create
+  that fails after the delete.
 - Comments say why. Tests are table-driven and cover the error paths. No
   dead code and nothing left for later.
 
@@ -1167,6 +1261,74 @@ Workspaces:
   default` it removes what is deleted in the default workspace, whatever the
   other workspaces hold. Seen on the three tested releases.
 
+Users of the basic-auth app:
+
+- A user is `{"id", "username", "is_admin"}`, under `/api/2.0/mlflow/users/`
+  on every tested release, and has no time of creation. `POST users/create`
+  and `GET users/get` answer `{"user": {...}}`; `PATCH users/update-password`,
+  `PATCH users/update-admin` and `DELETE users/delete` answer `{}`. Nothing
+  renames a user. The server does not look at a workspace for these calls,
+  but for one it does not have: then it answers every one of them with
+  `Workspace '<name>' not found`.
+- A create ignores `is_admin`: every new user is none, and `PATCH
+  users/update-admin` makes one. It also takes the flag away, from every
+  user: from the one that sent the request, and from the last administrator,
+  after which nobody can give it back.
+- The name is any text that is not empty: white space, a slash, a colon, a
+  line break and a name of white space alone are stored as they are, and
+  compared exactly, the case of the letters included. An empty one is a 400
+  in plain text, `Username and password cannot be empty.` A user whose name
+  has a colon cannot log in, because HTTP Basic authentication ends the
+  name there. The newest tested release holds a name to 255 characters; the
+  two older ones leave that to the database, where SQLite stores 256 and
+  PostgreSQL answers `BAD_REQUEST` with its statement, which has the hash of
+  the password.
+- A NUL character in a name is refused by the newest tested release, on
+  SQLite and on PostgreSQL, with `INVALID_PARAMETER_VALUE` and `'Username'
+  cannot contain NUL (0x00) characters`. The two older ones leave it to the
+  database: SQLite stores the name, and PostgreSQL answers `INTERNAL_ERROR`
+  as a 500, `A string literal cannot contain NUL (0x00) characters.`
+- A password has at least 12 characters, counted in characters, on every
+  tested release when a user is created: 12 letters of two bytes each are
+  taken, and 6 are not. It is stored as it is sent, white space included,
+  and one of 5000 characters is taken. Only the newest tested release holds
+  `PATCH users/update-password` to the same: the two older ones store 11
+  characters, and an empty password.
+- A name that is taken is `RESOURCE_ALREADY_EXISTS`. The two older tested
+  releases end that message with the statement of the database, whose
+  parameters are the hash of the password that was sent.
+- For the user that sends the request, `PATCH users/update-password` needs
+  `current_password` as well, and is a 400 without it, with a wrong one and
+  with a new password that is the current one; `DELETE users/delete` is a
+  400 `BAD_REQUEST`, `Users cannot delete their own account`. An
+  administrator sets the password of another user without it, to the one
+  that user has as well.
+- Who may do what is the same on the three tested releases, with and
+  without workspaces. A user who is not an administrator reads itself, the
+  list of its own roles, and changes its own password; every other call
+  about a user is a 403 in plain text, also for a user that does not exist.
+  The one exception is a holder of `MANAGE` on a workspace: `POST
+  users/create` answers it with a success, with and without the header of
+  that workspace, and it can neither read nor delete the user it made.
+- `GET /api/3.0/mlflow/users/roles/list?username=` has every role of a user,
+  each with its workspace and its permissions: the ones an assignment gave,
+  and the roles named `__user_<id>__`, one in each workspace, in which the
+  server keeps the permissions the user holds directly. It makes such a
+  role, with `MANAGE`, when the user creates an experiment, a registered
+  model or a gateway secret, and refuses the prefix `__user_` to every role
+  somebody creates.
+- Deleting a user deletes its assignments and its `__user_<id>__` roles with
+  their permissions. What the user created stays, and what let the user
+  change it is gone. A budget policy of the AI Gateway for the user names it
+  and stays too. A user created again under the name gets nothing back: no
+  role, no permission, and no more right to what the user of before created
+  than any other user has, which on a server with workspaces is none.
+- SQLite gives the id of the user with the highest id to the next user once
+  that one is deleted; PostgreSQL gives no id twice.
+- The basic-auth app answers a Bearer token as it answers no credentials,
+  the question who the user is included. A provider that is configured with
+  a token gets to that question only through a proxy that logs in for it.
+
 Terraform and OpenTofu, with the objects of the gateway:
 
 - Both destroy a resource that left the configuration, or that is replaced,
@@ -1307,6 +1469,27 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
   and is removed after the test with all it holds. The example of the docs
   has the fixed names `team-a` and `research`, which no other acceptance
   test gives a workspace.
+- A user is managed by an administrator on the three servers that run the
+  basic-auth app (`withUsers` in `user_acc_test.go`). What neither a database
+  nor the check of a password decides runs on `auth` alone
+  (`onePlaceWithUsers`), and what rests on the refusal of a password, or on an
+  id that no user gets twice, on `authws-pg` alone
+  (`whereEveryLoginIsChecked`). One test shows what a user who is not an
+  administrator is told, and one what a server without the app says. Every
+  user of a test has a random name (`s.userName(t)`) and is deleted after the
+  test; the example of the docs has the fixed names `training-pipeline` and
+  `operations`, which no other acceptance test gives a user.
+- **No test changes the administrator of a test server**, neither its
+  password nor its flag: every other test of the lane logs in as that user.
+  What the provider refuses for its own user is shown with a second
+  administrator that the test creates and logs in as
+  (`TestAccUserResource_ownUser`).
+- A password is proven by what it does: a client of its own logs in with it
+  and asks the server who it is (`s.logsIn`). That the password from before
+  is refused is checked where the server checks every login, and nowhere
+  else (`s.refuses`): `auth` and `authws` keep a checked password for a
+  minute. That no request named a password is read off the proxy
+  (`passwordsSent`).
 - No database limits what a workspace is given: PostgreSQL stores a
   description of any length, and the server itself holds the artifact root
   to 2048 characters, a setting of its own. `TestAccWorkspaceResource_limits`
@@ -1618,7 +1801,10 @@ middle of an operation, an id that was given away.
 - A limit of a database is stated for the one it was seen on, which is PostgreSQL.
 - A page says nothing about objects that the provider does not manage. A row of
   the capability table for such objects has `NotManaged`, and the compatibility
-  guide leaves it out; the first resource takes the mark away.
+  guide leaves it out; the first resource takes the mark away. A row that
+  several kinds of objects share is labelled with the ones that have a
+  resource: the row of the basic-auth app says "Users" until its roles have
+  one.
 
 ## After a change
 

@@ -61,11 +61,12 @@ resource "mlflow_registered_model" "fraud" {
 | Endpoints of the AI Gateway | [`mlflow_gateway_endpoint`](docs/resources/gateway_endpoint.md) | [`mlflow_gateway_endpoint`](docs/data-sources/gateway_endpoint.md) |
 | Budget policies of the AI Gateway | [`mlflow_gateway_budget_policy`](docs/resources/gateway_budget_policy.md) | |
 | Workspaces | [`mlflow_workspace`](docs/resources/workspace.md) | |
+| Users of the basic-auth app | [`mlflow_user`](docs/resources/user.md) | |
 | The server itself | | [`mlflow_server`](docs/data-sources/server.md) |
 
 An experiment, a registered model or a workspace that holds data is not destroyed
-unless the configuration says so. The secret of a webhook and the value of a
-gateway secret are in no plan and no state.
+unless the configuration says so. The secret of a webhook, the value of a
+gateway secret and the password of a user are in no plan and no state.
 
 ## Compatibility
 
