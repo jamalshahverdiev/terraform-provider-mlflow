@@ -156,7 +156,7 @@ func TestEverySchema(t *testing.T) {
 		"data source mlflow_registered_model", "resource mlflow_registered_model", "resource mlflow_registered_model_alias",
 		"resource mlflow_webhook", "resource mlflow_gateway_secret", "resource mlflow_gateway_model_definition",
 		"resource mlflow_gateway_endpoint", "resource mlflow_gateway_budget_policy", "data source mlflow_gateway_endpoint",
-		"data source mlflow_gateway_model_definition", "data source mlflow_gateway_secret",
+		"data source mlflow_gateway_model_definition", "data source mlflow_gateway_secret", "resource mlflow_workspace",
 	} {
 		if !names[registered] {
 			t.Errorf("the %s is not registered", registered)
@@ -372,11 +372,19 @@ func plain(t *testing.T, value tftypes.Value) any {
 	return out
 }
 
+// notInAWorkspace are the resources whose objects live in no workspace: a
+// workspace itself. Their import ID has no workspace in front, and what
+// holds every other resource to the conventions of the workspaces holds
+// these to having none.
+var notInAWorkspace = []string{"mlflow_workspace"}
+
 // TestImportExamplesAreIDsTheResourcesTake: the import.sh of a resource is
 // printed on its page, and a reader writes an own command after it. Each
 // file has two commands, the first for a server without workspaces and the
 // second with a workspace in front of the same id, and the ImportState of the
-// resource has to take both.
+// resource has to take both. The file of a resource whose objects are in no
+// workspace has one command, and its ImportState refuses the id with a
+// workspace in front.
 func TestImportExamplesAreIDsTheResourcesTake(t *testing.T) {
 	command := regexp.MustCompile(`(?m)^terraform import (\S+)\.\S+ (\S+)$`)
 	const workspace = "team-a"
@@ -391,6 +399,28 @@ func TestImportExamplesAreIDsTheResourcesTake(t *testing.T) {
 				t.Fatal(err)
 			}
 			commands := command.FindAllStringSubmatch(string(content), -1)
+			if slices.Contains(notInAWorkspace, typeName) {
+				if len(commands) != 1 {
+					t.Fatalf("%s has %d import commands, want one: the object is in no workspace: %q", path, len(commands), commands)
+				}
+				if commands[0][1] != typeName {
+					t.Errorf("%s imports a %s", path, commands[0][1])
+				}
+				id := commands[0][2]
+				mlflow := (&scripted{t: t, workspaces: true}).configured(nil)
+				state, diagnostics := mlflow.importing(typeName, id)
+				wantDiagnostics(t, diagnostics)
+				if state == nil {
+					t.Fatalf("%s: the import of %q returns no state", path, id)
+				}
+				if _, has := state[attrWorkspace]; has {
+					t.Errorf("%s has a workspace attribute, and its objects are in no workspace", typeName)
+				}
+				if state, diagnostics := mlflow.importing(typeName, workspace+"/"+id); state != nil || !hasError(diagnostics) {
+					t.Errorf("%s: the import of %q with a workspace in front is taken, with the state %s", path, id, state)
+				}
+				return
+			}
 			if len(commands) != 2 {
 				t.Fatalf("%s has %d import commands, want one without a workspace and one with: %q", path, len(commands), commands)
 			}

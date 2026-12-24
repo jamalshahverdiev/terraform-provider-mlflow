@@ -847,6 +847,53 @@ func TestRepositoryRoot(t *testing.T) {
 	}
 }
 
+// The pattern fails for what a database says in front of its statement,
+// which is what is left of the server's message once the client has cut the
+// statement off: each of the recorded answers about a name that is taken
+// has it, for SQLite and for the two drivers of PostgreSQL.
+func TestErrorPatternWithoutDatabase(t *testing.T) {
+	t.Parallel()
+	const sentence = "A workspace named \"team-a\" already exists on the server."
+	pattern := ErrorPatternWithoutDatabase(sentence)
+	framed := "Error: The workspace already exists\n\n  with mlflow_workspace.this,\n  on main.tf line 12, in resource " +
+		"\"mlflow_workspace\" \"this\":\n  12: resource \"mlflow_workspace\" \"this\" {\n\n│ A workspace named\n│ \"team-a\" already " +
+		"exists on the server. To manage this one, import it:\n\n  terraform import mlflow_workspace.<name> team-a\n"
+	if !pattern.MatchString(framed) {
+		t.Errorf("the pattern does not match the error as a CLI prints it:\n%s", framed)
+	}
+	if pattern.MatchString(strings.Replace(framed, "exists on the server", "is on the server", 1)) {
+		t.Error("the pattern matches an output without its sentence")
+	}
+	for _, file := range []string{
+		"workspace-already-exists.json", "already-exists.json", "experiment-already-exists-postgres.json",
+		"gateway-endpoint-name-taken-postgres-3.14.0.json",
+	} {
+		recorded, err := os.ReadFile(filepath.Join(repositoryRoot(t), "internal", "client", "testdata", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var answer struct {
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal(recorded, &answer); err != nil {
+			t.Fatal(err)
+		}
+		// As the client cuts the message, and whole.
+		said, _, _ := strings.Cut(answer.Message, "[SQL")
+		for name, words := range map[string]string{"cut before its statement": said, "whole": answer.Message} {
+			if strings.TrimSpace(words) == "" {
+				t.Fatalf("%s: the message of the server is empty; the test would prove nothing", file)
+			}
+			if pattern.MatchString(framed + "\nThe server said: " + words) {
+				t.Errorf("%s, %s: the pattern matches an output with the words of the database:\n%s", file, name, words)
+			}
+			if pattern.MatchString(words + "\n" + framed) {
+				t.Errorf("%s, %s: the pattern matches an output that starts with the words of the database", file, name)
+			}
+		}
+	}
+}
+
 func TestErrorPatternWithoutSQL(t *testing.T) {
 	t.Parallel()
 	pattern := ErrorPatternWithoutSQL("The name is in use")

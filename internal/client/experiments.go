@@ -88,20 +88,25 @@ func (a experimentAnswer) experiment(r request) (Experiment, error) {
 	if a.Experiment == nil || a.Experiment.ID == "" {
 		return Experiment{}, unexpected(r, errors.New(`the answer has no "experiment" with an id`))
 	}
+	return a.Experiment.experiment(), nil
+}
+
+// experiment is the experiment of the wire as the callers get it.
+func (e experimentJSON) experiment() Experiment {
 	found := Experiment{
-		ID:               a.Experiment.ID,
-		Name:             a.Experiment.Name,
-		ArtifactLocation: a.Experiment.ArtifactLocation,
-		LifecycleStage:   a.Experiment.LifecycleStage,
-		CreationTime:     int64(a.Experiment.CreationTime),
-		LastUpdateTime:   int64(a.Experiment.LastUpdateTime),
-		Tags:             make(map[string]string, len(a.Experiment.Tags)),
-		Workspace:        a.Experiment.Workspace,
+		ID:               e.ID,
+		Name:             e.Name,
+		ArtifactLocation: e.ArtifactLocation,
+		LifecycleStage:   e.LifecycleStage,
+		CreationTime:     int64(e.CreationTime),
+		LastUpdateTime:   int64(e.LastUpdateTime),
+		Tags:             make(map[string]string, len(e.Tags)),
+		Workspace:        e.Workspace,
 	}
-	for _, tag := range a.Experiment.Tags {
+	for _, tag := range e.Tags {
 		found.Tags[tag.Key] = tag.Value
 	}
-	return found, nil
+	return found
 }
 
 // CreateExperiment creates an experiment and returns its id. An empty
@@ -217,4 +222,37 @@ func (c *Client) DeleteExperimentTag(ctx context.Context, id, key string) error 
 		body:       map[string]string{fieldExperimentID: id, fieldKey: key},
 		idempotent: true,
 	}, nil)
+}
+
+// searchPageSize is the size of a page of the searches that list what a
+// workspace holds: the largest one that every search of the tested
+// releases takes.
+const searchPageSize = 1000
+
+// fieldPageToken names the page of a search that a request asks for.
+const fieldPageToken = "page_token"
+
+// SearchExperiments returns every experiment of the client's workspace,
+// the deleted ones included: a deleted experiment stays on the server until
+// it is removed for good, and counts as something the workspace holds.
+func (c *Client) SearchExperiments(ctx context.Context) ([]Experiment, error) {
+	return collect(ctx, func(ctx context.Context, pageToken string) ([]Experiment, string, error) {
+		body := map[string]any{fieldMaxResults: searchPageSize, "view_type": "ALL"}
+		if pageToken != "" {
+			body[fieldPageToken] = pageToken
+		}
+		// Without an experiment the answer is an empty object.
+		var page struct {
+			Experiments   []experimentJSON `json:"experiments"`
+			NextPageToken string           `json:"next_page_token"`
+		}
+		err := c.call(ctx, request{
+			method: http.MethodPost, path: api2 + "/experiments/search", body: body, reads: true,
+		}, &page)
+		found := make([]Experiment, len(page.Experiments))
+		for i, experiment := range page.Experiments {
+			found[i] = experiment.experiment()
+		}
+		return found, page.NextPageToken, err
+	})
 }

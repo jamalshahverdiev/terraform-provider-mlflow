@@ -1,0 +1,23 @@
+{
+  "guardrails": [
+    {
+      "guardrail_id": "gr-adccd48837594407b846fa4267ca6ab8",
+      "name": "probe-second",
+      "scorer": {
+        "experiment_id": 2,
+        "scorer_name": "probe-scorer",
+        "scorer_version": 1,
+        "serialized_scorer": "{\"name\":\"safety\",\"builtin_scorer_class\":\"Safety\",\"builtin_scorer_pydantic_data\":{\"name\":\"safety\"},\"mlflow_version\":\"3.14.0\",\"serialization_version\":1}",
+        "creation_time": 1798114339770,
+        "scorer_id": "83679e78-0201-4e92-9df2-e1e9e781f482"
+      },
+      "stage": "AFTER",
+      "action": "VALIDATION",
+      "created_by": "root",
+      "created_at": 1798114339836,
+      "last_updated_by": "root",
+      "last_updated_at": 1798114339836
+    }
+  ],
+  "next_page_token": "eyJvZmZzZXQiOiAxfQ=="
+}

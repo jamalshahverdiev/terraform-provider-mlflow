@@ -535,3 +535,113 @@ func TestAccDocs_gatewaySecret(t *testing.T) {
 	}
 	changed.Run(t, "destroy", "-no-color", "-auto-approve")
 }
+
+// TestAccDocs_workspaces: the one configuration of the guide to workspaces,
+// applied as it is printed: a workspace, and in it two experiments, a
+// registered model, a webhook and the four objects of the AI Gateway. Then
+// an alias, which needs a version that the test makes. One destroy removes
+// it all, in the order the CLI chooses, and the workspace last although the
+// two experiments are then deleted and not gone: they are what the test
+// removes from the default workspace afterwards, with `mlflow gc`, which is
+// why it runs beside no other test. The webhook has the name of the page in
+// every run: the destroy gives it a name of its own before it deletes it,
+// so the deleted webhook that the server keeps, and moves to the default
+// workspace, is in the way of no later run on the same servers. No model is
+// called.
+func TestAccDocs_workspaces(t *testing.T) {
+	target := acctest.Use(t, acctest.AuthWS)
+	s := place{server: acctest.AuthWS}.open(t, target)
+	const page = "docs/guides/workspaces.md"
+	name, versioned := s.workspaceName(t), acctest.RandomName("model")
+	const hook = "deployments"
+	inside := s.admin.InWorkspace(name)
+	configuration := replaced(t, blockWith(t, page, "terraform", `resource "mlflow_workspace" "team_a"`), map[string]string{
+		`"team-a"`: fmt.Sprintf("%q", name),
+		// The server calls the webhook when the alias is set.
+		"https://ci.example.com/hooks/mlflow": acctest.NewInbox(t).URL,
+	})
+	if !strings.Contains(configuration, fmt.Sprintf("%q", hook)) {
+		t.Fatalf("the configuration of %s names no webhook %q", page, hook)
+	}
+	withModel := configuration + block("mlflow_registered_model", "versioned", fmt.Sprintf("name = %q", versioned),
+		"workspace = mlflow_workspace.team_a.name", "force_destroy = true")
+	withAlias := withModel + block("mlflow_registered_model_alias", "champion", "name = mlflow_registered_model.versioned.name",
+		`alias = "champion"`, "version = 1", "workspace = mlflow_workspace.team_a.name")
+	cli := acctest.NewCLI(t, withModel).
+		With(append(environmentOf(target), "TF_VAR_openai_api_key=an-api-key-of-the-guide")...)
+
+	prints(t, cli.Run(t, "apply", "-no-color", "-auto-approve"), "Resources: 10 added, 0 changed, 0 destroyed.")
+	_, err := inside.CreateModelVersion(t.Context(), versioned, "s3://tfacc-bucket/model")
+	do(t, "create a version of the registered model", err)
+	cli.Write(t, withAlias)
+	prints(t, cli.Run(t, "apply", "-no-color", "-auto-approve"), "Resources: 1 added, 0 changed, 0 destroyed.")
+	plansNothing(t, cli)
+
+	if got := s.theWorkspace(t, name).Description; got != "Models and experiments of team A." {
+		t.Errorf("the workspace of the guide has the description %q", got)
+	}
+	fraud, err := inside.GetExperimentByName(t.Context(), "fraud-detection")
+	do(t, "read the experiment of the guide", err)
+	usage, err := inside.GetExperimentByName(t.Context(), "chat-usage")
+	do(t, "read the experiment of the endpoint", err)
+	content := map[string]int{}
+	count := func(what string, number int, err error) {
+		do(t, "list the "+what+" of the workspace", err)
+		content[what] = number
+	}
+	models, err := inside.SearchRegisteredModels(t.Context(), false)
+	count("registered models", len(models), err)
+	webhooks, err := inside.ListWebhooks(t.Context())
+	count("webhooks", len(webhooks), err)
+	secrets, err := inside.ListGatewaySecrets(t.Context())
+	count("gateway secrets", len(secrets), err)
+	definitions, err := inside.ListGatewayModelDefinitions(t.Context(), "")
+	count("model definitions", len(definitions), err)
+	endpoints, err := inside.ListGatewayEndpoints(t.Context())
+	count("endpoints", len(endpoints), err)
+	policies, err := inside.ListBudgetPolicies(t.Context())
+	count("budget policies", len(policies), err)
+	want := map[string]int{
+		"registered models": 2, "webhooks": 1, "gateway secrets": 1, "model definitions": 1, "endpoints": 1, "budget policies": 1,
+	}
+	if fmt.Sprint(content) != fmt.Sprint(want) {
+		t.Errorf("the workspace of the guide holds %v, want %v", content, want)
+	}
+	if len(endpoints) == 1 && (!endpoints[0].UsageTracking || endpoints[0].ExperimentID != usage.ID) {
+		t.Errorf("the endpoint of the guide is %+v, want its calls traced to the experiment %s", endpoints[0], usage.ID)
+	}
+	withVersion, err := inside.GetRegisteredModel(t.Context(), versioned)
+	do(t, "read the registered model with the alias", err)
+	if got := withVersion.Aliases["champion"]; got != 1 {
+		t.Errorf("the alias champion points to the version %d, want 1", got)
+	}
+
+	destroyed := cli.Run(t, "destroy", "-no-color", "-auto-approve")
+	prints(t, destroyed, "Resources: 11 destroyed.", "What destroys left in the workspace was moved to the default workspace",
+		fmt.Sprintf("The provider found nothing in the workspace %q but 2 experiments that a destroy left deleted and "+
+			"that hold nothing", name),
+		"Whatever else this server keeps in a workspace was moved as well.")
+	if _, err := s.admin.GetWorkspace(t.Context(), name); !client.IsNotFound(err) {
+		t.Errorf("the workspace of the guide after the destroy: %v, want it gone", err)
+	}
+	// What the page says the destroy leaves: the two experiments, deleted,
+	// in the default workspace, under names that nothing else wants.
+	for _, experiment := range []client.Experiment{fraud, usage} {
+		moved, err := s.admin.GetExperiment(t.Context(), experiment.ID)
+		if err != nil || moved.Workspace != client.DefaultWorkspace || moved.LifecycleStage != client.StageDeleted ||
+			moved.Name != experiment.Name+"-deleted-"+experiment.ID {
+			t.Errorf("the experiment %s (%q) after the destroy of its workspace: %+v, %v", experiment.ID, experiment.Name, moved, err)
+		}
+	}
+	// Nothing else went to the default workspace: what the workspace held
+	// besides was destroyed before it.
+	for _, name := range []string{"fraud-detection", versioned} {
+		if _, err := s.admin.GetRegisteredModel(t.Context(), name); !client.IsNotFound(err) {
+			t.Errorf("the registered model %q in the default workspace: %v, want none", name, err)
+		}
+	}
+	if left := len(s.secretsNamed(t, "openai")) + len(s.endpointsNamed(t, "chat")) + len(s.webhooksNamed(t, hook)); left > 0 {
+		t.Errorf("the destroy left %d objects of the guide in the default workspace", left)
+	}
+	s.removeForGood(t, fraud.ID, usage.ID)
+}

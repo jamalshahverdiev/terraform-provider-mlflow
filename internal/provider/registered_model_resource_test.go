@@ -886,7 +886,8 @@ func TestAccRegisteredModelResource_workspaceRemoved(t *testing.T) {
 				// The workspace again, empty: now the server says that the
 				// model does not exist.
 				PreConfig: func() {
-					do(t, "create the workspace again", s.admin.CreateWorkspace(t.Context(), s.workspace))
+					_, err := s.admin.CreateWorkspace(t.Context(), client.WorkspaceSettings{Name: s.workspace})
+					do(t, "create the workspace again", err)
 				},
 				RefreshState: true,
 				RefreshPlanChecks: resource.RefreshPlanChecks{

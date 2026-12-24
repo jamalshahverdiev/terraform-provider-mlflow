@@ -167,6 +167,12 @@ func TestServerScriptRemovesAnExperimentForGood(t *testing.T) {
 			line := regexp.MustCompile(`(?m)^docker compose .*$`).FindString(output)
 			wantEnd := " " + string(server) + " mlflow gc --backend-store-uri " + store + " --tracking-uri http://127.0.0.1:5000" +
 				option(service.Command, "static-prefix") + " --experiment-ids 12"
+			if slices.Contains(service.Command, "--enable-workspaces") {
+				// The option that makes the command open the database as
+				// the server does: without it, the command refuses to start
+				// while an experiment is in another workspace.
+				wantEnd += " --workspace default"
+			}
 			if !strings.HasSuffix(line, wantEnd) {
 				t.Errorf("the script runs\n  %s\nwant it to end with\n  %s", line, wantEnd)
 			}

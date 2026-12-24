@@ -94,9 +94,14 @@ const (
 func (k kind) originText(origin workspaceOrigin) string {
 	switch origin {
 	case workspaceOfState:
+		// A workspace that is deleted takes what it holds with it, or
+		// leaves it to the default workspace: the delete said which. So
+		// there may be nothing left to import, and the configuration that
+		// has the workspace creates both again.
 		return fmt.Sprintf("The %s is kept in the Terraform state. If the workspace was renamed or deleted, or "+
-			"%s was moved to another one, remove the resource from the state with `terraform state rm` and import "+
-			"it from where it is now.", k.noun, k.moved)
+			"%s was moved to another one, remove the resource from the state with `terraform state rm`. Then "+
+			"import it from where it is now, or, if it was deleted with its workspace, let the next apply create "+
+			"it again.", k.noun, k.moved)
 	case workspaceOfResource:
 		return "The workspace is the one the workspace attribute of this resource names. Correct the name, or " +
 			"create the workspace first."

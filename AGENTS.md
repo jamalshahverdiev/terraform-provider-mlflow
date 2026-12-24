@@ -14,6 +14,8 @@ internal/provider/            provider.go (schema, Configure, the address
                               what the resources share: object.go (the kinds of objects and the
                               sentences that are the same for all of them), workspace.go (the
                               workspace of an object, in the plan, the state and an import ID),
+                              workspace_content.go (what a workspace holds, as the destroy of
+                              mlflow_workspace asks the server for it),
                               clearing.go (the replacement for a value an older server cannot take
                               away), gateway.go (what the resources and data sources of the AI
                               Gateway share), gateway_endpoint.go (the models of an endpoint, for
@@ -90,6 +92,9 @@ here so that the failure is not a surprise.
 | the capability table | run `make docs` | `TestCompatibilityGuideMatchesTheTable` |
 | a provider attribute or its environment variable | its `MarkdownDescription` (name the variable), `EnvironmentVariables` in `config.go`, then `make docs` | `TestProviderDocsNameEveryAttributeAndEnvVar`, `TestEnvironmentVariables` |
 | add a data source or resource | `examples/data-sources/<name>/data-source.tf`, or `examples/resources/<name>/resource.tf` and `import.sh`, which has two commands: an id the resource takes, and the same id behind `team-a/`; then `make docs`. The code lives in `internal/provider/<name>_data_source.go` or `<name>_resource.go`, and every operation starts with `data.server(ctx, capability.<Feature>)`. A resource gets its `kind` in `object.go`, and what it shares with the others (`workspaceAttribute`, `planWorkspace`, `importWorkspace`, `tagsAttribute`, `writeTags`) it takes from there and does not copy | `TestEveryResourceHasExamplesAndImport`, `TestImportExamplesAreIDsTheResourcesTake`, `TestEverySchema`, `TestEveryOperationAsksWhatTheServerIs` |
+| add a resource whose objects are in no workspace, as `mlflow_workspace` is | `notInAWorkspace` in `internal/provider/provider_test.go`; its `import.sh` has one command, the id alone, and its `ImportState` refuses a workspace in front. It has no `workspace` attribute and its calls are `bare` | `TestImportExamplesAreIDsTheResourcesTake` |
+| the release from which the basic-auth app checks who reads, changes or deletes a workspace (`capability.WorkspaceAccessChecked`) | nothing: the compatibility guide and `TestAccWorkspaceResource_notAnAdministrator` read it; then `make docs` | `TestCompatibilityGuideMatchesTheTable` |
+| what the destroy of a workspace asks the server for (`lookInto` in `workspace_content.go`) | `listedKinds` and `comparedTables` there, the list under "What counts as empty" in `templates/resources/workspace.md.tmpl`, then `make docs`. A kind that only newer releases have gets a row of the capability table with `NotManaged`, and its path a line in `areas` of `routes_test.go`. A request that is new to the look gets its case in `TestWorkspaceDeleteStopsAtAQuestionThatFails` and its kinds in `TestWorkspacePageNamesEveryKindOfTheLook` | `TestWorkspaceDelete`, which holds the requests of a look and the sentence; `TestWorkspaceDeleteStopsAtAQuestionThatFails`, which has every request of a look fail once; `TestWorkspacePageNamesEveryKindOfTheLook`, which holds the list of the page and `listedKinds` to what a look finds; `TestEveryRouteOfTheClientIsOneTheTestedReleasesServe` |
 | add a resource, or rename one of its acceptance tests | its row in `internal/acctest/proofs.go`: the test that holds each of the nine proofs | `TestEveryResourceHasTheNineProofs` |
 | a workflow | pin each action by commit hash with `# vX.Y.Z`, one `uses` to a line; keep `permissions: contents: read`, a timeout on each job, triggers on pull requests, main and schedules only; no secrets, no `continue-on-error`, no `|| true`, no `if` beyond the ones the test lists, no environment, no expression but the ones the test lists, and none but `matrix.*` inside a script. A key that no workflow had before, such as `shell` or `defaults`, is refused until the types of the test have it: add it there together with a check of what it may say | `TestActionsArePinnedByCommit`, `TestWorkflowsAreLeastPrivilegeAndBounded`, `TestWorkflowsCannotPassWithoutChecking`, `TestWorkflowsReadNoSecret`, `TestNoExpressionOfTheEventReachesAShell`, `TestUnknownKeysOfAWorkflowAreRefused` |
 | `release.yml` | it alone starts for a tag, and its job `publish` alone has `contents: write`, the environment `release`, the two secrets and the token. What each job runs and waits for, and the inputs of its checkout and of setup-go, are spelt out in the test | `TestReleaseWorkflowPublishesOnlyWhatWasChecked` |
@@ -108,7 +113,7 @@ here so that the failure is not a surprise.
 | `upstream.yml`, `hack/mlflow-upstream.sh`, `hack/mlflow-routes.sh` or `hack/mlflow-routes.py` | the workflow runs `make upstream-routes` and names no release and no variable; the script names the test of the client it runs (`ROUTES_TEST`), which is the one test that reads the list the script writes, and waits for the line in which that test says what it compared (the release, and the number of routes that the script wrote); a list starts with the release that the MLflow of the image says it is; a release from outside is three numbers before it is used | `TestUpstreamWorkflowLooksAtTheNewestRelease`, `TestUpstreamRoutesCannotPassWithoutComparing`, `TestUpstreamFindsTheNewestFullReleaseWithAnImage`, `TestRoutesScriptAsksTheReleaseForItsRoutes`, `TestMakefileRunsTheWholeSuite` |
 | which servers the acceptance tests run | nothing: CI always runs all four | `TestLanesDeclareAllServers`, `TestWorkflowsCannotPassWithoutChecking` |
 | add a test server | `Servers()` and what its name promises in `internal/acctest/lane.go`, `ALL_SERVERS` and its address in `hack/testacc.sh`, the default of `hack/server.sh up` and its `gc`, `MLFLOW_ACC_SERVERS` in the Makefile, the service in `test/server/compose.yaml` | `TestLanesDeclareAllServers`, `TestMakefileRunsTheWholeSuite`, `TestTestaccSetsUpTheRun`, `TestServerScriptRemovesAnExperimentForGood`, `TestComposeServersAreWhatTheirNamesPromise` |
-| what a server of `test/server/compose.yaml` is started with (database, static prefix, administrator) | `gc` in `hack/server.sh`, which gives the same to `mlflow gc` | `TestServerScriptRemovesAnExperimentForGood` |
+| what a server of `test/server/compose.yaml` is started with (database, static prefix, administrator, workspaces) | `gc` in `hack/server.sh`, which gives the same to `mlflow gc`, and `--workspace default` for a server with workspaces | `TestServerScriptRemovesAnExperimentForGood` |
 | the receiver of the webhooks: its port, its name on the network of the servers, its program | `receiver.py`, `compose.yaml`, `receiverInside` in `internal/acctest/receiver.go`, the address in `hack/testacc.sh` | `TestReceiverIsWhereTheServersAndTheTestsLookForIt` |
 | the port or the static prefix of a test server, its administrator, or the configuration of its auth app (`test/server/*.ini`) | the address in `hack/testacc.sh`; `AdminUsername`, `AdminPassword` and `ChecksEveryLogin` in `internal/acctest/lane.go` | `TestTestServersAreReachedAsTheyAreStarted` |
 | the provider's address | `Address` in `internal/provider/provider.go`, then the examples, the README and `make docs` | `TestProviderAddressIsTheSameEverywhere` |
@@ -506,6 +511,118 @@ here so that the failure is not a surprise.
   fault of the server on the two older tested releases, and a number written
   another way, such as `007`, is stored as the number, which is not what the
   plan said.
+- **A workspace is in no workspace.** `mlflow_workspace` has no `workspace`
+  attribute and no `id`: its name is its identity and its import ID, alone.
+  Every call about a workspace is `bare`, whatever workspace the provider is
+  configured for. A change of the name is a replacement, because the server
+  has no rename and ignores a name in an update.
+- **Every write of a workspace needs an administrator, on every release**,
+  and the plan says so (`capability.WorkspaceWrites` in `ModifyPlan`): the two
+  older tested releases would let any user change and delete any workspace.
+  A read does not (`capability.Workspaces`), so that a user with a role in a
+  workspace can plan a configuration that leaves it as it is. A plan that
+  changes nothing asks nobody. A refused read says that it is also the answer
+  for a workspace that does not exist (`workspaceFailure`), and never takes
+  the resource out of the state.
+- **The default workspace is never created and never deleted.** A create
+  under its name is an error of the plan with the import command, a destroy
+  an error of the plan that names `terraform state rm` and the `removed`
+  block, both before anything is sent, and both once more in the apply.
+  Another name for the resource that manages it is a replacement, which is a
+  destroy, and the plan refuses it in the same words.
+- **What a workspace has no value for is null in the state.** The server
+  keeps a description that was taken away as an empty text, and an artifact
+  root that was taken away not at all: both are null, and an empty string is
+  an error of the configuration. A value that leaves the configuration is
+  sent as an empty text, on every tested release, so nothing is ever a
+  replacement. The artifact root is validated as the newest tested release
+  takes it (`artifactRoot`): the server cuts white space around it, and the
+  older releases store a relative path. A fragment is refused, as every
+  tested release refuses it. What a setting of the server decides is left to
+  the server, whose sentence is passed on: the length of a root, and the
+  schemes it takes.
+- **An update of a workspace sends what changed and nothing else**
+  (`workspaceModel.changeTo`). The server keeps what a request leaves out,
+  which is what keeps the trace archival configuration of a workspace as
+  somebody set it: the provider does not manage it and no request of the
+  provider names it. The server refuses an update that names nothing, so a
+  change of `delete_mode` alone sends nothing.
+- **A name that an older release refuses is refused by the plan, from the
+  capability table** (`refusedWorkspaceName`, `capability.WorkspaceDoubleHyphen`):
+  the server's own sentence quotes a pattern. A server that does not tell its
+  release answers for itself.
+- **`delete_mode` is a setting of the destroy, and `RESTRICT` is the
+  provider's word, not the server's** (`doomedWorkspace.restricted`). The
+  server's own RESTRICT is sent first: it counts every table. When it
+  refuses, the provider lists what the workspace holds (`lookInto`) and
+  refuses in one sentence that names it. What the destroys of the provider's
+  own resources leave on the server is no content: an experiment that is
+  deleted under its tombstone name and holds nothing, and a deleted webhook,
+  which no list shows and which the provider knows of only because the
+  server's refusal names its table (`client.NonEmptyTable`) while the list of
+  webhooks is empty. A workspace with nothing else is deleted with the
+  server's SET_DEFAULT (`moveLeftOvers`), which moves them to the default
+  workspace.
+- **A webhook is disabled and given a name of its own before it is deleted**
+  (`deletedWebhookName`, `deleted-<id>`). The server keeps the row of a
+  deleted webhook for good and goes on comparing its name in every move of a
+  workspace to the default one. Under the name it had, the deleted webhook of
+  one destroy would refuse the move of every later workspace with a webhook of
+  that name, the provider's own move of left-overs included, and nothing could
+  remove it. The request before the delete names the status, as every update
+  of a webhook does, and the status is `DISABLED`: a webhook on its way out is
+  called for nothing. When that request is not confirmed, the delete is not
+  sent on a guess. A destroy that fails after it says under which name the
+  webhook is now.
+- **The delete of a workspace is sent once** (`DeleteWorkspace` is not
+  `idempotent`, unlike the other deletes). Sent again after MLflow's 503,
+  which can follow a delete that was applied, it is answered as for a
+  workspace that never was there, and the destroy would end without the
+  warning about what the first delete took along. The destroy reads the
+  workspace after such an answer (`doomedWorkspace.remove`).
+- **An error that names a delete mode as the way on says that the mode is
+  read from the state** (`modeOfTheState`). With another `name` in the
+  configuration, an apply of the new mode is the replacement again, and its
+  destroy still finds the old mode. The plan of a replacement that also
+  changes the mode warns of it (`modeOfAReplacementSummary`).
+- **The look asks for every kind that the tested releases keep in a
+  workspace and have a list for**, also for those the provider does not
+  manage: prompts, evaluation datasets, the guardrails of the gateway, MCP
+  servers and skills. The server names one table in its refusal, the first
+  that has a row, and the left-overs are in two of the first four: whatever
+  is behind them is seen by the look or by nobody, and what nobody sees is
+  moved to the default workspace with the left-overs. MCP servers and skills
+  are asked for from the release that has their routes (`capability.MCPServers`,
+  `capability.Skills`); a server that does not tell its release is asked, and
+  one without the route has none. Two things stay unseen, and the warning
+  after a move says what was asked for instead of saying that there was
+  nothing else: the records of the server's jobs, which have a route under
+  `/ajax-api` alone, and whatever a release newer than the tested ones keeps.
+- **The provider never chooses the mode that deletes for good.** Of the two
+  modes that delete a workspace with something in it, SET_DEFAULT cannot lose
+  what somebody writes into the workspace between the look and the delete.
+  When the server refuses that move, which it does for a deleted webhook whose
+  name a webhook of the default workspace has, the error passes on the
+  sentence of the server, which alone names that webhook, names
+  `delete_mode = "CASCADE"`, and nothing is sent after it. A webhook that the
+  provider destroyed has a name of its own and is never that webhook; one
+  that was deleted by a release of the provider up to 0.2.0, or by anybody
+  else, is.
+- **A deleted experiment that holds data, or that somebody deleted on the
+  server under its own name, is content**, and so is everything the provider
+  cannot ask for: with a gateway that is switched off nothing is taken for
+  left-overs (`workspaceContent.unlisted`).
+- **Whatever the mode, a destroy that takes content along says what it was**,
+  in a warning, asked before the delete. A look that fails does not stop a
+  delete that the configuration asked for with `CASCADE` or `SET_DEFAULT`;
+  the warning then says that nobody knows what went. A delete that the server
+  answers as one of a workspace it does not have took nothing along, and says
+  nothing (`removal`): somebody deleted the workspace first.
+- **A name that is taken in the default workspace is named by the provider.**
+  The server refuses a SET_DEFAULT for it in other words from release to
+  release, for a gateway secret in those of its database. The provider has
+  what the workspace holds, asks for what the default one holds, and names
+  what both have (`namesTaken`).
 - Comments say why. Tests are table-driven and cover the error paths. No
   dead code and nothing left for later.
 
@@ -921,6 +1038,135 @@ The AI Gateway:
   for a holder of a role too. A user without a role in a workspace gets a 403
   for the list there on the newest release.
 
+Workspaces:
+
+- A workspace has a name, a description, a default artifact root and a trace
+  archival configuration, and neither an id nor a time of creation. Its
+  routes are under `/api/3.0/mlflow/workspaces`: a create answers 201 with
+  the workspace, a delete 204 without a body. Nothing renames one: a `PATCH`
+  ignores a name.
+- The name is 2 to 63 characters of lower-case letters of ASCII, digits and
+  inner hyphens, and none of `workspaces`, `api`, `ajax-api` and
+  `static-files`. Two hyphens in a row are a name from MLflow 3.16.0 on, seen
+  on 3.16.0 itself and not on 3.15.2, which refuses such a name in every
+  request, the read and the delete of a workspace included, with a 400.
+  `default` exists on every server: creating it and deleting it are a 400.
+- A `PATCH` changes the keys it names and keeps the rest: the description, the
+  artifact root and the trace archival configuration each stay unless the
+  request names them. One that names none is a 400. A `null` is a 400.
+- A description is stored as it is sent, white space included. An empty one
+  is stored as an empty text, by a create and by an update, and no request
+  makes it absent again. PostgreSQL stores a description of 8 million
+  characters: the column has no limit.
+- The server cuts the white space around an artifact root. An empty one, or
+  one of white space, takes the root away. A fragment is a 400, and so is a
+  root of more than 2048 characters, which is a setting of the server,
+  named in its answer, and no limit of a database. A fragment is a `#` with
+  something after it, behind a URI or a path: a `#` at the very end is
+  stored. Params, a `;` and what follows it, are a 400 in the same words for
+  a path and for a root of `http`, and are stored for one of `s3`: seen on
+  the three tested releases, which hand the root to Python's `urlparse`. On
+  3.18.1 a root of a scheme that names a host,
+  seen for `http`, `https` and `ftp`, is a 400 unless a setting of the server
+  allows the scheme; the two older tested releases have no such check, read
+  in their source. From
+  MLflow 3.17.0 on, read in the source of 3.16.1 and 3.17.0 and seen on
+  3.18.1 and not on 3.16.0, a root that is neither a URI with a scheme of more
+  than one letter nor an absolute path is a 400; before, it is stored.
+- Read in the source of 3.18.1 and not seen, because the test servers have
+  one worker each: a worker process keeps the artifact root of a workspace
+  for a minute, unless a setting of the server says another time. An update
+  and a delete correct the copy of the process that
+  served them, and the others answer from theirs until it is a minute old.
+- Creating a workspace needs an administrator on every release. From MLflow
+  3.16.0 on, seen on 3.16.0 itself and not on 3.15.2, a `PATCH` and a `DELETE`
+  do too, and a `GET` needs a role in the workspace: without one it is a 403
+  in plain text, whether the workspace exists or not. On 3.18.1 a holder of
+  the role `admin` of a workspace reads it and is refused the `PATCH` and the
+  `DELETE` like any other user. Before 3.16.0 the server checks none of the
+  three: a user without any role reads, changes and deletes every workspace.
+- The server takes a workspace for empty when none of its tables has a row
+  for it, and its delete in the mode `RESTRICT`, which is the default,
+  answers `INVALID_STATE` with the status 500 and the name of the first table
+  that has one. The tables, in that order, on the three tested releases:
+  registered models (prompts are among them), experiments, evaluation
+  datasets, webhooks, gateway secrets, endpoints, model definitions, budget
+  policies, guardrails, jobs; on 3.15.2 and 3.18.1 also MCP servers, and on
+  3.18.1 skills. The roles of a workspace are no content, and go with it in every
+  mode.
+- Each of those kinds but the jobs has a list under `/api`. The lists of the
+  guardrails (`GET gateway/guardrails/list`), of the MCP servers
+  (`GET mcp-servers`) and of the skills (`GET skills`) are paged, with
+  `max_results` and `page_token`; the last two take 1000 at most and end with
+  a token that is `null`, and the first is `{}` when there is none. MCP
+  servers have their routes from MLflow 3.15.0 on and skills from 3.18.0 on,
+  read off the routes of 3.14.0, 3.15.0, 3.17.2 and 3.18.0. An MCP server is
+  registered with a name of the form `com.example/slug`, a skill with any
+  name, and a skill is known by its organization and its name together. The
+  jobs have a search under `/ajax-api` alone, `POST jobs/search`: the test
+  server of 3.18.1 answers it, and those of 3.14.0 and 3.15.2 answer with
+  the 404 page, although their lists of routes have it.
+- `CASCADE` fails, with `INVALID_STATE` and the words of the database, for a
+  workspace with a guardrail whose scorer belongs to an experiment of the
+  same workspace: seen on 3.14.0 and 3.18.1 with SQLite. The guardrails have
+  to go first. `SET_DEFAULT` moves such a workspace.
+- Two of those tables keep what was deleted. An experiment that is deleted
+  counts until `mlflow gc` removes it. **A webhook that is deleted counts for
+  good**: the server marks the row and keeps it, no list and no read shows
+  it, and `mlflow gc` does not touch it. Everything else the provider manages
+  is deleted for good by its delete.
+- `CASCADE` deletes every row of those tables, for good: an experiment is
+  gone with its id, which SQLite then gives to the next experiment.
+  `SET_DEFAULT` moves every row to the workspace `default`, as it is: an
+  experiment keeps its id, its stage and its artifact location, which names
+  the workspace it came from; an endpoint keeps its models, and a budget
+  policy its endpoint.
+- `SET_DEFAULT` moves nothing while a row of the workspace has the name of a
+  row of the same table in the default workspace, and answers `INVALID_STATE`
+  with the names. It compares the names of webhooks, which are not unique
+  otherwise, and those of deleted webhooks on both sides: the answer then
+  names a webhook that no list shows. A budget policy has no name and is
+  always moved. On 3.14.0 and 3.15.2 the name of a gateway secret is not
+  compared in advance: the move fails on it in the database, and the answer
+  has the words of the database. Read in the source of 3.18.1 and not seen:
+  a skill whose version keeps its content in MLflow's own artifact store
+  stops the move as well.
+- The tombstone that a destroy of `mlflow_experiment` leaves has its id in
+  its name, so no name stands against its move. Moved to the default
+  workspace it is removed by `mlflow gc --experiment-ids`, on SQLite and on
+  PostgreSQL, and a workspace and an experiment of the same names can be
+  created again at once.
+- A webhook that was renamed before its delete is kept under the new name:
+  two workspaces in each of which a webhook of one name was renamed to
+  `deleted-<id>` and deleted were both moved to the default workspace, and so
+  was a third with a webhook of that name in use. Without the rename the
+  second move is refused. Seen on the three tested releases.
+- **An experiment that `SET_DEFAULT` moves is cut off from the artifacts that
+  the server serves.** It keeps its artifact location, and where the server
+  serves the artifacts itself that is `mlflow-artifacts:/workspaces/<name>/<id>`.
+  The server answers every request for such a path from the default workspace
+  with a 400, `Artifact path targets workspace '<name>' but the workspace
+  specified in the request is 'default'`: the list of the artifacts of a run
+  that was moved, and the upload for a new run of the moved experiment, whose
+  artifacts get a path under the old name too. A workspace with an artifact
+  root of its own gives its experiments a location under that root, such as
+  `s3://bucket/prefix/<id>`, which the server does not serve. Seen on the
+  three tested releases.
+- **`mlflow gc` fails from then on, for every experiment of the server**, once
+  a run of such an experiment is deleted: the command removes the deleted runs
+  of every experiment, asks the server to delete the artifacts of each, and
+  stops at the 400. It does so with `--workspace default`, with
+  `--all-workspaces` and without either. Nothing that the API has removes such
+  a run. Before the workspace is deleted, `mlflow gc --workspace <name>
+  --experiment-ids <id>` removes a deleted experiment with its runs. Seen on
+  the three tested releases.
+- Without `--workspace`, `mlflow gc` opens the database as one without
+  workspaces and refuses to start while a single experiment is in another
+  workspace than the default one (`Cannot disable workspaces because
+  experiments exist outside the default workspace`). With `--workspace
+  default` it removes what is deleted in the default workspace, whatever the
+  other workspaces hold. Seen on the three tested releases.
+
 Terraform and OpenTofu, with the objects of the gateway:
 
 - Both destroy a resource that left the configuration, or that is replaced,
@@ -941,7 +1187,10 @@ Terraform and OpenTofu, with the objects of the gateway:
 Webhooks:
 
 - A webhook has a UUID for its id. Names are not unique, the server gives no
-  way to look one up by its name, and a delete is for good. The list
+  way to look one up by its name, and a delete is for good to every route
+  about webhooks. In its database the server keeps the row, marked as
+  deleted: see "Workspaces" for what that does to the workspace of the
+  webhook. The list
   (`GET webhooks`) has the newest first, in pages of at most 1000, and is
   `{}` when there is none.
 - The name is letters of ASCII, digits, `.`, `_` and `-`, starts and ends with
@@ -1048,6 +1297,66 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
   before `t.Parallel`.
 - A webhook can be managed by an administrator only, so its tests run in the
   places of `asAdministrator`, and one test shows what any other user is told.
+- A workspace is managed by an administrator on the two servers that run with
+  workspaces (`withWorkspaces` in `workspace_acc_test.go`). What a database
+  does not decide runs on the one with SQLite alone (`onePlaceWithWorkspaces`):
+  `authws-pg` checks every password anew, and a step there costs many times
+  what it costs on `authws`. One test shows what a member of a workspace and
+  a user without a role are told, and one what a server without workspaces
+  says. Every workspace of a test has a random name (`s.workspaceName(t)`)
+  and is removed after the test with all it holds. The example of the docs
+  has the fixed names `team-a` and `research`, which no other acceptance
+  test gives a workspace.
+- No database limits what a workspace is given: PostgreSQL stores a
+  description of any length, and the server itself holds the artifact root
+  to 2048 characters, a setting of its own. `TestAccWorkspaceResource_limits`
+  shows both on `authws-pg`, where a limit of a column would show.
+- What a workspace keeps and the provider does not manage is put there by
+  the second client: an evaluation dataset on every lane, an MCP server and a
+  skill on the lanes whose release has them, decided from the declared
+  release and the capability table
+  (`TestAccWorkspaceResource_besideWhatADestroyLeft`). That test also asks the
+  server of the lane which of the two it has a route for, and fails when the
+  capability table says otherwise. A guardrail needs a
+  scorer, and no acceptance test makes one: its list is replayed by the unit
+  tests, and asked of every lane by each destroy that looks into a workspace.
+- A destroy of a workspace can move a deleted experiment to the default
+  workspace. Nothing but `mlflow gc` removes it from there, so the one test
+  that has experiments moved (`TestAccDocs_workspaces`) removes them with
+  `s.removeForGood` and is a test function that runs beside no other; every
+  other test of a workspace with an experiment in it gives the workspace
+  `delete_mode = "CASCADE"`, or keeps the experiment out. A deleted webhook
+  that a destroy moved there stays: no command removes one. It has the name
+  that the destroy gave it, `deleted-<id>`, or the random name of a test that
+  deleted it through the second client, and no list shows it.
+- **No test has an experiment with a run moved to the default workspace.**
+  The test servers serve their artifacts themselves, so the server refuses
+  the artifacts of such a run from then on, and once the run is deleted
+  `mlflow gc` fails for every experiment of that server: for
+  `TestAccExperimentResource_removedForGood`, for `TestAccDocs_workspaces`
+  and for every run of the suite after it, until the servers are started
+  anew. Nothing removes such a run, so no test can show what follows and
+  leave the server as it was: "What MLflow does" has what was seen by hand.
+  A test of `SET_DEFAULT` moves what can be deleted where it went, and
+  `acctest.RemoveForGood` names this cause when it meets it.
+- `hack/server.sh gc` tells `mlflow gc` the workspace on a server with
+  workspaces, the default one: without the option the command refuses to
+  start while an experiment is in another workspace, which a test that was
+  cut short leaves behind.
+- A workspace of a test is removed with `acctest.RemoveWorkspace`, which
+  reads the workspace when the answer to the delete leaves open whether it
+  was applied: the client sends that delete once.
+- No lane has a server with workspaces and without the auth app, which
+  `mlflow server --enable-workspaces` alone gives: a fifth server would cost
+  its memory and its time on every lane. There nobody is an administrator,
+  and the row `capability.WorkspaceWrites` asks for none. The unit tests of
+  the plan and of the destroy of a workspace have such a server
+  (`TestWorkspacePlan`, `TestWorkspaceDelete`), and the create and the
+  update run against one without the app as well.
+- An error about a name that is taken is matched with
+  `acctest.ErrorPatternWithoutDatabase` where the provider says in its own
+  words who holds the name: the whole output of the step has to be free of
+  the statement of a database and of the words in front of it.
 - A user who is not an administrator on the server with workspaces is a
   place of its own (`asMember` in `places_test.go`, with
   `target.Member(t, workspace)`): the server refuses such a user to read
@@ -1351,7 +1660,14 @@ middle of an operation, an id that was given away.
    The unit tests of the client then say which of its calls the release has
    no route for. The daily run of `make upstream-routes` has said the same
    since the day the release came out.
-6. `make docs`, and the steps of "After a change".
+6. Read which tables the release counts when it deletes a workspace:
+   `_WORKSPACE_ROOT_MODELS` in `mlflow/store/workspace/sqlalchemy_store.py`
+   of its image. A table that is new there is a kind of object that a destroy
+   of `mlflow_workspace` does not ask for yet: beside what destroys left it
+   would be moved to the default workspace without a word. Give it a list in
+   the client, a row of the capability table and its place in `lookInto`. No
+   test finds this.
+7. `make docs`, and the steps of "After a change".
 
 Dropping the oldest release is the same in reverse: the first entry of
 `tested` is the oldest release the provider accepts.

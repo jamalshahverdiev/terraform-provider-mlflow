@@ -1,0 +1,23 @@
+{
+  "experiments": [
+    {
+      "experiment_id": "3",
+      "name": "probe-third",
+      "artifact_location": "mlflow-artifacts:/workspaces/probe-ws/3",
+      "lifecycle_stage": "deleted",
+      "last_update_time": 1798097349376,
+      "creation_time": 1798097349355,
+      "workspace": "probe-ws"
+    },
+    {
+      "experiment_id": "2",
+      "name": "probe-gone-deleted-2",
+      "artifact_location": "mlflow-artifacts:/workspaces/probe-ws/2",
+      "lifecycle_stage": "deleted",
+      "last_update_time": 1798097349339,
+      "creation_time": 1798097349305,
+      "workspace": "probe-ws"
+    }
+  ],
+  "next_page_token": "eyJvZmZzZXQiOiAyfQ=="
+}

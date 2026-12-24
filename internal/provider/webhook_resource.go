@@ -512,7 +512,27 @@ func (r *webhookResource) Delete(ctx context.Context, req resource.DeleteRequest
 	}
 	scoped := inWorkspace(mlflow, info, state.Workspace)
 	id := state.ID.ValueString()
-	err := scoped.DeleteWebhook(ctx, id)
+	const summary = "Cannot delete the webhook"
+	// The name goes first: see deletedWebhookName. Disabled, the webhook is
+	// called for nothing between the two requests, nor after a delete that
+	// fails.
+	tombstone := deletedWebhookName(id)
+	err := scoped.UpdateWebhook(ctx, id, client.WebhookChange{Name: &tombstone, Status: client.WebhookDisabled})
+	switch {
+	case client.IsNotFound(err):
+		return
+	case err != nil:
+		detail := sentence(webhookFailure(err, workspaceOfState, nil)) + "\n\nThat was the request before the delete, " +
+			"which disables the webhook and gives it a name of its own: the server keeps a webhook that is deleted, " +
+			"and goes on comparing its name. The webhook was not deleted."
+		if client.IsAmbiguousWrite(err) {
+			detail += fmt.Sprintf(" If the server applied the request all the same, the webhook is disabled now and "+
+				"has the name %q: %s", tombstone, afterAnUnfinishedDestroy)
+		}
+		resp.Diagnostics.AddError(summary, detail)
+		return
+	}
+	err = scoped.DeleteWebhook(ctx, id)
 	if err == nil || client.IsNotFound(err) {
 		return
 	}
@@ -531,7 +551,26 @@ func (r *webhookResource) Delete(ctx context.Context, req resource.DeleteRequest
 			detail = sentence(detail) + "\n\nThe webhook is still there."
 		}
 	}
-	resp.Diagnostics.AddError("Cannot delete the webhook", detail)
+	resp.Diagnostics.AddError(summary, fmt.Sprintf("%s\n\nBefore the delete the provider disabled the webhook and gave "+
+		"it the name %q. If the webhook is still there: %s", sentence(detail), tombstone, afterAnUnfinishedDestroy))
+}
+
+// afterAnUnfinishedDestroy says what follows for a webhook that a destroy
+// renamed and did not delete.
+const afterAnUnfinishedDestroy = "the next destroy deletes it, and an apply gives it its settings back."
+
+// deletedWebhookName is the name a webhook is given before it is deleted.
+//
+// The server deletes a webhook by marking it. It keeps the row for good,
+// shows it in no list, and goes on comparing its name: when a workspace is
+// deleted with SET_DEFAULT, nothing is moved while a webhook of it has the
+// name of a webhook of the default workspace, the deleted ones on both
+// sides included. Under the name it had, a deleted webhook would stand in
+// the way of every such move of a webhook of that name, for good, and
+// nobody could remove it. A name made of the id is in nobody's way, and is
+// a name as the server wants one: 44 characters of the 63 it takes.
+func deletedWebhookName(id string) string {
+	return "deleted-" + id
 }
 
 // ImportState takes the id of a webhook, or "<workspace>/<id>" on a server

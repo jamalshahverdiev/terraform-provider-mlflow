@@ -80,24 +80,29 @@ func (a registeredModelAnswer) model(r request) (RegisteredModel, error) {
 	if a.Model == nil || a.Model.Name == "" {
 		return RegisteredModel{}, unexpected(r, errors.New(`the answer has no "registered_model" with a name`))
 	}
+	return a.Model.model(), nil
+}
+
+// model is the registered model of the wire as the callers get it.
+func (m registeredModelJSON) model() RegisteredModel {
 	found := RegisteredModel{
-		Name:                 a.Model.Name,
-		Description:          a.Model.Description,
-		CreationTimestamp:    int64(a.Model.CreationTimestamp),
-		LastUpdatedTimestamp: int64(a.Model.LastUpdatedTimestamp),
-		Tags:                 make(map[string]string, len(a.Model.Tags)),
-		Aliases:              make(map[string]int64, len(a.Model.Aliases)),
+		Name:                 m.Name,
+		Description:          m.Description,
+		CreationTimestamp:    int64(m.CreationTimestamp),
+		LastUpdatedTimestamp: int64(m.LastUpdatedTimestamp),
+		Tags:                 make(map[string]string, len(m.Tags)),
+		Aliases:              make(map[string]int64, len(m.Aliases)),
 	}
-	for _, tag := range a.Model.Tags {
+	for _, tag := range m.Tags {
 		found.Tags[tag.Key] = tag.Value
 	}
-	for _, alias := range a.Model.Aliases {
+	for _, alias := range m.Aliases {
 		found.Aliases[alias.Alias] = int64(alias.Version)
 	}
-	for _, latest := range a.Model.LatestVersions {
+	for _, latest := range m.LatestVersions {
 		found.LatestVersion = max(found.LatestVersion, int64(latest.Version))
 	}
-	return found, nil
+	return found
 }
 
 // The fields of the registry's requests that more than one call names.
@@ -307,4 +312,36 @@ func (c *Client) DeleteModelVersion(ctx context.Context, name string, version in
 		body:       map[string]string{fieldName: name, fieldVersion: strconv.FormatInt(version, 10)},
 		idempotent: true,
 	}, nil)
+}
+
+// promptsOnly is the filter of a search for the prompts of the registry,
+// as MLflow's own client writes it.
+const promptsOnly = "tags.`" + PromptTag + "` = 'true'"
+
+// SearchRegisteredModels returns every registered model of the client's
+// workspace, or with prompts every prompt. The server keeps both in the
+// same place, and a search without the filter leaves out what carries the
+// tag of a prompt with the value "true", so the whole of what a workspace
+// holds there takes the two searches.
+func (c *Client) SearchRegisteredModels(ctx context.Context, prompts bool) ([]RegisteredModel, error) {
+	return collect(ctx, func(ctx context.Context, pageToken string) ([]RegisteredModel, string, error) {
+		query := url.Values{fieldMaxResults: {strconv.Itoa(searchPageSize)}}
+		if prompts {
+			query.Set("filter", promptsOnly)
+		}
+		if pageToken != "" {
+			query.Set(fieldPageToken, pageToken)
+		}
+		// Without a model the answer is an empty object.
+		var page struct {
+			Models        []registeredModelJSON `json:"registered_models"`
+			NextPageToken string                `json:"next_page_token"`
+		}
+		err := c.call(ctx, request{method: http.MethodGet, path: api2 + "/registered-models/search", query: query}, &page)
+		found := make([]RegisteredModel, len(page.Models))
+		for i, model := range page.Models {
+			found[i] = model.model()
+		}
+		return found, page.NextPageToken, err
+	})
 }

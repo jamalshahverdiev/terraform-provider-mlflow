@@ -136,7 +136,12 @@ func (s *scripted) next(r *http.Request, body string) answer {
 		return ok("3.18.1")
 	case "GET /api/3.0/mlflow/server-info":
 		if s.gatewayOff {
-			return ok(recorded(s.t, "server-info-gateway-off.json"))
+			// As a real server answered, which ran without workspaces.
+			off := recorded(s.t, "server-info-gateway-off.json")
+			if s.workspaces {
+				off = strings.Replace(off, `"workspaces_enabled":false`, `"workspaces_enabled":true`, 1)
+			}
+			return ok(off)
 		}
 		storeType := s.storeType
 		if storeType == "" {

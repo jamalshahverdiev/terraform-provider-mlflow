@@ -618,6 +618,20 @@ func destroyed(state experimentModel, onServer client.Experiment, err error) boo
 func (r *experimentResource) holds(
 	ctx context.Context, scoped *client.Client, id string, diags *diag.Diagnostics,
 ) string {
+	held, asked, err := experimentHolds(ctx, scoped, id)
+	if err != nil {
+		diags.AddError(fmt.Sprintf("Cannot tell whether the experiment holds %ss", asked),
+			experimentKind.explain(err, workspaceOfState))
+		return ""
+	}
+	return held
+}
+
+// experimentHolds asks the server what an experiment holds of the three
+// things that count as its data, and returns the first it finds: "run",
+// "trace", "logged model", or nothing. A deleted experiment answers as an
+// active one does. When a question fails, asked is what it was about.
+func experimentHolds(ctx context.Context, scoped *client.Client, id string) (held, asked string, err error) {
 	questions := []struct {
 		kind string
 		ask  func(ctx context.Context, experimentID string) (bool, error)
@@ -629,15 +643,13 @@ func (r *experimentResource) holds(
 	for _, question := range questions {
 		found, err := question.ask(ctx, id)
 		if err != nil {
-			diags.AddError(fmt.Sprintf("Cannot tell whether the experiment holds %ss", question.kind),
-				experimentKind.explain(err, workspaceOfState))
-			return ""
+			return "", question.kind, err
 		}
 		if found {
-			return question.kind
+			return question.kind, question.kind, nil
 		}
 	}
-	return ""
+	return "", "", nil
 }
 
 // ImportState takes the id of an experiment, or "<workspace>/<id>" on a

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -623,4 +624,99 @@ func (v choiceName) ValidateString(ctx context.Context, req validator.StringRequ
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid value",
 			fmt.Sprintf("The value %q %s.", req.ConfigValue.ValueString(), v.Description(ctx)))
 	}
+}
+
+// The rules of the name of a workspace, as the newest tested release has
+// them. The two older ones also refuse two hyphens in a row, which the
+// plan says from the capability table: see refusedWorkspaceName.
+const (
+	minWorkspaceNameLength = 2
+	maxWorkspaceNameLength = 63
+)
+
+var workspaceNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+
+// reservedWorkspaceNames are the names the server keeps for the first part
+// of its own paths.
+var reservedWorkspaceNames = []string{"workspaces", "api", "ajax-api", "static-files"}
+
+// workspaceName accepts what MLflow accepts as the name of a workspace.
+// The name of the default workspace is among it: nothing creates that
+// workspace, and a resource that imported it names it.
+type workspaceName struct{}
+
+func (workspaceName) Description(context.Context) string {
+	return fmt.Sprintf("must have %d to %d characters, only the letters a to z in lower case, digits and dashes (-), "+
+		"must start and end with a letter or a digit, and must not be one of the names the server keeps for itself: %s",
+		minWorkspaceNameLength, maxWorkspaceNameLength, strings.Join(reservedWorkspaceNames, ", "))
+}
+
+func (v workspaceName) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v workspaceName) ValidateString(
+	ctx context.Context, req validator.StringRequest, resp *validator.StringResponse,
+) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	if name := req.ConfigValue.ValueString(); !validWorkspaceName(name) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid workspace name",
+			fmt.Sprintf("The name %q %s.", name, v.Description(ctx)))
+	}
+}
+
+func validWorkspaceName(name string) bool {
+	return len(name) >= minWorkspaceNameLength && len(name) <= maxWorkspaceNameLength &&
+		workspaceNamePattern.MatchString(name) && !slices.Contains(reservedWorkspaceNames, name)
+}
+
+// artifactRoot accepts what the newest tested release takes as the default
+// artifact root of a workspace and stores as it is sent: a URI with a
+// scheme, or an absolute path, without white space around it and without a
+// fragment. The server cuts such white space, so the state could never
+// agree with the configuration, and every tested release refuses a
+// fragment. A path that is not absolute is stored by the older tested
+// releases, and the clients of the server then write their artifacts
+// relative to their own working directory.
+//
+// What a setting of the server decides is left to the server, whose
+// sentence is passed on: the length of the root, and the schemes it takes.
+type artifactRoot struct{}
+
+func (artifactRoot) Description(context.Context) string {
+	return "must be a URI with a scheme, such as s3://bucket/prefix, or an absolute path, without white space " +
+		"before or after it and without a fragment, which is a # with something after it"
+}
+
+func (v artifactRoot) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v artifactRoot) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	if root := req.ConfigValue.ValueString(); !validArtifactRoot(root) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid artifact root",
+			fmt.Sprintf("The value %q %s. Leave the attribute out for a workspace that uses the artifact root of the "+
+				"server.", root, v.Description(ctx)))
+	}
+}
+
+// validArtifactRoot reports whether the newest tested release stores a
+// root as it is given. A scheme of one letter is none to MLflow: it reads
+// "C:team-a" as a path.
+func validArtifactRoot(root string) bool {
+	if root == "" || strings.TrimFunc(root, pythonSpace) != root {
+		return false
+	}
+	// A # at the very end is no fragment to MLflow, which stores the root
+	// with it.
+	if _, fragment, found := strings.Cut(root, "#"); found && fragment != "" {
+		return false
+	}
+	scheme := uriScheme.FindStringSubmatch(root)
+	return (scheme != nil && len(scheme[1]) > 1) || strings.HasPrefix(root, "/")
 }

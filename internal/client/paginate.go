@@ -3,6 +3,8 @@ package client
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"strconv"
 )
 
 // collect reads every page of a list. fetch gets the token of the page to
@@ -30,4 +32,14 @@ func collect[T any](
 		seen[next] = true
 		token = next
 	}
+}
+
+// pageOf is the query of a list that is read in pages of the size every
+// paged list of the tested releases takes.
+func pageOf(pageToken string) url.Values {
+	query := url.Values{fieldMaxResults: {strconv.Itoa(searchPageSize)}}
+	if pageToken != "" {
+		query.Set(fieldPageToken, pageToken)
+	}
+	return query
 }

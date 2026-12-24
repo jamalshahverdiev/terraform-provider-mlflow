@@ -128,7 +128,7 @@ func everyCall(t *testing.T) []apiCall {
 	return slices.Concat(
 		experimentCalls(t), runCalls(t), registryCalls(t), webhookCalls(t),
 		gatewayCalls(t), endpointCalls(t), budgetPolicyCalls(t),
-		workspaceCalls(t), roleCalls(t), userCalls(t), callsWithTestsOfTheirOwn(),
+		workspaceCalls(t), datasetCalls(t), keptCalls(t), roleCalls(t), userCalls(t), callsWithTestsOfTheirOwn(),
 	)
 }
 
@@ -800,6 +800,12 @@ var areas = []area{
 	// The call of a model through an endpoint, which is not under /api.
 	{"/gateway/", capability.Gateway},
 	{api3 + "/workspaces", capability.Workspaces},
+	// What a workspace holds besides what the provider manages, asked for
+	// before a workspace is deleted, and so of a server that has them.
+	{api3 + "/datasets/", capability.Workspaces},
+	{api3 + "/gateway/guardrails/", capability.Gateway},
+	{mcpServersPath, capability.MCPServers},
+	{skillsPath, capability.Skills},
 	{api2 + "/users/", capability.Auth},
 	{api3 + "/roles/", capability.Auth},
 }
