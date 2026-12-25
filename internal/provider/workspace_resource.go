@@ -522,6 +522,11 @@ func (r *workspaceResource) Delete(ctx context.Context, req resource.DeleteReque
 	default:
 		resp.Diagnostics.Append(doomed.restricted(ctx)...)
 	}
+	if !resp.Diagnostics.HasError() {
+		// A destroy ends with the workspace gone or with an error. The roles
+		// of the workspace went with it, in every mode: see deletedRole.
+		r.data.workspaceDeleted(name)
+	}
 }
 
 // doomedWorkspace is a workspace that a destroy is about to delete.

@@ -36,42 +36,55 @@ func importedBy(address string, build func(attributes map[string]string) string)
 // Create, an empty plan after apply and after a refresh, import, update in
 // place of what can change, a replacement of a permission by another
 // pattern, destroy, and create again under the same name: the life of a
-// role and of three permissions of it that nothing interferes with. One of
-// them is for the workspace of the role, one for every object of a type and
-// one for a single object.
+// role and of four permissions of it that nothing interferes with. One of
+// them is for the workspace of the role, two are for every object of a type
+// and one is for a single object.
 //
 // The rename of the role is an update in place, and what shows it is that
 // the role and the permissions that did not change keep their ids.
+//
+// One of the permissions moves to a second role in the same step, and lets
+// something else there. That is an update in place as well: the permission
+// is added to the new role before it is removed from the old one, which is
+// read off the requests of the provider, and the server is asked for the
+// permissions of both roles.
 func TestAccRoleResources_basic(t *testing.T) {
 	t.Parallel()
-	inPlaces(t, withRoles(), func(t *testing.T, s site) {
-		name, renamed, model := s.roleName(t), s.roleName(t), acctest.RandomName("model")
+	inPlaces(t, withRoles(), func(t *testing.T, direct site) {
+		s, sent := direct.through(t)
+		name, renamed, other, model := s.roleName(t), s.roleName(t), s.roleName(t), acctest.RandomName("model")
 		const (
 			experiments = "mlflow_role_permission.experiments"
 			models      = "mlflow_role_permission.model"
 			workspace   = "mlflow_role_permission.workspace"
+			prompts     = "mlflow_role_permission.prompts"
+			otherRole   = "mlflow_role.other"
 			description = "Reads the experiments of the team."
 		)
-		configuration := func(role []string, experimentsMay, modelPattern string) string {
-			return s.provider + block(roleType, "this", role...) +
+		configuration := func(role []string, experimentsMay, modelPattern, promptsOf, promptsMay string) string {
+			return s.provider + block(roleType, "this", role...) + block(roleType, "other", s.lines(other)...) +
 				permissionBlock("experiments", "experiment", quote("*"), experimentsMay) +
 				permissionBlock("model", "registered_model", quote(modelPattern), "EDIT") +
-				permissionBlock("workspace", "workspace", quote("*"), "USE")
+				permissionBlock("workspace", "workspace", quote("*"), "USE") +
+				block(rolePermissionType, "prompts", "role_id = "+promptsOf+".id", `resource_type = "prompt"`,
+					`resource_pattern = "*"`, fmt.Sprintf("permission = %q", promptsMay))
 		}
-		first := configuration(s.lines(name, fmt.Sprintf("description = %q", description)), "READ", model)
+		first := configuration(s.lines(name, fmt.Sprintf("description = %q", description)), "READ", model, roleAddress, "READ")
 		// Another name and no description for the role, another permission
-		// for the experiments, and another model.
-		changed := configuration(s.lines(renamed), "EDIT", model+"-2")
+		// for the experiments, another model, and the permission for the
+		// prompts in the other role, where it lets something else.
+		changed := configuration(s.lines(renamed), "EDIT", model+"-2", otherRole, "EDIT")
 		id := tfjsonpath.New("id")
 		sameRole := statecheck.CompareValue(compare.ValuesSame())
 		sameExperiments := statecheck.CompareValue(compare.ValuesSame())
 		sameWorkspace := statecheck.CompareValue(compare.ValuesSame())
-		held := func(roleWanted heldRole, experimentsMay, modelPattern string) []statecheck.StateCheck {
+		held := func(roleWanted heldRole, experimentsMay, modelPattern, promptsMay string) []statecheck.StateCheck {
 			return []statecheck.StateCheck{
 				s.roleIs(roleAddress, roleWanted),
 				s.permissionIs(experiments, heldPermission{"experiment", "*", experimentsMay}),
 				s.permissionIs(models, heldPermission{"registered_model", modelPattern, "EDIT"}),
 				s.permissionIs(workspace, heldPermission{"workspace", "*", "USE"}),
+				s.permissionIs(prompts, heldPermission{"prompt", "*", promptsMay}),
 			}
 		}
 		// Each call adds one look at the ids to the three comparisons.
@@ -81,10 +94,17 @@ func TestAccRoleResources_basic(t *testing.T) {
 				sameWorkspace.AddStateValue(workspace, id),
 			}
 		}
+		// What the step that moves the permission starts from: how many
+		// requests the provider had sent, and the permission as its role had
+		// it.
+		var (
+			before int
+			moving client.RolePermission
+		)
 
 		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: acctest.ProviderFactories(),
-			CheckDestroy:             s.rolesGone(&name, &renamed),
+			CheckDestroy:             s.rolesGone(&name, &renamed, &other),
 			Steps: []resource.TestStep{
 				{
 					Config: first,
@@ -92,7 +112,8 @@ func TestAccRoleResources_basic(t *testing.T) {
 						plancheck.ExpectResourceAction(roleAddress, plancheck.ResourceActionCreate),
 						plancheck.ExpectResourceAction(experiments, plancheck.ResourceActionCreate),
 					}),
-					ConfigStateChecks: append(held(heldRole{name: name, description: description}, "READ", model), sameObjects()...),
+					ConfigStateChecks: append(held(heldRole{name: name, description: description}, "READ", model, "READ"),
+						sameObjects()...),
 				},
 				{
 					RefreshState: true,
@@ -133,35 +154,48 @@ func TestAccRoleResources_basic(t *testing.T) {
 					}),
 				},
 				{
+					PreConfig: func() {
+						before = len(sent())
+						moving = permissionFor(t, s.theRole(t, name), "prompt")
+					},
 					Config: changed,
 					ConfigPlanChecks: preApply([]plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(roleAddress, plancheck.ResourceActionUpdate),
 						plancheck.ExpectResourceAction(experiments, plancheck.ResourceActionUpdate),
 						plancheck.ExpectResourceAction(models, plancheck.ResourceActionDestroyBeforeCreate),
 						plancheck.ExpectResourceAction(workspace, plancheck.ResourceActionNoop),
+						plancheck.ExpectResourceAction(prompts, plancheck.ResourceActionUpdate),
 					}),
-					ConfigStateChecks: append(held(heldRole{name: renamed}, "EDIT", model+"-2"), sameObjects()...),
-					// The model that the permission named before is named by
-					// none now.
+					ConfigStateChecks: append(held(heldRole{name: renamed}, "EDIT", model+"-2", "EDIT"), sameObjects()...),
 					Check: func(*terraform.State) error {
-						for _, permission := range s.theRole(t, renamed).Permissions {
-							if permission.ResourcePattern == model {
-								return fmt.Errorf("the role still has the permission %+v, which was replaced", permission)
+						from, to := s.theRole(t, renamed), s.theRole(t, other)
+						// The model that the permission named before is named by
+						// none now, and the role that had the permission for the
+						// prompts has none.
+						for _, permission := range from.Permissions {
+							if permission.ResourcePattern == model || permission.ResourceType == "prompt" {
+								return fmt.Errorf("the role still has the permission %+v, which was replaced or moved", permission)
 							}
 						}
-						return nil
+						// The other role has that one, and nothing else.
+						if len(to.Permissions) != 1 || to.Permissions[0].ID == moving.ID ||
+							permissionText(to.Permissions[0].Permission, to.Permissions[0].ResourceType, to.Permissions[0].ResourcePattern) != "EDIT on prompt *" {
+							return fmt.Errorf("the role the permission moved to has %+v, want EDIT on every prompt alone, under "+
+								"another id than %d", to.Permissions, int64(moving.ID))
+						}
+						return addedBeforeRemoved(sent()[before:], to.ID, moving)
 					},
 				},
 				{
 					Config:  changed,
 					Destroy: true,
-					Check:   s.rolesGone(&name, &renamed),
+					Check:   s.rolesGone(&name, &renamed, &other),
 				},
 				{
 					// The name is free again.
 					Config:            changed,
 					ConfigPlanChecks:  preApply(plans(roleAddress, plancheck.ResourceActionCreate)),
-					ConfigStateChecks: held(heldRole{name: renamed}, "EDIT", model+"-2"),
+					ConfigStateChecks: held(heldRole{name: renamed}, "EDIT", model+"-2", "EDIT"),
 				},
 			},
 		})
@@ -169,40 +203,84 @@ func TestAccRoleResources_basic(t *testing.T) {
 }
 
 // Nothing moves a role to another workspace, so another workspace replaces
-// it, and with it the permission that takes its role_id from it. The role
-// of the first workspace is gone afterwards.
+// it. The permission and the assignment that take their role_id from it are
+// not replaced with it: the id of the new role is not known to the plan,
+// which is an update in place for both. Both CLIs destroy the old role
+// before they create the new one, and the server deletes a role with its
+// permissions and its assignments. So each update finds nothing to take
+// away: the provider adds the permission to the new role and gives that
+// role to the user, and sends no request that removes or takes away, which
+// is read off its requests. The role of the first workspace is gone
+// afterwards.
+//
+// The same holds for a role that the server makes with a workspace, when
+// the workspace is replaced: another name for a workspace of the
+// configuration deletes the workspace with its roles, and the role that a
+// data source looks up in the new one is given to the user by an update of
+// the assignment.
+//
+// On SQLite each new role has the id of the one before it unless a test
+// beside this one created a role in between, and both CLIs then see a
+// role_id that did not change. The test holds either way: what it asks is
+// what the server has after one apply.
 func TestAccRoleResources_replace(t *testing.T) {
 	t.Parallel()
-	inPlaces(t, onePlaceWithRoles(), func(t *testing.T, s site) {
+	inPlaces(t, onePlaceWithRoles(), func(t *testing.T, direct site) {
+		s, sent := direct.through(t)
 		name, other := s.roleName(t), s.target.Workspace(t)
-		moved := s
-		moved.workspace = other
-		configuration := func(workspace string) string {
+		made, renamed := s.workspaceName(t), s.workspaceName(t)
+		username, _ := s.madeUser(t)
+		moved, managed := s, s
+		moved.workspace, managed.workspace = other, renamed
+		const managing = "mlflow_role_assignment.manager"
+		configuration := func(workspace, ofTheServer string) string {
 			return s.provider + block(roleType, "this", fmt.Sprintf("name = %q", name), fmt.Sprintf("workspace = %q", workspace)) +
-				permissionBlock("this", "experiment", quote("*"), "READ")
+				permissionBlock("this", "experiment", quote("*"), "READ") + assignmentBlock(username, roleAddress+".id") +
+				workspaceBlock("made", ofTheServer) +
+				fmt.Sprintf("data %q \"manager\" {\n  name = %q\n  workspace = mlflow_workspace.made.name\n}\n", roleType, client.ManagerRole) +
+				block(roleAssignmentType, "manager", fmt.Sprintf("username = %q", username), "role_id = data.mlflow_role.manager.id")
 		}
 		everyExperiment := heldPermission{"experiment", "*", "READ"}
+		var before int
 
 		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: acctest.ProviderFactories(),
-			CheckDestroy:             all(s.rolesGone(&name), moved.rolesGone(&name)),
+			CheckDestroy:             all(s.rolesGone(&name), moved.rolesGone(&name), s.holdsNothing(username)),
 			Steps: []resource.TestStep{
 				{
-					Config: configuration(s.workspace),
+					Config: configuration(s.workspace, made),
 					ConfigStateChecks: []statecheck.StateCheck{
 						s.roleIs(roleAddress, heldRole{name: name}), s.permissionIs(rolePermissionAddress, everyExperiment),
+						s.assignmentIs(roleAssignmentAddress, username),
 					},
 				},
 				{
-					Config: configuration(other),
+					PreConfig: func() { before = len(sent()) },
+					Config:    configuration(other, renamed),
 					ConfigPlanChecks: preApply([]plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(roleAddress, plancheck.ResourceActionDestroyBeforeCreate),
-						plancheck.ExpectResourceAction(rolePermissionAddress, plancheck.ResourceActionDestroyBeforeCreate),
+						plancheck.ExpectResourceAction(rolePermissionAddress, plancheck.ResourceActionUpdate),
+						plancheck.ExpectResourceAction(roleAssignmentAddress, plancheck.ResourceActionUpdate),
+						plancheck.ExpectResourceAction("mlflow_workspace.made", plancheck.ResourceActionDestroyBeforeCreate),
+						plancheck.ExpectResourceAction(managing, plancheck.ResourceActionUpdate),
+						plancheck.ExpectUnknownValue(rolePermissionAddress, tfjsonpath.New("role_id")),
+						plancheck.ExpectUnknownValue(roleAssignmentAddress, tfjsonpath.New("role_id")),
+						plancheck.ExpectUnknownValue(managing, tfjsonpath.New("role_id")),
 					}),
 					ConfigStateChecks: []statecheck.StateCheck{
 						moved.roleIs(roleAddress, heldRole{name: name}), moved.permissionIs(rolePermissionAddress, everyExperiment),
+						moved.assignmentIs(roleAssignmentAddress, username), managed.assignmentIs(managing, username),
 					},
-					Check: s.rolesGone(&name),
+					Check: all(s.rolesGone(&name), func(*terraform.State) error {
+						requests := sent()[before:]
+						for route, want := range map[string]int{"permissions/add": 1, "assign": 2, "permissions/remove": 0, "unassign": 0} {
+							if got := sentToRoles(requests, route); len(got) != want {
+								return fmt.Errorf("the provider sent %d requests to roles/%s for the roles that were replaced, want %d: %q",
+									len(got), route, want, got)
+							}
+						}
+						return nil
+					}),
 				},
 			},
 		})
@@ -230,16 +308,6 @@ func TestAccRoleResources_drift(t *testing.T) {
 			s.permissionIs(experiments, heldPermission{"experiment", "*", "READ"}),
 			s.permissionIs(models, heldPermission{"registered_model", "*", "READ"}),
 		}
-		// permissionFor is the permission the role has for a type.
-		permissionFor := func(role client.Role, resourceType string) client.RolePermission {
-			index := slices.IndexFunc(role.Permissions, func(permission client.RolePermission) bool {
-				return permission.ResourceType == resourceType
-			})
-			if index < 0 {
-				t.Fatalf("the role %q has no permission for the type %s: %+v", role.Name, resourceType, role.Permissions)
-			}
-			return role.Permissions[index]
-		}
 		sameRole := statecheck.CompareValue(compare.ValuesSame())
 		id := tfjsonpath.New("id")
 
@@ -255,7 +323,7 @@ func TestAccRoleResources_drift(t *testing.T) {
 						do(t, "rename the role and describe it anew",
 							s.admin.UpdateRole(t.Context(), role.ID, client.RoleChange{Name: &elsewhere, Description: &other}))
 						do(t, "let the role manage every experiment",
-							s.admin.SetRolePermission(t.Context(), int64(permissionFor(role, "experiment").ID), "MANAGE"))
+							s.admin.SetRolePermission(t.Context(), int64(permissionFor(t, role, "experiment").ID), "MANAGE"))
 					},
 					Config: config,
 					ConfigPlanChecks: preApply([]plancheck.PlanCheck{
@@ -269,7 +337,7 @@ func TestAccRoleResources_drift(t *testing.T) {
 					PreConfig: func() {
 						role := s.theRole(t, name)
 						do(t, "take the permission for the registered models away",
-							s.admin.RemoveRolePermission(t.Context(), int64(permissionFor(role, "registered_model").ID)))
+							s.admin.RemoveRolePermission(t.Context(), int64(permissionFor(t, role, "registered_model").ID)))
 					},
 					Config: config,
 					ConfigPlanChecks: preApply([]plancheck.PlanCheck{

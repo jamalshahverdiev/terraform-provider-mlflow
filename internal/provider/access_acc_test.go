@@ -2,6 +2,7 @@ package provider_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -280,6 +281,72 @@ func (s site) holdsNothing(usernames ...string) func(*terraform.State) error {
 						username, role.Name, role.Workspace, role.Permissions)
 				}
 			}
+		}
+		return nil
+	}
+}
+
+// holdsOnly is the check after a move of an assignment, which asks the
+// server both ways: the roles of the user have the role it was given and
+// not the role that was taken from it, and the holders of the first have
+// the user and those of the second do not.
+func (s site) holdsOnly(username string, given, taken client.Role) func(*terraform.State) error {
+	return func(*terraform.State) error {
+		ctx := context.Background()
+		user, err := s.admin.GetUser(ctx, username)
+		if err != nil {
+			return fmt.Errorf("the user %q: %w", username, err)
+		}
+		roles, err := s.admin.ListUserRoles(ctx, username)
+		if err != nil {
+			return fmt.Errorf("the roles of the user %q: %w", username, err)
+		}
+		for _, role := range []client.Role{given, taken} {
+			wanted := role.ID == given.ID
+			if listed := slices.ContainsFunc(roles, func(held client.Role) bool { return held.ID == role.ID }); listed != wanted {
+				return fmt.Errorf("the roles of the user %q have the role %q (%d): %t, want %t; it holds %+v",
+					username, role.Name, role.ID, listed, wanted, roles)
+			}
+			holders, err := s.admin.ListRoleAssignments(ctx, role.ID)
+			if err != nil {
+				return fmt.Errorf("the holders of the role %q: %w", role.Name, err)
+			}
+			holds := slices.ContainsFunc(holders, func(holder client.RoleAssignment) bool { return holder.UserID == user.ID })
+			if holds != wanted {
+				return fmt.Errorf("the holders of the role %q (%d) have the user %q (%d): %t, want %t; they are %+v",
+					role.Name, role.ID, username, int64(user.ID), holds, wanted, holders)
+			}
+		}
+		return nil
+	}
+}
+
+// givenBeforeTaken reads off the requests of the provider that a move gave
+// the user the new role before it took the old one away, with one request
+// each: a user who never holds less in between than before or after.
+func givenBeforeTaken(requests []acctest.Request, username string, given, taken int64) func(*terraform.State) error {
+	return func(*terraform.State) error {
+		var order []string
+		for _, request := range requests {
+			_, route, isRole := strings.Cut(request.Path, "/api/3.0/mlflow/roles/")
+			if !isRole || route != "assign" && route != "unassign" {
+				continue
+			}
+			var body struct {
+				Username string `json:"username"`
+				RoleID   int64  `json:"role_id"`
+			}
+			if err := json.Unmarshal([]byte(request.Body), &body); err != nil {
+				return fmt.Errorf("the body %q of a request to %s: %w", request.Body, request.Path, err)
+			}
+			order = append(order, fmt.Sprintf("%s %s the role %d for %s", request.Method, route, body.RoleID, body.Username))
+		}
+		want := []string{
+			fmt.Sprintf("POST assign the role %d for %s", given, username),
+			fmt.Sprintf("DELETE unassign the role %d for %s", taken, username),
+		}
+		if !slices.Equal(order, want) {
+			return fmt.Errorf("the provider sent %q for the move of the assignment, want %q", order, want)
 		}
 		return nil
 	}

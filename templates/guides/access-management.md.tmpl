@@ -82,16 +82,11 @@ resource "mlflow_role_permission" "read_experiments" {
 }
 
 # The role "admin" that the server made with the workspace, whose holders
-# manage it. Only the list of the roles tells its id. The lookup takes the
-# name of the workspace through a resource that changes only when the name
-# does, so that no other change of the workspace has it wait.
-resource "terraform_data" "planning" {
-  input = mlflow_workspace.planning.name
-}
-
+# manage it. Only the list of the roles tells its id. The reference to the
+# workspace has the lookup wait until the workspace is there.
 data "mlflow_role" "manager" {
   name      = "admin"
-  workspace = terraform_data.planning.output
+  workspace = mlflow_workspace.planning.name
 }
 
 resource "mlflow_user" "member" {
@@ -171,8 +166,8 @@ What the configuration gives, step by step:
    `admin` and `user`. The holders of `admin` manage the workspace: its roles,
    their permissions and who holds them. The configuration does not manage that
    role, so it looks its `id` up, and gives the role to every member that the map
-   marks as a lead. The next section has what orders that lookup, and why the
-   name of the workspace gets to it through `terraform_data.planning`.
+   marks as a lead. The next section has what orders that lookup, and what a
+   later change of the workspace does to it.
 4. **The accounts.** A user is in no workspace and holds nothing when it is
    created. Each member gets the role of the team through an
    [`mlflow_role_assignment`](../resources/role_assignment.md), which takes the
@@ -225,7 +220,7 @@ during the apply, after that resource. The first plan says so,
 
 ```text
   # data.mlflow_role.manager will be read during apply
-  # (config refers to values not yet known)
+  # (depends on a resource or a module with changes pending)
 ```
 
 and shows what it cannot know yet as `(known after apply)`: the `id`, the
@@ -233,27 +228,39 @@ and shows what it cannot know yet as `(known after apply)`: the `id`, the
 assignment of each lead. From the second plan on the role is read while the plan
 is made, and its values are known.
 
-Three things follow from that rule of the CLIs.
+Two things follow from that rule of the CLIs.
 
 - **A name that is written out, or that comes through a local value, does not
   order the lookup.** With `workspace = "demand-planning"` the role is looked up
   while the first plan is made, in a workspace that is not there yet, and the
   plan fails with an error that says that the server has no such workspace.
-- **A reference to the workspace itself orders the first apply, and no more.**
-  With `workspace = mlflow_workspace.planning.name` the first apply goes as
-  above. But every later change of the workspace has the lookup wait again: a
-  plan that changes the `description` of the workspace reads the role during
-  the apply once more, so the `role_id` of the assignment of the lead is not
-  known to that plan, and a `role_id` that is not known plans the assignment to
-  be replaced. The apply takes the role from the lead and gives it back, and a
-  lead is left without it when the apply stops in between.
-- **A resource in between that changes only with the name keeps such a change
-  away from the assignment.** That is `terraform_data.planning` above, of a
-  resource type that is built into both CLIs and needs no provider. The first
-  apply creates the workspace, then that resource, and then looks the role up. A
-  change of the description of the workspace is no change of
-  `terraform_data.planning`, so the role is read while the plan is made, and the
-  plan has the one update of the workspace and nothing else.
+- **Every later change of the workspace has the lookup wait again.** A plan that
+  changes the `description` of the workspace reads the role during the apply
+  once more, so the `role_id` of the assignment of the lead is not known to
+  that plan. A `role_id` changes in place, so the plan lists the assignment as
+  an update in place, with its `role_id` as `(known after apply)`. The apply
+  changes the workspace and then looks the role up. The role is the one it
+  was, so nothing is left to do for the assignment: no request is sent for it,
+  the lead holds the role all the while, and the apply counts the workspace as
+  the one resource it changed.
+
+For a plan without that line, the lookup takes the name of the workspace
+through a resource that changes only when the name does:
+
+```hcl
+resource "terraform_data" "planning" {
+  input = mlflow_workspace.planning.name
+}
+
+data "mlflow_role" "manager" {
+  name      = "admin"
+  workspace = terraform_data.planning.output
+}
+```
+
+`terraform_data` is built into both CLIs and needs no provider. Another
+description of the workspace is no change of that resource, so the role is read
+while the plan is made, and the plan has the one update of the workspace.
 
 A role of the configuration's own needs no lookup at all. The roles `admin` and
 `user` are roles like any other, and what counts is the permission, not the

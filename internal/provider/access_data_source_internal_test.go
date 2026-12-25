@@ -248,9 +248,8 @@ func TestRoleDataSourceRead(t *testing.T) {
 				"The workspace is the one the workspace attribute of this data source names.",
 				// What orders the lookup after a workspace of the same configuration.
 				"when the attribute refers to the `mlflow_workspace` resource itself",
-				"looked up during the apply, after the workspace was created. The page of this data source says what " +
-					"that reference costs on later changes of the workspace, and how a `terraform_data` resource in between " +
-					"avoids it.",
+				"looked up during the apply, after the workspace was created. The page of this data source says what a " +
+					"later change of the workspace does to the lookup.",
 			},
 			wantAbsent: []string{"No such role", "terraform state rm"}, wantAt: atTheWorkspace,
 		},
@@ -297,7 +296,7 @@ func TestRoleDataSourceRead(t *testing.T) {
 				"The workspace is the one the workspace attribute of this data source names.",
 				// What orders the lookup, as for a list that was answered.
 				"when the attribute refers to the `mlflow_workspace` resource itself",
-				"The page of this data source says what that reference costs on later changes of the workspace",
+				"The page of this data source says what a later change of the workspace does to the lookup.",
 			},
 			wantAbsent: []string{"holds no role in it"},
 		},

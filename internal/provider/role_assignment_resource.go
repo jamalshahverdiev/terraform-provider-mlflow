@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -78,10 +79,9 @@ func (r *roleAssignmentResource) Schema(_ context.Context, _ resource.SchemaRequ
 			},
 			attrRoleID: schema.Int64Attribute{
 				Required: true,
-				MarkdownDescription: "Id of the role the user holds: the `id` of an `mlflow_role`. **A change " +
-					"replaces the assignment.**",
-				Validators:    []validator.Int64{int64validator.AtLeast(1)},
-				PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplace()},
+				MarkdownDescription: "Id of the role the user holds: the `id` of an `mlflow_role`. It changes in " +
+					"place: the user is given the new role before the role it held is taken from it.",
+				Validators: []validator.Int64{int64validator.AtLeast(1)},
 			},
 			attrRoleWorkspace: schema.StringAttribute{
 				Computed: true,
@@ -93,7 +93,8 @@ func (r *roleAssignmentResource) Schema(_ context.Context, _ resource.SchemaRequ
 					"`__user_<id>__`, in whatever workspace it is: nobody can rename a role into one, and it is the " +
 					"role in which the server keeps what one user holds directly.",
 				// Terraform plans a replacement as a create of its own, without a
-				// state to take a value from.
+				// state to take a value from. For another role_id, and for one that
+				// no plan knows, ModifyPlan leaves the value open again.
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			attrUserID: schema.Int64Attribute{
@@ -114,16 +115,27 @@ func (r *roleAssignmentResource) Configure(
 	r.data = providerDataFrom(req.ProviderData, &resp.Diagnostics)
 }
 
-// ModifyPlan says in the plan that the server has no roles to give, where
-// it runs without the basic-auth app. Nothing else of an assignment is for
-// the plan: the role and the user may be created by the same apply.
+// ModifyPlan leaves open what follows from the role where the plan is for
+// another role than the state has, or for one that it does not know yet:
+// see openWhatFollowsTheRole. And it says in the plan that the server has
+// no roles to give, where it runs without the basic-auth app. Nothing else
+// of an assignment is for the plan: the role and the user may be created by
+// the same apply.
 func (r *roleAssignmentResource) ModifyPlan(
 	ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse,
 ) {
-	if req.Plan.Raw.IsNull() || !r.data.configured() {
-		// A destroy plans nothing. Without a client the provider block waits
-		// for values of this apply, and what only the server can tell stays
-		// open.
+	if req.Plan.Raw.IsNull() {
+		// A destroy plans nothing.
+		return
+	}
+	if !req.State.Raw.IsNull() {
+		// Before anything that needs the server: a plan that is made while
+		// the provider block waits for values of this apply is a plan too.
+		openWhatFollowsTheRole(ctx, req, resp, r.data, attrUserID)
+	}
+	if !r.data.configured() {
+		// Without a client the provider block waits for values of this apply,
+		// and what only the server can tell stays open.
 		return
 	}
 	if req.State.Raw.IsNull() {
@@ -139,6 +151,70 @@ func (r *roleAssignmentResource) ModifyPlan(
 	}
 	_, _, diags := r.data.server(ctx, capability.Roles)
 	resp.Diagnostics.Append(diags...)
+}
+
+// openWhatFollowsTheRole makes unknown, in the plan of an update, what a
+// resource computes from the role it names: the workspace of the role, and
+// the numbers named. role_id changes in place, so the plan of an update can
+// be for another role than the state has, and for one that is not known
+// until the apply, as the id of a role is that a data source looks up after
+// a resource the plan changes. To both CLIs a value that the plan has is a
+// promise: an apply that returns another one ends with "Provider produced
+// inconsistent result after apply", after the change was made. So what the
+// plan modifiers kept from the state is kept only while role_id is the one
+// of the state, and is open otherwise, also where the id turns out to be
+// the one of the state after all: an apply may return for an unknown value
+// whatever the server holds, the value from before included.
+//
+// It is open too for the id of the state where the role of the state is
+// one that this provider deleted since it was configured, so that the role
+// under the id is another one: see deletedRole. Both CLIs plan a resource
+// once more during the apply, when they know the values that the first plan
+// did not, and leave out the apply of one whose plan is the state by then.
+// A plan that leaves something open is none, so the update is asked for,
+// and makes on the new role what the server deleted with the old one.
+//
+// That second plan is for a role_id that the first one did not know. It is
+// also made for a role_id that the first one knew, where that plan had
+// something else to do, which for a permission is another permission: the
+// id of a role written out, and the role deleted by the same apply. The
+// first plan kept the values of the state then, and a CLI holds the second
+// one to them: it ends the apply of that resource with "Provider produced
+// inconsistent final plan", before anything is sent for it. A provider is
+// not handed the first plan when it plans again, and the two requests are
+// the same, so nothing here can tell the two cases apart. The one that
+// works is the one of a configuration that takes its role_id from the role.
+func openWhatFollowsTheRole(
+	ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse, data *providerData,
+	numbers ...string,
+) {
+	var planned, kept types.Int64
+	var in types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root(attrRoleID), &planned)...)
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root(attrRoleID), &kept)...)
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root(attrRoleWorkspace), &in)...)
+	if resp.Diagnostics.HasError() || planned.Equal(kept) && !data.deletedRole(kept, in) {
+		return
+	}
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(attrRoleWorkspace), types.StringUnknown())...)
+	for _, number := range numbers {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(number), types.Int64Unknown())...)
+	}
+}
+
+// onAnotherRole reports whether an update is one that makes its resource on
+// another role than the one of the state, and so a move: the plan names
+// another role_id, or it names the id of the state while the role of the
+// state is one that this provider deleted since it was configured
+// (deletedRole). The second is a move only for a plan that left open what
+// follows from the role, as every plan does that was made after that
+// delete: an update whose plan promised the values of the state can return
+// no others, and reads what the server holds under the id, which fails for
+// a role that is not the one of the state. No CLI asks for such an update,
+// because it plans again after the delete: it is what the protocol lets a
+// client ask for.
+func (d *providerData) onAnotherRole(planned, kept types.Int64, in, followed types.String) bool {
+	return !planned.Equal(kept) || d.deletedRole(kept, in) && followed.IsUnknown()
 }
 
 // assignmentFailure adds, to an error of the server about the assignment of
@@ -248,9 +324,57 @@ func roleNameText(role client.Role, info capability.ServerInfo) string {
 	return text
 }
 
-// Create reads the role before it gives it to the user. The server lets
-// every role be given, those of its own included, in which it keeps what
-// one user holds directly, and the provider does not: see serversOwnRole.
+// giving is the operation that gives a role to a user, in whose words its
+// refusals are told: a create, or the update that moves an assignment to
+// another role. After a create that failed there is no assignment and none
+// in the state. After a move that failed before the user was given the role
+// the assignment of the state is as it was, on the server and in the state.
+type giving struct {
+	// summary titles an error that has no title of its own.
+	summary string
+	// nothing says that the server holds what it held before.
+	nothing string
+	// moved says that the operation is the update.
+	moved bool
+}
+
+var (
+	givingForACreate = giving{summary: "Cannot create the role assignment", nothing: "Nothing was created."}
+	givingForAMove   = giving{summary: "Cannot change the role assignment", nothing: "Nothing was changed.", moved: true}
+)
+
+// unassignRequest writes the request that takes a role from a user, for an
+// error that has to leave it to its reader.
+func unassignRequest(username string, roleID int64) string {
+	// A text and a number are always written: there is no error to report.
+	body, _ := json.Marshal(struct {
+		Username string `json:"username"`
+		RoleID   int64  `json:"role_id"`
+	}{Username: username, RoleID: roleID})
+	return "DELETE /api/3.0/mlflow/roles/unassign with the body " + string(body)
+}
+
+// roleToGive reads the role that a user is to be given, before anything is
+// sent. The server lets every role be given, those of its own included, in
+// which it keeps what one user holds directly, and the provider does not:
+// see serversOwnRole.
+func roleToGive(ctx context.Context, mlflow *client.Client, id int64, how giving) (client.Role, diag.Diagnostic) {
+	role, err := mlflow.GetRole(ctx, id)
+	switch {
+	case client.IsNotFound(err):
+		return role, diag.NewAttributeErrorDiagnostic(path.Root(attrRoleID), "The role does not exist",
+			noSuchRole(id, how.nothing))
+	case err != nil:
+		return role, diag.NewErrorDiagnostic(how.summary, fmt.Sprintf("The provider reads a role before it gives it to "+
+			"a user, and that failed: %s\n\n%s", sentence(assignmentFailure(err, workspaceOfProvider)), how.nothing))
+	case role.Direct():
+		return role, diag.NewAttributeErrorDiagnostic(path.Root(attrRoleID), "The role is one of the server's own",
+			serversOwnRole(role)+" "+how.nothing)
+	}
+	return role, nil
+}
+
+// Create reads the role before it gives it to the user: see roleToGive.
 func (r *roleAssignmentResource) Create(
 	ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse,
 ) {
@@ -266,25 +390,16 @@ func (r *roleAssignmentResource) Create(
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	how := givingForACreate
 	username, wanted := plan.Username.ValueString(), plan.RoleID.ValueInt64()
-	const summary = "Cannot create the role assignment"
-	role, err := mlflow.GetRole(ctx, wanted)
-	switch {
-	case client.IsNotFound(err):
-		resp.Diagnostics.AddAttributeError(path.Root(attrRoleID), "The role does not exist", noSuchRole(wanted))
-		return
-	case err != nil:
-		resp.Diagnostics.AddError(summary, fmt.Sprintf("The provider reads a role before it gives it to a user, and "+
-			"that failed: %s\n\nNothing was created.", sentence(assignmentFailure(err, workspaceOfProvider))))
-		return
-	case role.Direct():
-		resp.Diagnostics.AddAttributeError(path.Root(attrRoleID), "The role is one of the server's own",
-			serversOwnRole(role)+" Nothing was created.")
+	role, refusal := roleToGive(ctx, mlflow, wanted, how)
+	if refusal != nil {
+		resp.Diagnostics.Append(refusal)
 		return
 	}
 	assignment, err := mlflow.AssignRole(ctx, username, wanted)
 	if err != nil {
-		resp.Diagnostics.Append(assignFailure(ctx, mlflow, info, plan, role, err))
+		resp.Diagnostics.Append(assignFailure(ctx, mlflow, info, plan, role, err, how))
 		return
 	}
 	userID := int64(assignment.UserID)
@@ -300,7 +415,7 @@ func (r *roleAssignmentResource) Create(
 				"is in the Terraform state. %s", username, roleNameText(role, info),
 				assignmentFailure(err, workspaceOfProvider), taintedNote))
 	case !listed:
-		resp.Diagnostics.AddError(summary, fmt.Sprintf("The user %q was given %s, and does not hold it when its "+
+		resp.Diagnostics.AddError(how.summary, fmt.Sprintf("The user %q was given %s, and does not hold it when its "+
 			"roles are read: the role may have been taken away or deleted in between. Apply again.",
 			username, roleNameText(role, info)))
 	default:
@@ -311,47 +426,70 @@ func (r *roleAssignmentResource) Create(
 // assignFailure turns the error of an assign into a diagnostic. Three
 // answers need a second look. The server says in the same code that it has
 // no such user and that it has no such role, so the role is asked for once
-// more. A user who holds the role already is told with the command that
-// imports the assignment. And after an answer that was lost the roles of
-// the user say whether the request was applied: the provider cannot tell
-// an assignment that its own request made from one that was there before,
-// and takes over nothing.
+// more. A user who holds the role already is told so: the provider cannot
+// tell an assignment that its own request made from one that was there
+// before, and takes over nothing. And after an answer that was lost the
+// roles of the user say whether the request was applied.
+//
+// What there is to do about an assignment that is there depends on the
+// operation. A create names the command that imports it. A move cannot
+// import: its resource is in the state, with the role it had. So it names
+// the request that takes the role from the user, after which the next apply
+// gives it.
 func assignFailure(
 	ctx context.Context, mlflow *client.Client, info capability.ServerInfo, plan roleAssignmentModel,
-	role client.Role, cause error,
+	role client.Role, cause error, how giving,
 ) diag.Diagnostic {
-	const summary = "Cannot create the role assignment"
 	username := plan.Username.ValueString()
 	command := roleAssignmentKind.importCommand(shellWord(plan.importID())) + "\n\n" + importCommandNote
 	if !info.IsAdmin {
 		command += " " + importNeedsAdministrator
 	}
+	const kept = "Nothing else was sent, and the Terraform state keeps the role it had."
 	switch {
 	case client.IsNotFound(cause):
 		if _, err := mlflow.GetRole(ctx, role.ID); client.IsNotFound(err) {
-			return diag.NewAttributeErrorDiagnostic(path.Root(attrRoleID), "The role does not exist", noSuchRole(role.ID))
+			return diag.NewAttributeErrorDiagnostic(path.Root(attrRoleID), "The role does not exist",
+				noSuchRole(role.ID, how.nothing))
 		}
 		return diag.NewAttributeErrorDiagnostic(path.Root(attrUsername), "The user does not exist", fmt.Sprintf(
-			"The server has no user named %q, which is what %s names. Nothing was created.", username, attrUsername))
+			"The server has no user named %q, which is what %s names. %s", username, attrUsername, how.nothing))
+	case client.IsAlreadyExists(cause) && how.moved:
+		return diag.NewErrorDiagnostic("The user holds the role already", fmt.Sprintf("The user %q already holds %s, "+
+			"which has the id %d. The provider does not take over an assignment it did not create. %s To have this "+
+			"resource give the role, take it from the user on the server and apply again:\n\n  %s",
+			username, roleNameText(role, info), role.ID, kept, unassignRequest(username, role.ID)))
 	case client.IsAlreadyExists(cause):
 		return diag.NewErrorDiagnostic("The user holds the role already", fmt.Sprintf("The user %q already holds %s, "+
 			"which has the id %d. The provider does not take over an assignment it did not create. To manage this "+
 			"one, import it:\n\n  %s", username, roleNameText(role, info), role.ID, command))
 	case !client.IsAmbiguousWrite(cause):
-		return diag.NewErrorDiagnostic(summary, assignmentFailure(cause, workspaceOfProvider))
+		return diag.NewErrorDiagnostic(how.summary, assignmentFailure(cause, workspaceOfProvider))
 	}
 	said := sentence(assignmentFailure(cause, workspaceOfProvider))
 	roles, err := mlflow.ListUserRoles(ctx, username)
 	_, holds := roleWithID(roles, role.ID)
 	switch {
+	case err != nil && how.moved:
+		return diag.NewErrorDiagnostic(how.summary, fmt.Sprintf("%s\n\nThe provider then asked for the roles of the user "+
+			"%q, to see whether the request was applied, and that failed too: %s\n\n%s If the user holds the role with "+
+			"the id %d now, take it away on the server before the next apply, which gives it again:\n\n  %s",
+			said, username, sentence(assignmentFailure(err, workspaceOfProvider)), kept, role.ID,
+			unassignRequest(username, role.ID)))
 	case err != nil:
-		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("%s\n\nThe provider then asked for the roles of the user "+
+		return diag.NewErrorDiagnostic(how.summary, fmt.Sprintf("%s\n\nThe provider then asked for the roles of the user "+
 			"%q, to see whether the request was applied, and that failed too: %s\n\nIf the user holds the role now, "+
 			"import the assignment before the next apply, or take the role away on the server:\n\n  %s",
 			said, username, sentence(assignmentFailure(err, workspaceOfProvider)), command))
 	case !holds:
-		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("%s\n\nThe user %q does not hold %s, so the request was "+
+		return diag.NewErrorDiagnostic(how.summary, fmt.Sprintf("%s\n\nThe user %q does not hold %s, so the request was "+
 			"not applied. Apply again.", said, username, roleNameText(role, info)))
+	case how.moved:
+		return diag.NewErrorDiagnostic("The change of the role assignment was not confirmed", fmt.Sprintf("%s\n\n"+
+			"The user %q holds %s now. The provider cannot tell whether this request gave it the role or whether it "+
+			"held the role before, and takes over nothing on a guess. %s Take the role away on the server before the "+
+			"next apply, which gives it again:\n\n  %s",
+			said, username, roleNameText(role, info), kept, unassignRequest(username, role.ID)))
 	default:
 		return diag.NewErrorDiagnostic("The creation of the role assignment was not confirmed", fmt.Sprintf("%s\n\n"+
 			"The user %q holds %s now. The provider cannot tell whether this request gave it the role or whether it "+
@@ -361,9 +499,35 @@ func assignFailure(
 	}
 }
 
-// Read asks two questions, because neither answer names the user both ways:
-// the roles of a user are asked for by its name, and the holders of a role
-// are listed by their ids.
+// assignmentStanding is what the server says of the assignment of a state,
+// when it is asked before the state is read anew, changed or removed.
+type assignmentStanding int
+
+const (
+	// assignmentHeld: the user of the state holds the role of the state.
+	assignmentHeld assignmentStanding = iota
+	// assignmentGone: the user does not hold the role, or one of the two
+	// does not exist.
+	assignmentGone
+	// assignmentOfAnotherAccount: the user of the name holds the role, and
+	// is not the user of the state.
+	assignmentOfAnotherAccount
+	// assignmentOfAnotherRole: the role under the id is not the role of the
+	// state.
+	assignmentOfAnotherRole
+	// assignmentNotHeld: the role of the state is there, and has no holder
+	// with the id that the state has for the user. Whether the user of the
+	// name is the account of the state is then not known.
+	assignmentNotHeld
+	// assignmentUnread: the server did not say.
+	assignmentUnread
+)
+
+// look asks the two questions that say whether the assignment of a state is
+// there, for a Read and for an update that has nothing to send. There are
+// two because neither answer names the user both ways: the roles of a user
+// are asked for by its name, and the holders of a role are listed by their
+// ids.
 //
 // The first one says whether the user of the name holds the role, and has
 // the role with its workspace. The server refuses it to a user who is not
@@ -385,6 +549,65 @@ func assignFailure(
 // created again under its name holds none of the roles of the one before,
 // and has another id unless the database gave the same one again: a holder
 // of that name under another id is not the user this assignment was for.
+//
+// With the standing comes the role as the roles of the user have it, where
+// they have it, and a text: why an assignment is gone, in the words of a
+// log, and for one that could not be read the error.
+func (m roleAssignmentModel) look(
+	ctx context.Context, mlflow *client.Client, info capability.ServerInfo, origin workspaceOrigin,
+) (assignmentStanding, client.Role, string) {
+	username, wanted := m.Username.ValueString(), m.RoleID.ValueInt64()
+	roles, rolesErr := mlflow.ListUserRoles(ctx, username)
+	role, listed := roleWithID(roles, wanted)
+	switch {
+	case client.IsNotFound(rolesErr):
+		// The server deletes a user with its assignments.
+		return assignmentGone, role, "the user no longer exists"
+	case rolesErr != nil && !client.IsPermissionDenied(rolesErr):
+		return assignmentUnread, role, assignmentFailure(rolesErr, origin)
+	case rolesErr == nil && !listed && rolesShown(info, username, m.RoleWorkspace.ValueString(), roles):
+		// Taken away, or deleted with the role.
+		return assignmentGone, role, "the user does not hold the role"
+	}
+	holders, err := mlflow.ListRoleAssignments(ctx, wanted)
+	holds := heldBy(holders, m.UserID.ValueInt64())
+	switch {
+	case client.IsNotFound(err):
+		return assignmentGone, role, "the role no longer exists"
+	case err != nil && rolesErr == nil && !listed:
+		return assignmentUnread, role, fmt.Sprintf("The roles of the user %q that the server shows the provider's "+
+			"user do not have the role with the id %d. That is its answer for a user who does not hold the role, and also "+
+			"for a role of a workspace that the provider's user does not manage: to a user who is no administrator "+
+			"MLflow's basic-auth app shows what another user holds in the workspaces where the asker holds MANAGE "+
+			"through a role, and leaves out the rest without a word. So the provider asked who holds the role, and that "+
+			"failed: %s", username, wanted, assignmentFailure(err, origin))
+	case err != nil:
+		return assignmentUnread, role, assignmentFailure(err, origin)
+	case rolesErr == nil && !listed:
+		// The holders of a role are shown to whoever manages its workspace,
+		// and to such a user the roles of the user had all of that workspace.
+		return assignmentGone, role, "the user does not hold the role"
+	case rolesErr != nil && !holds:
+		// The list of the holders says it, and no refusal: the role has no
+		// holder with the id of the user.
+		return assignmentGone, role, "the role has no holder with the id of the user"
+	case rolesErr != nil:
+		return assignmentUnread, role, fmt.Sprintf("%s\n\nThe role with the id %d has a holder with the id %d, "+
+			"which the Terraform state has for the user %q, and the server refuses to show the roles of the user of "+
+			"that name: the holder may be another user by now.",
+			sentence(assignmentFailure(rolesErr, origin)), wanted, m.UserID.ValueInt64(), username)
+	case !holds:
+		return assignmentOfAnotherAccount, role, ""
+	case m.anotherRole(role):
+		return assignmentOfAnotherRole, role, ""
+	default:
+		return assignmentHeld, role, ""
+	}
+}
+
+// Read asks the server whether the assignment of the state is there: see
+// look. A user that is another account, and a role that is another role,
+// are no assignment of the state, and each leaves it with a warning.
 func (r *roleAssignmentResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var state roleAssignmentModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -420,62 +643,31 @@ func (r *roleAssignmentResource) Read(ctx context.Context, req resource.ReadRequ
 		}
 		state.UserID = types.Int64Value(int64(user.ID))
 	}
-	gone := func(why string) {
-		tflog.Info(ctx, why+", and the assignment leaves the state",
+	standing, role, text := state.look(ctx, mlflow, info, origin)
+	switch {
+	case standing == assignmentUnread:
+		resp.Diagnostics.AddError(summary, text)
+	case standing == assignmentGone:
+		tflog.Info(ctx, text+", and the assignment leaves the state",
 			map[string]any{attrUsername: username, attrRoleID: wanted})
 		resp.State.RemoveResource(ctx)
-	}
-	roles, rolesErr := mlflow.ListUserRoles(ctx, username)
-	role, listed := roleWithID(roles, wanted)
-	switch {
-	case client.IsNotFound(rolesErr):
-		// The server deletes a user with its assignments.
-		gone("the user no longer exists")
-		return
-	case rolesErr != nil && !client.IsPermissionDenied(rolesErr):
-		resp.Diagnostics.AddError(summary, assignmentFailure(rolesErr, origin))
-		return
-	case rolesErr == nil && !listed && rolesShown(info, username, state.RoleWorkspace.ValueString(), roles):
-		// Taken away, or deleted with the role.
-		gone("the user does not hold the role")
-		return
-	}
-	holders, err := mlflow.ListRoleAssignments(ctx, wanted)
-	holds := heldBy(holders, state.UserID.ValueInt64())
-	switch {
-	case client.IsNotFound(err):
-		gone("the role no longer exists")
-	case err != nil && rolesErr == nil && !listed:
-		resp.Diagnostics.AddError(summary, fmt.Sprintf("The roles of the user %q that the server shows the provider's "+
-			"user do not have the role with the id %d. That is its answer for a user who does not hold the role, and also "+
-			"for a role of a workspace that the provider's user does not manage: to a user who is no administrator "+
-			"MLflow's basic-auth app shows what another user holds in the workspaces where the asker holds MANAGE "+
-			"through a role, and leaves out the rest without a word. So the provider asked who holds the role, and that "+
-			"failed: %s", username, wanted, assignmentFailure(err, origin)))
-	case err != nil:
-		resp.Diagnostics.AddError(summary, assignmentFailure(err, origin))
-	case rolesErr == nil && !listed:
-		// The holders of a role are shown to whoever manages its workspace,
-		// and to such a user the roles of the user had all of that workspace.
-		gone("the user does not hold the role")
-	case rolesErr != nil && !holds:
-		// The list of the holders says it, and no refusal: the role has no
-		// holder with the id of the user.
-		gone("the role has no holder with the id of the user")
-	case rolesErr != nil:
-		resp.Diagnostics.AddError(summary, fmt.Sprintf("%s\n\nThe role with the id %d has a holder with the id %d, "+
-			"which the Terraform state has for the user %q, and the server refuses to show the roles of the user of "+
-			"that name: the holder may be another user by now.",
-			sentence(assignmentFailure(rolesErr, origin)), wanted, state.UserID.ValueInt64(), username))
-	case !holds:
+	case standing == assignmentOfAnotherAccount:
+		// A Read does not see the configuration, which may name another role
+		// by now: role_id changes in place, and the error of a move that
+		// found this account says to plan again. So what the create will find
+		// is said of the role of the state.
 		resp.Diagnostics.AddWarning(anotherAccountAssignmentSummary, fmt.Sprintf("%s The resource leaves the state.\n\n"+
-			"The plan now shows a create, which will find that the user holds the role: the provider does not take over "+
-			"an assignment it did not create. To manage this one, import it:\n\n  %s\n\n%s", state.anotherAccountText(),
+			"The plan now shows a create. Where that create is for the role with the id %d, it will find that the user "+
+			"holds the role: the provider does not take over an assignment it did not create. To manage this one, "+
+			"import it:\n\n  %s\n\n%s", state.anotherAccountText(), wanted,
 			roleAssignmentKind.importCommand(shellWord(state.importID())), importCommandNote))
 		resp.State.RemoveResource(ctx)
-	case imported && role.Direct():
+	case standing == assignmentOfAnotherRole && imported:
+		// The state of an import has no workspace to hold a role to: the one
+		// role that is not taken for the role of the import ID is a role of
+		// the server's own.
 		resp.Diagnostics.AddError("The role is one of the server's own", serversOwnRole(role)+" Nothing was imported.")
-	case state.anotherRole(role):
+	case standing == assignmentOfAnotherRole:
 		// Who holds this role is not the assignment of the state, and is not
 		// read as it.
 		resp.Diagnostics.AddWarning(anotherRoleAssignmentSummary, state.anotherRoleText(role)+createAfterAnotherRole(role))
@@ -485,37 +677,264 @@ func (r *roleAssignmentResource) Read(ctx context.Context, req resource.ReadRequ
 	}
 }
 
-// Update has nothing to send: every attribute that a configuration sets
-// replaces the assignment, and what the provider computes is kept from the
-// state by the plan, so no plan of this resource is an update. The
-// framework asks every resource for the method; should it ever be called,
-// the state becomes the plan, which then differs from the state in nothing
-// that the server holds.
+// Update gives the user another role, which is the one thing of an
+// assignment that changes in place: see move.
+//
+// Where the role is the one of the state, there is nothing to change, and
+// nothing is sent. No plan of a role_id that it knows asks for such an
+// update, because it has no change in it. The plan of a role_id that is
+// known after apply does, when the id turns out to be the one from before:
+// that of a role that a data source looks up after a resource of the same
+// plan changed. Both CLIs plan the resource once more by then, and leave
+// out the apply of a plan that is the state, so neither gets here. It is
+// what the protocol lets a client ask for. The assignment is read, as a
+// Read reads it, and the state is what the server says. An update cannot
+// take a resource out of the state, so where the assignment is not there
+// any more, it is an error that says to plan again: the read before that
+// plan does.
 func (r *roleAssignmentResource) Update(
 	ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse,
 ) {
-	var plan roleAssignmentModel
+	var plan, state roleAssignmentModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	_, _, diags := r.data.server(ctx, capability.Roles)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	mlflow, info, diags := r.data.server(ctx, capability.Roles)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+	if r.data.onAnotherRole(plan.RoleID, state.RoleID, state.RoleWorkspace, plan.RoleWorkspace) {
+		r.move(ctx, mlflow, info, state, plan.RoleID.ValueInt64(), resp)
+		return
+	}
+	const summary = "Cannot change the role assignment"
+	username := state.Username.ValueString()
+	standing, role, text := state.look(ctx, mlflow, info, workspaceOfState)
+	switch standing {
+	case assignmentUnread:
+		resp.Diagnostics.AddError(summary, text)
+	case assignmentGone:
+		resp.Diagnostics.AddError(summary, fmt.Sprintf("The assignment of the role with the id %d to the user %q is "+
+			"not there any more: %s. It went since the plan was made, and nothing was sent. Plan again: the assignment "+
+			"will be planned to be created.", state.RoleID.ValueInt64(), username, text))
+	case assignmentOfAnotherAccount:
+		resp.Diagnostics.AddError(anotherAccountAssignmentSummary, state.anotherAccountText()+" Nothing was changed. "+
+			"Plan again: the resource leaves the state.")
+	case assignmentOfAnotherRole:
+		resp.Diagnostics.AddError(anotherRoleAssignmentSummary, state.anotherRoleText(role)+" Nothing was changed. Plan "+
+			"again: the resource leaves the state.")
+	default:
+		resp.Diagnostics.Append(resp.State.Set(ctx, roleAssignmentState(username, role, state.UserID.ValueInt64()))...)
+	}
 }
 
-// Delete reads the role before it takes it from the user: the request
-// names the role by its id, which may be that of another role by now, in
-// another workspace, and what that role is given to is none of this
-// assignment's business. Where the role is gone, or the user does not hold
-// it, the destroy has nothing left to do.
+// movedAssignmentLeftSummary titles the error of a move that gave the user
+// the role of the plan and did not take away the role it held before.
+const movedAssignmentLeftSummary = "The user was given the role, and the role it held before was not taken from it"
+
+// move gives the user of an assignment another role and takes away the one
+// it held. The new one is given first, so that the user never holds less in
+// between than before or after: an apply that stops between the two leaves
+// a user with both roles, and never one without any.
 //
-// It asks who holds the role as well, because the request names the user
+// Before anything is sent, the provider asks what a create asks of the new
+// role (roleToGive), and what a destroy asks of the one of the state
+// (before). The second is asked that early because it also tells the
+// account: a user that somebody deleted and created again under the name is
+// not given a role in the name of the account that the state is about. The
+// one thing that tells is a holder of the role of the state with the id of
+// the state. Where that role is there and has no such holder, the role was
+// taken from the user, or the user of the name is another account, which
+// holds the role again or holds nothing: the move gives nothing on a guess,
+// and says to plan again. A destroy has nothing to do then, and nothing to
+// decide. A role of the state that is gone, or is another role by now, has
+// no holders to ask for, and the user of the name is given the new one, as
+// by the create of a plan that follows a refresh.
+//
+// As soon as the server has the new assignment, the state is that
+// assignment, also when what follows fails: read under the old role_id, the
+// next plan would give the user the role it holds. What is then left of the
+// old one is said in an error that names the request which removes it,
+// because the plan after it is empty and nothing else will say it.
+func (r *roleAssignmentResource) move(
+	ctx context.Context, mlflow *client.Client, info capability.ServerInfo, state roleAssignmentModel, to int64,
+	resp *resource.UpdateResponse,
+) {
+	how := givingForAMove
+	username, from := state.Username.ValueString(), state.RoleID.ValueInt64()
+	role, refusal := roleToGive(ctx, mlflow, to, how)
+	if refusal != nil {
+		resp.Diagnostics.Append(refusal)
+		return
+	}
+	// A role that this provider deleted since it was configured went with
+	// its assignments. Whatever has its id now is another role, and nothing
+	// is asked of it or taken from it.
+	standing, old, text := assignmentGone, client.Role{}, ""
+	if !r.data.deletedRole(state.RoleID, state.RoleWorkspace) {
+		standing, old, text = state.before(ctx, mlflow)
+	}
+	switch standing {
+	case assignmentUnread:
+		resp.Diagnostics.AddError(how.summary, text+"\n\n"+how.nothing)
+		return
+	case assignmentOfAnotherAccount:
+		resp.Diagnostics.AddError(anotherAccountAssignmentSummary, fmt.Sprintf("%s %s The role with the id %d is not "+
+			"given to the new account in the name of the one before. Plan again: the resource leaves the state, and the "+
+			"plan shows a create for the role of the configuration.", state.anotherAccountText(), how.nothing, to))
+		return
+	case assignmentNotHeld:
+		resp.Diagnostics.AddError(how.summary, fmt.Sprintf("The role with the id %d has no holder with the id %d, which "+
+			"the Terraform state has for the user %q: the role was taken from the user since the state was read, or "+
+			"somebody deleted the user and created it again under the same name. The provider cannot tell which, and "+
+			"gives no role in the name of an account that may be another one. %s Plan again, with the refresh that a "+
+			"plan has unless it is given `-refresh=false`: the resource leaves the state, and the plan shows a create "+
+			"for the role of the configuration.", from, state.UserID.ValueInt64(), username, how.nothing))
+		return
+	}
+	target := state
+	target.RoleID = types.Int64Value(to)
+	assignment, err := mlflow.AssignRole(ctx, username, to)
+	if err != nil {
+		resp.Diagnostics.Append(assignFailure(ctx, mlflow, info, target, role, err, how))
+		return
+	}
+	userID := int64(assignment.UserID)
+	roles, err := mlflow.ListUserRoles(ctx, username)
+	read, listed := roleWithID(roles, to)
+	switch {
+	case err != nil:
+		// The user holds the role, and the state says what the server
+		// confirmed.
+		resp.Diagnostics.Append(resp.State.Set(ctx, roleAssignmentState(username, role, userID))...)
+		resp.Diagnostics.AddError("The role assignment was changed and could not be read",
+			fmt.Sprintf("The user %q was given %s, and reading the roles of the user back failed: %s\n\nThe Terraform "+
+				"state has the assignment as the server confirmed it. Plan again: the read before that plan has what "+
+				"the server holds.", username, roleNameText(role, info), sentence(assignmentFailure(err, workspaceOfProvider))))
+	case !listed:
+		resp.Diagnostics.AddError(how.summary, fmt.Sprintf("The user %q was given %s, and does not hold it when its "+
+			"roles are read: the role may have been taken away or deleted in between. Nothing was taken from the user "+
+			"after that, and the Terraform state is as it was. Apply again.", username, roleNameText(role, info)))
+		return
+	default:
+		resp.Diagnostics.Append(resp.State.Set(ctx, roleAssignmentState(username, read, userID))...)
+	}
+	switch standing {
+	case assignmentGone:
+		// The ordinary case of a role that the same apply replaced: both CLIs
+		// destroy the old role first, which takes its assignments along.
+		return
+	case assignmentOfAnotherRole:
+		resp.Diagnostics.AddWarning(assignmentGoneSummary, state.anotherRoleText(old)+" Nothing was removed.")
+		return
+	}
+	// The state of this resource is about the new role from here on, and a
+	// refusal says nothing of how to get rid of it.
+	if left := state.takeAway(ctx, mlflow, workspaceOfProvider); left != "" {
+		resp.Diagnostics.AddError(movedAssignmentLeftSummary, fmt.Sprintf("%s\n\nThe user %q was given %s, with the id "+
+			"%d, which is the assignment that the Terraform state has now. The role with the id %d, which the user held "+
+			"before, was to be taken from it after that. The next plan is empty and nothing else will say this, so "+
+			"unless the user is to keep that role, take it away on the server:\n\n  %s",
+			sentence(left), username, roleNameText(role, info), to, from, unassignRequest(username, from)))
+	}
+}
+
+// before asks what a destroy has to know before it takes the role of a
+// state from its user, and a move before it gives the user another one.
+//
+// The role is read first: the request that takes it away names the role by
+// its id, which may be that of another role by now, in another workspace,
+// and what that role is given to is none of this assignment's business.
+//
+// Who holds the role is asked as well, because the request names the user
 // by its name, which may be that of another account by now: a user that
 // somebody deleted and created again holds none of the roles of the one
 // before, and a role that it was given since is not taken from it. The
 // role of the state has a holder with the id of the state, or nothing is
-// sent.
+// to be sent.
+//
+// A role without such a holder was taken away already, or the user of the
+// name is another account. Where the user of the name holds the role, it is
+// another account, and the roles of that user say so. Where it does not, or
+// its roles cannot be asked for, nothing tells the two apart: an account
+// that was created again holds nothing until it is given something. A
+// destroy has nothing to do either way, and an answer that fails decides
+// nothing for it. A move gives the user of the name a role next, and does
+// not after either answer.
+//
+// With the standing comes the role under the id, where the server has one,
+// and for an assignment that could not be read the error.
+func (m roleAssignmentModel) before(
+	ctx context.Context, mlflow *client.Client,
+) (assignmentStanding, client.Role, string) {
+	username, wanted := m.Username.ValueString(), m.RoleID.ValueInt64()
+	role, gone, err := roleOrGone(ctx, mlflow, wanted, m.RoleWorkspace)
+	switch {
+	case gone:
+		// The server deletes a role with its assignments.
+		return assignmentGone, role, ""
+	case err != nil:
+		return assignmentUnread, role, fmt.Sprintf("The provider reads the role of an assignment before it takes the "+
+			"role from the user, and that failed: %s", sentence(assignmentFailure(err, workspaceOfState)))
+	case m.anotherRole(role):
+		return assignmentOfAnotherRole, role, ""
+	}
+	holders, err := mlflow.ListRoleAssignments(ctx, wanted)
+	switch {
+	case client.IsNotFound(err):
+		// Deleted since it was read.
+		return assignmentGone, role, ""
+	case err != nil:
+		return assignmentUnread, role, fmt.Sprintf("The provider asks who holds the role of an assignment before it "+
+			"takes the role from the user, and that failed: %s", sentence(assignmentFailure(err, workspaceOfState)))
+	case heldBy(holders, m.UserID.ValueInt64()):
+		return assignmentHeld, role, ""
+	}
+	roles, err := mlflow.ListUserRoles(ctx, username)
+	if _, listed := roleWithID(roles, wanted); err == nil && listed {
+		return assignmentOfAnotherAccount, role, ""
+	}
+	return assignmentNotHeld, role, ""
+}
+
+// takeAway takes the role of a state from its user, and returns what is
+// wrong where the user may still hold it: nothing for a role that was taken
+// away, by this request or before it.
+//
+// Two answers do not say what became of the assignment: a write whose
+// answer was lost, and the refusal of the basic-auth app, which is also its
+// answer for what is gone. The holders of the role tell, and without them
+// nothing is said of what the server holds.
+func (m roleAssignmentModel) takeAway(ctx context.Context, mlflow *client.Client, origin workspaceOrigin) string {
+	username, wanted := m.Username.ValueString(), m.RoleID.ValueInt64()
+	err := mlflow.UnassignRole(ctx, username, wanted)
+	if err == nil || client.IsNotFound(err) {
+		// Also the answer for a user that is gone, and for one who does not
+		// hold the role any more.
+		return ""
+	}
+	detail := assignmentFailure(err, origin)
+	if !client.IsAmbiguousWrite(err) && !client.IsPermissionDenied(err) {
+		return detail
+	}
+	holders, readErr := mlflow.ListRoleAssignments(ctx, wanted)
+	switch {
+	case client.IsNotFound(readErr), readErr == nil && !heldBy(holders, m.UserID.ValueInt64()):
+		return ""
+	case readErr != nil:
+		return fmt.Sprintf("%s\n\nWhether the role was taken from the user is not known, because asking who "+
+			"holds it failed too: %s", sentence(detail), assignmentFailure(readErr, origin))
+	default:
+		return sentence(detail) + "\n\nThe user still holds the role."
+	}
+}
+
+// Delete takes the role from the user, after it asked whether the role and
+// the user are the ones of the state: see before. Where the role is gone,
+// or the user does not hold it, the destroy has nothing left to do.
 func (r *roleAssignmentResource) Delete(
 	ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse,
 ) {
@@ -529,66 +948,23 @@ func (r *roleAssignmentResource) Delete(
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	username, wanted := state.Username.ValueString(), state.RoleID.ValueInt64()
 	const summary = "Cannot delete the role assignment"
-	role, gone, err := roleOrGone(ctx, mlflow, wanted, state.RoleWorkspace)
-	switch {
-	case gone:
-		// The server deletes a role with its assignments.
-		return
-	case err != nil:
-		resp.Diagnostics.AddError(summary, fmt.Sprintf("The provider reads the role of an assignment before it takes "+
-			"the role from the user, and that failed: %s\n\nNothing was removed.",
-			sentence(assignmentFailure(err, workspaceOfState))))
-		return
-	case state.anotherRole(role):
+	standing, role, text := state.before(ctx, mlflow)
+	switch standing {
+	case assignmentUnread:
+		resp.Diagnostics.AddError(summary, text+"\n\nNothing was removed.")
+	case assignmentOfAnotherRole:
 		resp.Diagnostics.AddWarning(assignmentGoneSummary, state.anotherRoleText(role)+" Nothing was removed.")
-		return
-	}
-	holders, err := mlflow.ListRoleAssignments(ctx, wanted)
-	switch {
-	case client.IsNotFound(err):
-		// Deleted since it was read.
-		return
-	case err != nil:
-		resp.Diagnostics.AddError(summary, fmt.Sprintf("The provider asks who holds the role of an assignment before it "+
-			"takes the role from the user, and that failed: %s\n\nNothing was removed.",
-			sentence(assignmentFailure(err, workspaceOfState))))
-		return
-	case !heldBy(holders, state.UserID.ValueInt64()):
-		// Taken away already, or the user of the name is another account. The
-		// roles of that user tell which, and only the second is worth a word.
-		roles, err := mlflow.ListUserRoles(ctx, username)
-		if _, listed := roleWithID(roles, wanted); err == nil && listed {
-			resp.Diagnostics.AddWarning(assignmentGoneSummary, state.anotherAccountText()+" Nothing was removed: the "+
-				"role that the new account holds was not given by this assignment.")
+	case assignmentOfAnotherAccount:
+		resp.Diagnostics.AddWarning(assignmentGoneSummary, state.anotherAccountText()+" Nothing was removed: the "+
+			"role that the new account holds was not given by this assignment.")
+	case assignmentHeld:
+		if left := state.takeAway(ctx, mlflow, workspaceOfState); left != "" {
+			resp.Diagnostics.AddError(summary, left)
 		}
-		return
+	case assignmentGone, assignmentNotHeld:
+		// Taken away already, or deleted with the role or with the user.
 	}
-	err = mlflow.UnassignRole(ctx, username, wanted)
-	if err == nil || client.IsNotFound(err) {
-		// Also the answer for a user that is gone, and for one who does not
-		// hold the role any more.
-		return
-	}
-	detail := assignmentFailure(err, workspaceOfState)
-	// Two answers do not say what became of the assignment: a write whose
-	// answer was lost, and the refusal of the basic-auth app, which is also
-	// its answer for what is gone. The holders of the role tell, and without
-	// them nothing is said of what the server holds.
-	if client.IsAmbiguousWrite(err) || client.IsPermissionDenied(err) {
-		holders, readErr := mlflow.ListRoleAssignments(ctx, wanted)
-		switch {
-		case client.IsNotFound(readErr), readErr == nil && !heldBy(holders, state.UserID.ValueInt64()):
-			return
-		case readErr != nil:
-			detail = fmt.Sprintf("%s\n\nWhether the role was taken from the user is not known, because asking who "+
-				"holds it failed too: %s", sentence(detail), assignmentFailure(readErr, workspaceOfState))
-		default:
-			detail = sentence(detail) + "\n\nThe user still holds the role."
-		}
-	}
-	resp.Diagnostics.AddError(summary, detail)
 }
 
 // ImportState takes "<role_id>/<username>": the id of the role first, which
