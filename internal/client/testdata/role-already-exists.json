@@ -1,0 +1,1 @@
+{"error_code": "RESOURCE_ALREADY_EXISTS", "message": "Role (name=probe-plain, workspace=probe-ws) already exists.", "sqlstate": "KAM00", "error_class": "RESOURCE_ALREADY_EXISTS"}

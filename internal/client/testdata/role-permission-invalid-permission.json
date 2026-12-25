@@ -1,0 +1,1 @@
+{"error_code": "INVALID_PARAMETER_VALUE", "message": "Invalid permission 'READ' for resource_type='workspace'. Workspace-wide grants accept only: ('MANAGE', 'USE').", "sqlstate": "KAM00", "error_class": "INVALID_PARAMETER_VALUE"}

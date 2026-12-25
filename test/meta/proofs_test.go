@@ -73,12 +73,13 @@ func testFunctions(t *testing.T) map[string][]string {
 }
 
 // reach returns every name a function uses, itself or through the
-// functions of its package that it calls.
-func reach(functions map[string][]string, start string) map[string]bool {
-	seen, names := map[string]bool{start: true}, map[string]bool{}
+// functions of its package that it calls, and how often: each function is
+// read once, however many times it is called.
+func reach(functions map[string][]string, start string) map[string]int {
+	seen, names := map[string]bool{start: true}, map[string]int{}
 	for queue := []string{start}; len(queue) > 0; queue = queue[1:] {
 		for _, name := range functions[queue[0]] {
-			names[name] = true
+			names[name]++
 			if _, isFunction := functions[name]; isFunction && !seen[name] {
 				seen[name] = true
 				queue = append(queue, name)
@@ -99,6 +100,13 @@ func reach(functions map[string][]string, start string) map[string]bool {
 // that points at a test that was renamed, and a test that was thinned out
 // until the step that made the proof was gone. That the tests run and pass
 // in every lane is counted by hack/testacc.sh, which fails on a skip.
+//
+// Where one test holds a proof for several resources, the names do not say
+// for which of them a step is. One proof is counted all the same: an import
+// is a step of its own for each resource, so a test that holds the import
+// of two has two such steps, each with its verification. For the other
+// proofs of such a test, a step that was thinned out for one resource is
+// found by the test itself, whose checks name every resource.
 func TestEveryResourceHasTheNineProofs(t *testing.T) {
 	t.Parallel()
 	_, resources := registered(t)
@@ -106,6 +114,8 @@ func TestEveryResourceHasTheNineProofs(t *testing.T) {
 	if len(needs) != len(acctest.Proofs()) {
 		t.Fatalf("this test knows what %d proofs need, and there are %d", len(needs), len(acctest.Proofs()))
 	}
+	// imported are the resources whose import each test holds.
+	imported := map[string][]string{}
 	for _, resource := range resources {
 		row := acctest.ProofsOf(resource)
 		if len(row) == 0 {
@@ -123,14 +133,33 @@ func TestEveryResourceHasTheNineProofs(t *testing.T) {
 				t.Errorf("%s, proof %q: the table names %s, and internal/provider has no such test", resource, proof, name)
 				continue
 			}
+			if proof == acctest.ProofImport {
+				imported[name] = append(imported[name], resource)
+			}
 			uses := reach(functions, name)
 			for _, choice := range needs[proof] {
-				if !slices.ContainsFunc(choice, func(needed string) bool { return uses[needed] }) {
+				if !slices.ContainsFunc(choice, func(needed string) bool { return uses[needed] > 0 }) {
 					t.Errorf("%s, proof %q: %s uses none of %v, without which the proof cannot be made",
 						resource, proof, name, choice)
 				}
 			}
 		}
+	}
+	shared := 0
+	for name, held := range imported {
+		if len(held) > 1 {
+			shared++
+		}
+		uses := reach(functions, name)
+		for _, field := range []string{"ImportState", "ImportStateVerify"} {
+			if uses[field] < len(held) {
+				t.Errorf("%s holds the import of %v and sets %s %d times, want once for each of them: the import of one "+
+					"would be verified and pass for both", name, held, field, uses[field])
+			}
+		}
+	}
+	if shared == 0 {
+		t.Error("no test holds the import of two resources; the count of the import steps looks at nothing")
 	}
 }
 
@@ -147,11 +176,15 @@ func TestReach(t *testing.T) {
 	}
 	got := reach(functions, "TestAccThing_basic")
 	for _, name := range []string{"CheckDestroy", "Config", "Client", "holds"} {
-		if !got[name] {
+		if got[name] == 0 {
 			t.Errorf("reach() lacks %q, which the test uses itself or through a helper", name)
 		}
 	}
-	if got["ImportStateVerify"] {
+	if got["ImportStateVerify"] != 0 {
 		t.Error("reach() has a name of a function the test does not call")
+	}
+	// A helper that names itself and is named twice is read once.
+	if got["steps"] != 2 || got["Config"] != 1 {
+		t.Errorf("reach() counts steps %d times and Config %d times, want 2 and 1", got["steps"], got["Config"])
 	}
 }

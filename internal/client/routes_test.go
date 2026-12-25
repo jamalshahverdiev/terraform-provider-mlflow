@@ -808,7 +808,7 @@ var areas = []area{
 	{skillsPath, capability.Skills},
 	{api2 + "/users/", capability.Auth},
 	{api3 + "/users/", capability.Auth},
-	{api3 + "/roles/", capability.Auth},
+	{api3 + "/roles/", capability.Roles},
 }
 
 // since returns the first release that has the path, by the capability

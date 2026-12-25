@@ -1,0 +1,1 @@
+{"role":{"description":"Reads and edits","id":3,"name":"probe-renamed","permissions":[{"id":3,"permission":"READ","resource_pattern":"*","resource_type":"experiment","role_id":3},{"id":4,"permission":"EDIT","resource_pattern":"probe-model","resource_type":"registered_model","role_id":3}],"workspace":"probe-ws"}}

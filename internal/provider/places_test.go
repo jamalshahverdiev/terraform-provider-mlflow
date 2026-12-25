@@ -27,6 +27,10 @@ type place struct {
 	server acctest.Server
 	// nonAdmin runs the provider as a user who is not an administrator.
 	nonAdmin bool
+	// manager gives that user, on a server with workspaces, the role with
+	// which it may manage the workspace of the test, and not the one of a
+	// member.
+	manager bool
 	// ownWorkspace puts the objects of the test in a workspace made for
 	// it, named by the resource; otherwise they are in the default
 	// workspace, named by nobody.
@@ -165,10 +169,13 @@ func (p place) open(t *testing.T, target acctest.Target) site {
 	}
 	if p.nonAdmin {
 		var username, password string
-		if target.Server.HasWorkspaces() {
+		switch {
+		case p.manager:
+			username, password = target.Manager(t, s.workspace)
+		case target.Server.HasWorkspaces():
 			// Without a role in a workspace such a user can do nothing.
 			username, password = target.Member(t, s.workspace)
-		} else {
+		default:
 			username, password = target.User(t)
 		}
 		s.provider = target.ProviderConfigAs(username, password)

@@ -183,7 +183,9 @@ resource out of the state with `terraform state rm <address>`.
 
 - **The roles.** The server makes two roles for every workspace it creates,
   `admin` and `user`, and none for the workspace `default`. They are deleted
-  with the workspace. This resource neither reads nor changes them.
+  with the workspace, as every role of it is. This resource neither reads nor
+  changes them: a role is an [`mlflow_role`](role.md), and one that the server
+  made can be imported there.
 - **The trace archival configuration** of a workspace. No request of the
   provider names it, so one that somebody set on the server stays as it is,
   through every change of this resource.

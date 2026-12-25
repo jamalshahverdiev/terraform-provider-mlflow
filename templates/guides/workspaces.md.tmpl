@@ -200,5 +200,9 @@ and what such a user can manage. The workspace itself is created, changed and
 deleted by an administrator alone.
 
 A user is in no workspace: an [`mlflow_user`](../resources/user.md) has no
-`workspace`, and one user can have roles in several of them. A workspace that is
-deleted takes its roles along, and with them what its users could do there.
+`workspace`, and one user can have roles in several of them. A role is in one:
+an [`mlflow_role`](../resources/role.md) takes a `workspace` as every other
+resource does, and its permissions, each an
+[`mlflow_role_permission`](../resources/role_permission.md), are for the objects
+of that workspace. A workspace that is deleted takes its roles along, and with
+them what its users could do there.

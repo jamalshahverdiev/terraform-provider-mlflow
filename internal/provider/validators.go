@@ -720,3 +720,89 @@ func validArtifactRoot(root string) bool {
 	scheme := uriScheme.FindStringSubmatch(root)
 	return (scheme != nil && len(scheme[1]) > 1) || strings.HasPrefix(root, "/")
 }
+
+// The limits of a role, as the newest tested release has them. The two
+// older ones leave them to the database: PostgreSQL holds both to the same
+// numbers there, with an error in its own words, and SQLite stores more.
+const (
+	maxRoleNameLength        = 255
+	maxRoleDescriptionLength = 1024
+)
+
+// roleName accepts the names the server takes for a role that somebody
+// creates. The newest tested release refuses the rest in words of its own.
+// The two older ones leave the length and the NUL character to the
+// database, and every tested release keeps the prefix of the roles in which
+// it holds the permissions of single users.
+type roleName struct{}
+
+func (roleName) Description(context.Context) string {
+	return fmt.Sprintf("must have 1 to %d characters, not only white space, no NUL character, and must not start "+
+		"with %s, which the server keeps for roles of its own", maxRoleNameLength, client.DirectPermissionsPrefix)
+}
+
+func (v roleName) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v roleName) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	if reason := invalidRoleName(req.ConfigValue.ValueString()); reason != "" {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid role name",
+			fmt.Sprintf("The name %s. A name %s.", reason, v.Description(ctx)))
+	}
+}
+
+// invalidRoleName says what is wrong with a name for a role, in words that
+// follow "a name that" or "the name", and nothing when the name is one the
+// server takes. The length is counted in characters, as the server counts.
+func invalidRoleName(name string) string {
+	length := utf8.RuneCountInString(name)
+	switch {
+	case length < 1 || length > maxRoleNameLength:
+		return fmt.Sprintf("has %d characters", length)
+	case strings.IndexFunc(name, func(r rune) bool { return !pythonSpace(r) }) < 0:
+		return "is only white space"
+	case !withoutNUL.MatchString(name):
+		return "has a NUL character in it"
+	case strings.HasPrefix(name, client.DirectPermissionsPrefix):
+		return "starts with " + client.DirectPermissionsPrefix
+	default:
+		return ""
+	}
+}
+
+// lowerCaseNamePattern is how MLflow spells the types of the objects a
+// permission of a role is for.
+var lowerCaseNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// lowerCaseName accepts whatever is spelt like one of those types. Which
+// types there are depends on the release of the server, so that is settled
+// in the plan. The spelling does not: every release answers a type in upper
+// case as one it does not know.
+type lowerCaseName struct {
+	// example is one valid name, for the sentence of the error.
+	example string
+}
+
+func (v lowerCaseName) Description(context.Context) string {
+	return "must be in lower case, with underscores between words, such as " + v.example
+}
+
+func (v lowerCaseName) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v lowerCaseName) ValidateString(
+	ctx context.Context, req validator.StringRequest, resp *validator.StringResponse,
+) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	if !lowerCaseNamePattern.MatchString(req.ConfigValue.ValueString()) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid value",
+			fmt.Sprintf("The value %q %s.", req.ConfigValue.ValueString(), v.Description(ctx)))
+	}
+}

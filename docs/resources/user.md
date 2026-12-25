@@ -182,8 +182,11 @@ sure of the password of a user on such a server, send it again by changing
 
 ## What is not managed
 
-- **The roles and the permissions of a user.** This resource neither reads nor
-  changes them, and a destroy says what the server deleted with the user.
+- **The roles a user holds and the permissions it holds directly.** This
+  resource neither reads nor changes them, and a destroy says what the server
+  deleted with the user. The roles themselves and their permissions are
+  [`mlflow_role`](role.md) and [`mlflow_role_permission`](role_permission.md)
+  resources.
 - **The name.** The server has no way to rename a user: see "Another name".
 
 ## Administrator rights

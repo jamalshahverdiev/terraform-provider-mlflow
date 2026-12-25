@@ -933,7 +933,15 @@ func TestRegisteredModelUpdate(t *testing.T) {
 				"Cannot rename the registered model", "role 'probe-readers-4353' has READ on registered_model 'probe-held'",
 				"MLflow's basic-auth app refuses to rename or delete a registered model while a role holds a permission on " +
 					"exactly its name",
-				"An administrator has to remove that permission of the role", "The registered model was not changed.",
+				"That permission has to be removed, or changed to one that does not name this model",
+				"The registered model was not changed.",
+				// The model cannot tell whether the permission is a resource
+				// of the same configuration, so it says when one is no
+				// obstacle.
+				"Where the permission is an mlflow_role_permission of this configuration, Terraform takes it away before " +
+					"it renames or destroys the model",
+				"when its resource_pattern is a reference to the name of this resource and not the name written out",
+				"no create_before_destroy",
 			},
 			// The message of the server ends with a period of its own.
 			wantAbsent: []string{"before the rename.."},

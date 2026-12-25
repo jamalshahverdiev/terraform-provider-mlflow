@@ -84,6 +84,31 @@ sends and not against what its source suggests.
 | `role-assign-already-exists.json` | `POST /api/3.0/mlflow/roles/assign` for a user who holds the role | 400 | 3.18.1 |
 | `role-assign-user-not-found.json` | `POST /api/3.0/mlflow/roles/assign` for a user the server does not have | 404 | 3.18.1 |
 | `role-assign-role-not-found.json` | `POST /api/3.0/mlflow/roles/assign` with the id of no role | 404 | 3.18.1 |
+| `role-create.json` | `POST /api/3.0/mlflow/roles/create` with a description | 200 | 3.18.1 |
+| `role-get.json` | `GET /api/3.0/mlflow/roles/get?role_id=3` of that role with two permissions | 200 | 3.18.1 |
+| `role-get-minimal.json` | the same for a role without a description and without permissions; `POST roles/create` answers such a role in the same form | 200 | 3.18.1 |
+| `role-update.json` | `PATCH /api/3.0/mlflow/roles/update` with another name and another description | 200 | 3.18.1 |
+| `role-update-cleared.json` | `PATCH /api/3.0/mlflow/roles/update` with an empty description: it stays as an empty text, and `GET roles/get` answers in the same form | 200 | 3.18.1 |
+| `role-not-found.json` | `GET /api/3.0/mlflow/roles/get?role_id=99999`; every other call that names such a role answers in the same words | 404 | 3.18.1 |
+| `role-already-exists.json` | `POST /api/3.0/mlflow/roles/create` with a name that a role of the workspace has | 400 | 3.18.1 |
+| `role-already-exists-3.14.0.json` | the same | 400 | 3.14.0 |
+| `role-already-exists-postgres-3.14.0.json` | the same, PostgreSQL | 400 | 3.14.0 |
+| `role-rename-taken.json` | `PATCH /api/3.0/mlflow/roles/update` with a name that another role of the workspace has | 400 | 3.18.1 |
+| `role-workspace-missing.json` | `POST /api/3.0/mlflow/roles/create` for the workspace `probe-none`, which the server does not have; 3.14.0 and 3.15.2 store such a role | 400 | 3.18.1 |
+| `role-name-too-long-postgres-3.14.0.json` | `POST /api/3.0/mlflow/roles/create` with a name of 256 characters, PostgreSQL | 400 | 3.14.0 |
+| `role-rename-too-long-postgres-3.14.0.json` | `PATCH /api/3.0/mlflow/roles/update` with a name of 256 characters, PostgreSQL | 400 | 3.14.0 |
+| `role-assignments-list.json` | `GET /api/3.0/mlflow/roles/users/list?role_id=3` for a role that two users hold | 200 | 3.18.1 |
+| `role-assignments-list-empty.json` | the same for a role that nobody holds | 200 | 3.18.1 |
+| `role-permission-add.json` | `POST /api/3.0/mlflow/roles/permissions/add` | 200 | 3.18.1 |
+| `role-permission-update.json` | `PATCH /api/3.0/mlflow/roles/permissions/update` | 200 | 3.18.1 |
+| `role-permission-already-exists.json` | `POST /api/3.0/mlflow/roles/permissions/add` for a type and a pattern the role has a permission for, with another permission | 400 | 3.18.1 |
+| `role-permission-already-exists-3.14.0.json` | the same | 400 | 3.14.0 |
+| `role-permission-not-found.json` | `PATCH /api/3.0/mlflow/roles/permissions/update` with the id of no permission; `DELETE roles/permissions/remove` answers in the same words | 404 | 3.18.1 |
+| `role-permission-invalid-type.json` | `POST /api/3.0/mlflow/roles/permissions/add` with the type `webhook` | 400 | 3.18.1 |
+| `role-permission-invalid-permission.json` | `POST /api/3.0/mlflow/roles/permissions/add` with the type `workspace` and the permission `READ` | 400 | 3.18.1 |
+| `role-permission-invalid-pattern.json` | `POST /api/3.0/mlflow/roles/permissions/add` with the type `run` and another pattern than `*` | 400 | 3.18.1 |
+| `role-permission-deny-3.14.0.json` | `POST /api/3.0/mlflow/roles/permissions/add` with the permission `DENY`, which 3.18.1 stores | 400 | 3.14.0 |
+| `role-permission-pattern-too-long-postgres.json` | `POST /api/3.0/mlflow/roles/permissions/add` with a pattern of 256 characters, PostgreSQL | 400 | 3.18.1 |
 | `user-create.json` | `POST /api/2.0/mlflow/users/create` | 200 | 3.18.1 |
 | `user-get.json` | `GET users/get?username=probe-user` | 200 | 3.18.1 |
 | `user-get-admin.json` | the same after `PATCH users/update-admin` made the user an administrator | 200 | 3.18.1 |
@@ -249,6 +274,62 @@ was given and the roles `__user_<id>__` in which the server keeps its direct
 permissions; what the user created stays, and so does a budget policy for its
 name. SQLite gives the id of the newest user to the next one when that user is
 deleted, and PostgreSQL gives no id twice.
+
+The calls about roles and their permissions were sent to 3.14.0, 3.15.2, 3.16.0,
+3.16.1, 3.17.0, 3.18.0 and 3.18.1 on SQLite, with and without workspaces, and to
+3.14.0 and 3.18.1 on PostgreSQL. The forms of the answers are the same on all of
+them. What differs:
+
+- Before 3.18.0 a name that is taken, and a second permission for a type and a
+  pattern, is answered with the words of the database after MLflow's own
+  sentence, as in `role-already-exists-3.14.0.json`. The rename onto a name that
+  is taken is answered in MLflow's own words on every release.
+- Before 3.18.0 a server with workspaces stores a role for a workspace it does
+  not have, where 3.18.0 answers `role-workspace-missing.json`. A server without
+  workspaces stores the workspace of a role as any text, on every release.
+- Before 3.18.0 a role has no limit of the server's own: SQLite stores a name of
+  256 characters and a description of 1025, and PostgreSQL refuses both, as
+  `role-name-too-long-postgres-3.14.0.json` shows, in a column of 255 and one of
+  1024 characters. From 3.18.0 on the server holds a name to 255 characters and
+  a description to 1024, and refuses a NUL character in a name. The pattern of a
+  permission is in a column of 255 characters on every release, which no release
+  checks itself: `role-permission-pattern-too-long-postgres.json`.
+- The types of a permission: 3.14.0 has `experiment`, `gateway_endpoint`,
+  `gateway_model_definition`, `gateway_secret`, `prompt`, `registered_model`,
+  `scorer` and `workspace`; `mcp_server` is there from 3.15.0 on, read in the
+  source of 3.15.0 and seen on 3.15.2; from 3.17.0 on, seen on 3.17.0 itself and
+  not on 3.16.1, also `assessment`, `logged_model`, `mcp_server_version`,
+  `prompt_version`, `registered_model_version`, `review_queue`, `run`,
+  `scorer_version` and `trace`, each of which takes the pattern `*` and no
+  other; and from 3.18.0 on `skill`. The answer to a type the release does not
+  have lists the ones it has, as `role-permission-invalid-type.json` does.
+- The permission `DENY` is there from 3.17.0 on, seen on 3.17.0 itself and not
+  on 3.16.1. `NO_PERMISSIONS` is a word every release knows and none stores for
+  a role. A `workspace` takes `USE` and `MANAGE` and no other, and a `skill`
+  takes no `USE`.
+- From 3.18.0 on, seen on 3.18.0 itself and not on 3.17.0 and absent from the
+  source of 3.17.2, the pattern of an `experiment` is `*` or what Python reads as
+  an integer, and is stored as that integer: `077`, ` 78`, `+5` and `1_0` are
+  stored as `77`, `78`, `5` and `10`, and any other text is a 400. So is the
+  part of a `scorer` pattern in front of its first `/`. A `skill` takes `*`, a
+  name without a `/`, or `@organization/name`. Before, every pattern but that
+  of a `workspace` is stored as it is sent, an empty one included.
+
+`DELETE roles/delete` and `DELETE roles/permissions/remove` answer `{}`, which is
+`empty.json`, and take their id in a JSON body or in the query.
+
+Under the auth app, on every one of those releases, the calls about a role and
+its permissions are answered to an administrator and to a user who holds
+`MANAGE` on the workspace of the role through a role of its own; such a user
+gets `forbidden.txt` for a role of another workspace and for a role or a
+permission that does not exist. A user with any other role in the workspace
+reads its roles (`roles/get`, `roles/list?workspace=`, `roles/permissions/list`)
+and gets `forbidden.txt` for everything else, the list of the holders of a role
+included. A user without a role in the workspace gets it for every call. The
+list of every role, without a workspace, is for an administrator alone. The
+workspace header selects nothing on these routes: with the header of a
+workspace the server does not have they answer `workspace-not-found.json`, and
+on a server without workspaces `feature-disabled.json`, as every route does.
 
 The calls about webhooks were sent to 3.14.0, 3.15.2, 3.16.0 and 3.18.1, with
 the same answers but for one thing: before 3.16.0 a `PATCH` with an empty

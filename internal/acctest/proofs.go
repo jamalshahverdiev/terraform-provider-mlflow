@@ -193,6 +193,33 @@ var proofs = map[string]map[Proof]string{
 		ProofDestroy:      userBasic,
 		ProofRecreate:     userBasic,
 	},
+	// A role and its permissions go through their lives in one test, each
+	// step with its checks for both. The import is a step of its own for
+	// each, and the test of the repository counts them.
+	"mlflow_role": {
+		ProofCreate:     rolesBasic,
+		ProofIdempotent: rolesBasic,
+		ProofImport:     rolesBasic,
+		ProofUpdate:     rolesBasic,
+		// The workspace is the one attribute that cannot change; a new name
+		// is an update. So the proof is made on the server with workspaces.
+		ProofReplace:      "TestAccRoleResources_replace",
+		ProofDriftChanged: rolesDrift,
+		ProofDriftDeleted: rolesDrift,
+		ProofDestroy:      rolesBasic,
+		ProofRecreate:     rolesBasic,
+	},
+	"mlflow_role_permission": {
+		ProofCreate:       rolesBasic,
+		ProofIdempotent:   rolesBasic,
+		ProofImport:       rolesBasic,
+		ProofUpdate:       rolesBasic,
+		ProofReplace:      rolesBasic,
+		ProofDriftChanged: rolesDrift,
+		ProofDriftDeleted: rolesDrift,
+		ProofDestroy:      rolesBasic,
+		ProofRecreate:     rolesBasic,
+	},
 }
 
 // The tests that hold more than one proof.
@@ -214,6 +241,8 @@ const (
 	workspaceDrift  = "TestAccWorkspaceResource_drift"
 	userBasic       = "TestAccUserResource_basic"
 	userDrift       = "TestAccUserResource_drift"
+	rolesBasic      = "TestAccRoleResources_basic"
+	rolesDrift      = "TestAccRoleResources_drift"
 )
 
 // ProofsOf returns the tests that hold the proofs of a resource, by proof.

@@ -247,6 +247,8 @@ func (p *mlflowProvider) Resources(context.Context) []func() resource.Resource {
 		newGatewaySecretResource,
 		newRegisteredModelAliasResource,
 		newRegisteredModelResource,
+		newRolePermissionResource,
+		newRoleResource,
 		newUserResource,
 		newWebhookResource,
 		newWorkspaceResource,

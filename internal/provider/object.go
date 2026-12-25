@@ -27,6 +27,10 @@ type kind struct {
 	// readByAll says that the basic-auth app lets every user read objects
 	// of a kind that is adminOnly, and refuses the rest.
 	readByAll bool
+	// ofManagers says that the objects of this kind belong to a workspace
+	// and not to who created them: the basic-auth app lets an
+	// administrator manage them, and whoever may manage their workspace.
+	ofManagers bool
 }
 
 // The kinds of objects the provider manages.
@@ -76,6 +80,18 @@ var (
 	userKind = kind{
 		typeName: "mlflow_user", noun: "user",
 		keeper: "a user", keepers: "users", moved: "the user", adminOnly: true,
+	}
+	// A role is in a workspace, which its own answers name and no header
+	// selects. Nobody owns one: see ofManagers.
+	roleKind = kind{
+		typeName: "mlflow_role", noun: "role",
+		keeper: "a role", keepers: "roles", moved: "the role", ofManagers: true,
+	}
+	// A permission of a role is in the workspace of its role and is managed
+	// by whoever manages the role.
+	rolePermissionKind = kind{
+		typeName: "mlflow_role_permission", noun: "role permission",
+		keeper: "a role", keepers: "roles", moved: "its role", ofManagers: true,
 	}
 )
 
@@ -131,6 +147,16 @@ func (k kind) explain(err error, origin workspaceOrigin) string {
 	case client.IsPermissionDenied(err) && k.adminOnly:
 		return sentence(err.Error()) + "\n\nThe server refuses this to the provider's user. MLflow's basic-auth app " +
 			"lets only an administrator " + k.administered() + " " + k.keepers + "."
+	case client.IsPermissionDenied(err) && k.ofManagers:
+		text := sentence(err.Error()) + "\n\nThe server refuses this to the provider's user. MLflow's basic-auth app " +
+			"lets an administrator manage every role and its permissions, and a user who holds MANAGE on a workspace " +
+			"through a role those of that workspace. A user with another role in a workspace reads its roles and " +
+			"changes none, and the app answers in the same words for a role that does not exist."
+		if origin == workspaceOfState {
+			text += " If " + k.moved + " is gone, the plans of this resource keep failing with this refusal: take " +
+				"the resource out of the state with `terraform state rm <address>`, and create or import it again."
+		}
+		return text
 	case client.IsPermissionDenied(err):
 		text := sentence(err.Error()) + "\n\nThe server refuses this to the provider's user. Under MLflow's " +
 			"basic-auth app a user who is not an administrator can change only the " + k.keepers + " it created or " +

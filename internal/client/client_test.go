@@ -392,7 +392,9 @@ func newCertificate(t *testing.T, name string, parent *x509.Certificate, parentK
 		NotAfter:     time.Now().Add(time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
-		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+		// A test server listens on the IPv4 loopback, and on the IPv6 one
+		// when the machine has no port left on the first.
+		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
 	}
 	signer, signerKey := template, key
 	if parent == nil {

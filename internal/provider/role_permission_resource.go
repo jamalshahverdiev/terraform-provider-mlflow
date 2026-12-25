@@ -1,0 +1,930 @@
+package provider
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
+
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/capability"
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/client"
+)
+
+var (
+	_ resource.ResourceWithConfigure      = (*rolePermissionResource)(nil)
+	_ resource.ResourceWithImportState    = (*rolePermissionResource)(nil)
+	_ resource.ResourceWithModifyPlan     = (*rolePermissionResource)(nil)
+	_ resource.ResourceWithValidateConfig = (*rolePermissionResource)(nil)
+)
+
+// The attributes of a permission of a role that no other object has.
+const (
+	attrRoleID          = "role_id"
+	attrRoleWorkspace   = "role_workspace"
+	attrResourceType    = "resource_type"
+	attrResourcePattern = "resource_pattern"
+	attrPermission      = "permission"
+)
+
+// everyObject is the pattern of a permission for every object of its type.
+const everyObject = "*"
+
+// The types whose patterns the provider holds to a form, and the words it
+// has a rule for.
+const (
+	resourceTypeWorkspace  = "workspace"
+	resourceTypeExperiment = "experiment"
+	resourceTypeScorer     = "scorer"
+	resourceTypeSkill      = "skill"
+
+	permissionUse    = "USE"
+	permissionManage = "MANAGE"
+	// noPermissions is a word every tested release knows and none stores
+	// for a role: a role without a permission for an object gives none.
+	noPermissions = "NO_PERMISSIONS"
+)
+
+// maxResourcePatternLength is what the column of a pattern holds on
+// PostgreSQL, on every tested release. No release checks the length itself.
+const maxResourcePatternLength = 255
+
+// datedName is a name MLflow has for a value of a permission of a role:
+// the type of the objects it is for, or what it lets.
+type datedName struct {
+	name string
+	// since is the row of the capability table that says from which release
+	// on a server has the name. It is empty for a name that every supported
+	// release has.
+	since capability.Feature
+}
+
+// roleResourceTypes are the types the tested releases have, in the order
+// the server lists them. The three groups that came later came with the
+// objects they are for, or, for the parts of an object, with a release of
+// their own.
+var roleResourceTypes = []datedName{
+	{name: "assessment", since: capability.RolePermissionParts},
+	{name: resourceTypeExperiment},
+	{name: "gateway_endpoint"},
+	{name: "gateway_model_definition"},
+	{name: "gateway_secret"},
+	{name: "logged_model", since: capability.RolePermissionParts},
+	{name: "mcp_server", since: capability.MCPServers},
+	{name: "mcp_server_version", since: capability.RolePermissionParts},
+	{name: "prompt"},
+	{name: "prompt_version", since: capability.RolePermissionParts},
+	{name: "registered_model"},
+	{name: "registered_model_version", since: capability.RolePermissionParts},
+	{name: "review_queue", since: capability.RolePermissionParts},
+	{name: "run", since: capability.RolePermissionParts},
+	{name: resourceTypeScorer},
+	{name: "scorer_version", since: capability.RolePermissionParts},
+	{name: resourceTypeSkill, since: capability.Skills},
+	{name: "trace", since: capability.RolePermissionParts},
+	{name: resourceTypeWorkspace},
+}
+
+// rolePermissions are the words the tested releases have for what a
+// permission lets its holders do, the weakest first, and then the one that
+// takes away what another permission gives.
+var rolePermissions = []datedName{
+	{name: "READ"}, {name: permissionUse}, {name: "EDIT"}, {name: permissionManage},
+	{name: "DENY", since: capability.RolePermissionDeny},
+}
+
+// releasedOn returns, of a list of names, those that the release of a
+// server has. Only the release of a row is asked for: what else the row
+// needs is what its own objects need. A server that does not tell its
+// release is taken to have them all, and answers for itself.
+func releasedOn(info capability.ServerInfo, all []datedName) []string {
+	names := make([]string, 0, len(all))
+	for _, one := range all {
+		row, dated := capability.Lookup(one.since)
+		if dated && !info.Version.IsZero() && info.Version.Less(row.Since) {
+			continue
+		}
+		names = append(names, one.name)
+	}
+	return names
+}
+
+// laterNames says, for a description, which names of a list an older
+// supported release does not have, and from which release on each is there.
+func laterNames(all []datedName) string {
+	var releases []capability.Version
+	names := map[capability.Version][]string{}
+	for _, one := range all {
+		row, dated := capability.Lookup(one.since)
+		if !dated {
+			continue
+		}
+		if _, seen := names[row.Since]; !seen {
+			releases = append(releases, row.Since)
+		}
+		names[row.Since] = append(names[row.Since], one.name)
+	}
+	slices.SortFunc(releases, capability.Version.Compare)
+	parts := make([]string, len(releases))
+	for i, release := range releases {
+		verb := "need"
+		if len(names[release]) == 1 {
+			verb = "needs"
+		}
+		parts[i] = fmt.Sprintf("%s %s MLflow %s or newer", codeList(names[release]), verb, release)
+	}
+	return strings.Join(parts, "; ")
+}
+
+type rolePermissionResource struct {
+	data *providerData
+}
+
+func newRolePermissionResource() resource.Resource {
+	return &rolePermissionResource{}
+}
+
+// rolePermissionModel is the state of one permission of a role. No
+// configuration gives it a workspace: a permission is in the workspace of
+// its role, and the state keeps which one that was, to know the role by.
+type rolePermissionModel struct {
+	ID              types.Int64  `tfsdk:"id"`
+	RoleID          types.Int64  `tfsdk:"role_id"`
+	RoleWorkspace   types.String `tfsdk:"role_workspace"`
+	ResourceType    types.String `tfsdk:"resource_type"`
+	ResourcePattern types.String `tfsdk:"resource_pattern"`
+	Permission      types.String `tfsdk:"permission"`
+}
+
+func (r *rolePermissionResource) Metadata(
+	_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse,
+) {
+	resp.TypeName = req.ProviderTypeName + "_role_permission"
+}
+
+func (r *rolePermissionResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	everywhere := capability.ServerInfo{}
+	resp.Schema = schema.Schema{
+		MarkdownDescription: "One permission of a role of MLflow's basic-auth app: what the users who hold the role " +
+			"may do with the objects of one type, with all of them or with one. It is in the workspace of its role. " +
+			"A role has one permission at most for a type and a pattern.",
+		Attributes: map[string]schema.Attribute{
+			attrID: schema.Int64Attribute{
+				Computed: true,
+				MarkdownDescription: "Number the server gave the permission. It is not what `terraform import` " +
+					"takes: that is the role, the type and the pattern.",
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+			},
+			attrRoleID: schema.Int64Attribute{
+				Required: true,
+				MarkdownDescription: "Id of the role the permission belongs to: the `id` of an `mlflow_role`. **A " +
+					"change replaces the permission.**",
+				Validators:    []validator.Int64{int64validator.AtLeast(1)},
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplace()},
+			},
+			attrRoleWorkspace: schema.StringAttribute{
+				Computed: true,
+				MarkdownDescription: "Workspace of the role, as the server names it: the workspace the permission is " +
+					"in. The provider uses it to recognise the role. Nothing moves a role to another workspace, so a " +
+					"role that has the id of `role_id` in another one is a role that got the id after the role of " +
+					"this permission was deleted, and its permissions are neither taken over, changed nor removed.",
+				// Terraform plans a replacement, which another role_id is, as a
+				// create of its own, without a state to take a value from.
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			},
+			attrResourceType: schema.StringAttribute{
+				Required: true,
+				MarkdownDescription: fmt.Sprintf("Type of the objects the permission is for, in lower case as the "+
+					"server spells it. The tested MLflow releases have %s; a newer server may have more. Of these, "+
+					"%s. `%s` is the workspace of the role itself. **A change replaces the permission.**",
+					codeList(releasedOn(everywhere, roleResourceTypes)), laterNames(roleResourceTypes),
+					resourceTypeWorkspace),
+				Validators:    []validator.String{lowerCaseName{example: "registered_model"}},
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+			},
+			attrResourcePattern: schema.StringAttribute{
+				Required: true,
+				MarkdownDescription: fmt.Sprintf("Which objects of the type: `%s` for every one of them, in the "+
+					"workspace of the role, or the id or the name of one, 1 to %d characters, which is what a server "+
+					"on PostgreSQL stores. The server compares it exactly: a `%s` beside other characters stands for "+
+					"itself. For an `%s` it is the id as the server gives it out, a number without leading zeros; "+
+					"for a `%s` the id of its experiment, a `/` and its name, percent-encoded as in a URL where it "+
+					"has other characters than letters, digits, `-`, `.`, `_` and `~`; for a `%s` its name, or "+
+					"`@organization/name`; for a `%s` it is `%s` and nothing else. **A change replaces the "+
+					"permission.**", everyObject, maxResourcePatternLength, everyObject, resourceTypeExperiment,
+					resourceTypeScorer, resourceTypeSkill, resourceTypeWorkspace, everyObject),
+				Validators: []validator.String{
+					notBlank{}, stringvalidator.UTF8LengthAtMost(maxResourcePatternLength),
+				},
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+			},
+			attrPermission: schema.StringAttribute{
+				Required: true,
+				MarkdownDescription: fmt.Sprintf("What the holders of the role may do, in upper case as the server "+
+					"spells it. The tested MLflow releases have %s; a newer server may have more. Of these, %s. A "+
+					"`%s` takes `%s` and `%s` and no other. It changes in place.",
+					codeList(releasedOn(everywhere, rolePermissions)), laterNames(rolePermissions),
+					resourceTypeWorkspace, permissionUse, permissionManage),
+				Validators: []validator.String{choiceName{example: "READ"}},
+			},
+		},
+	}
+}
+
+func (r *rolePermissionResource) Configure(
+	_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse,
+) {
+	r.data = providerDataFrom(req.ProviderData, &resp.Diagnostics)
+}
+
+// scorerKey is the pattern of a permission for one scorer: the id of its
+// experiment as the server gives it out, a slash, and the name of the
+// scorer as a URL has it. The server builds the pattern it compares with
+// from the name with every character percent-encoded but letters, digits
+// and "-", ".", "_" and "~", the hexadecimal digits in upper case: a
+// permission for "12/my scorer" is stored, and gives nothing for the scorer
+// of that name, where "12/my%20scorer" does.
+var scorerKey = regexp.MustCompile(`^(0|[1-9][0-9]*)/((?:[A-Za-z0-9_.~-]|%[0-9A-F]{2})+)$`)
+
+// scorerNameAsStored writes the name of a scorer as the pattern of a
+// permission has it. What is written that way already, a "%" with two
+// hexadecimal digits in upper case, stays as it is.
+func scorerNameAsStored(name string) string {
+	var stored strings.Builder
+	for i := 0; i < len(name); i++ {
+		switch b := name[i]; {
+		case b >= 'A' && b <= 'Z', b >= 'a' && b <= 'z', b >= '0' && b <= '9', strings.IndexByte("_.~-", b) >= 0:
+			stored.WriteByte(b)
+		case b == '%' && i+2 < len(name) && isUpperHex(name[i+1]) && isUpperHex(name[i+2]):
+			stored.WriteString(name[i : i+3])
+			i += 2
+		default:
+			fmt.Fprintf(&stored, "%%%02X", b)
+		}
+	}
+	return stored.String()
+}
+
+func isUpperHex(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'A' && b <= 'F')
+}
+
+// skillKey reports whether a text is what the newest tested release takes
+// for one skill: its name, which has no slash, or "@organization/name".
+func skillKey(pattern string) bool {
+	if organization, name, scoped := strings.Cut(strings.TrimPrefix(pattern, "@"), "/"); strings.HasPrefix(pattern, "@") {
+		return scoped && organization != "" && name != "" && !strings.Contains(name, "/")
+	}
+	return pattern != "" && !strings.Contains(pattern, "/")
+}
+
+// rule is one thing that is wrong with a permission whatever the server.
+type rule struct {
+	attribute       string
+	summary, detail string
+}
+
+// invalidPattern titles the error for a pattern in a form that the type
+// does not have.
+const invalidPattern = "Invalid pattern"
+
+// broken returns what is wrong with a permission that every tested release
+// refuses, or that it would store as something else or for nothing. A value
+// that is not known yet is left for later: the apply looks once more.
+//
+// A pattern is held to what the newest tested release takes, for every
+// release. That release stores the id of an experiment as the number it
+// is, "077" as "77", which no plan could follow. The older ones store any
+// text, and compare it exactly: a pattern in another form is a permission
+// for nothing there.
+func (m rolePermissionModel) broken() []rule {
+	var rules []rule
+	resourceType, pattern, permission := m.ResourceType, m.ResourcePattern, m.Permission
+	if isSet(permission) && permission.ValueString() == noPermissions {
+		rules = append(rules, rule{attrPermission, "No permission is not a permission of a role", fmt.Sprintf(
+			"%s is a word MLflow knows and stores for no role: a role that has no permission for an object gives "+
+				"none for it. Take the permission away instead, or on MLflow %s or newer use DENY, which takes away "+
+				"what another permission gives.", noPermissions, denySince())})
+	}
+	if !isSet(resourceType) {
+		return rules
+	}
+	one := isSet(pattern) && pattern.ValueString() != everyObject
+	switch resourceType.ValueString() {
+	case resourceTypeWorkspace:
+		if one {
+			rules = append(rules, rule{attrResourcePattern, invalidPattern, fmt.Sprintf("A permission of the type "+
+				"%s is for the workspace of its role, and its pattern is %q and nothing else; got %q.",
+				resourceTypeWorkspace, everyObject, pattern.ValueString())})
+		}
+		if word := permission.ValueString(); isSet(permission) && word != noPermissions &&
+			word != permissionUse && word != permissionManage {
+			rules = append(rules, rule{attrPermission, "Invalid permission", fmt.Sprintf("A permission of the type %s "+
+				"is %s, which lets its holders into the workspace, or %s, which lets them manage it; got %s.",
+				resourceTypeWorkspace, permissionUse, permissionManage, word)})
+		}
+	case resourceTypeExperiment:
+		if one && !experimentIDPattern.MatchString(pattern.ValueString()) {
+			rules = append(rules, rule{attrResourcePattern, invalidPattern, fmt.Sprintf("The pattern of a permission "+
+				"for one experiment is the id of the experiment as the server gives it out: a number, in digits only "+
+				"and without leading zeros; got %q. For every experiment it is %q.", pattern.ValueString(), everyObject)})
+		}
+	case resourceTypeScorer:
+		if one && !scorerKey.MatchString(pattern.ValueString()) {
+			detail := fmt.Sprintf("The pattern of a permission for one scorer is the id of its experiment, as the server "+
+				"gives it out, a slash and the name of the scorer, such as 12/relevance; got %q. For every scorer it is "+
+				"%q.", pattern.ValueString(), everyObject)
+			// With the experiment in its place, what is wrong is how the name
+			// is written, and the error can show the way.
+			if experiment, name, found := strings.Cut(pattern.ValueString(), "/"); found && name != "" &&
+				experimentIDPattern.MatchString(experiment) {
+				detail += fmt.Sprintf(" The server compares the name as a URL has it: every character but letters, "+
+					"digits, \"-\", \".\", \"_\" and \"~\" as a %% and two hexadecimal digits in upper case. For the "+
+					"scorer %q of the experiment %s that is %q.", name, experiment, experiment+"/"+scorerNameAsStored(name))
+			}
+			rules = append(rules, rule{attrResourcePattern, invalidPattern, detail})
+		}
+	case resourceTypeSkill:
+		if one && !skillKey(pattern.ValueString()) {
+			rules = append(rules, rule{attrResourcePattern, invalidPattern, fmt.Sprintf("The pattern of a permission "+
+				"for one skill is its name, which has no slash, or @organization/name; got %q. For every skill it is "+
+				"%q.", pattern.ValueString(), everyObject)})
+		}
+	}
+	return rules
+}
+
+// denySince is the release the permission DENY came with.
+func denySince() capability.Version {
+	row, _ := capability.Lookup(capability.RolePermissionDeny)
+	return row.Since
+}
+
+// ValidateConfig refuses what no server takes as it is written, before a
+// server is asked.
+func (r *rolePermissionResource) ValidateConfig(
+	ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse,
+) {
+	var config rolePermissionModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	for _, broken := range config.broken() {
+		resp.Diagnostics.AddAttributeError(path.Root(broken.attribute), broken.summary, broken.detail)
+	}
+}
+
+// refusals is what a write must not send although the plan let it through:
+// values that no plan knew and that turned out to break a rule.
+func (m rolePermissionModel) refusals() diag.Diagnostics {
+	var diags diag.Diagnostics
+	for _, broken := range m.broken() {
+		diags.AddAttributeError(path.Root(broken.attribute), broken.summary,
+			broken.detail+" Nothing was sent to the server.")
+	}
+	return diags
+}
+
+// choices are the two values of a permission that MLflow takes from a
+// list, each with what the release of the server has. The lists grow with
+// the releases: a server newer than the tested ones is left to judge a
+// value itself, and a tested one is not sent what its release lacks.
+func (m rolePermissionModel) choices(info capability.ServerInfo) []choice {
+	return []choice{
+		{
+			attribute: path.Root(attrResourceType), what: "resource type", value: m.ResourceType,
+			known: releasedOn(info, roleResourceTypes),
+		},
+		{
+			attribute: path.Root(attrPermission), what: "permission", value: m.Permission,
+			known: releasedOn(info, rolePermissions),
+		},
+	}
+}
+
+// ModifyPlan says in the plan what the release of the server does not
+// have: a type or a permission that came with a later one. The server
+// would refuse either in the middle of an apply.
+func (r *rolePermissionResource) ModifyPlan(
+	ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse,
+) {
+	if req.Plan.Raw.IsNull() || !r.data.configured() {
+		// A destroy plans nothing. Without a client the provider block waits
+		// for values of this apply, and what only the server can tell stays
+		// open.
+		return
+	}
+	var planned rolePermissionModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &planned)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if req.State.Raw.IsNull() {
+		// A permission that is yet to be created may belong to a server that
+		// the same apply starts. Terraform plans it once more during the
+		// apply, right before the create.
+		if err := r.data.unanswered(ctx); err != nil {
+			resp.Diagnostics.AddWarning("The MLflow server does not answer yet",
+				fmt.Sprintf("%s.\n\nThe plan goes on without the server, which may be one that this apply starts: "+
+					"what the server refuses of this configuration is reported when the role permission is created.", err))
+			return
+		}
+	}
+	_, info, diags := r.data.server(ctx, capability.Roles)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	planChoices(info, resp, planned.choices(info)...)
+}
+
+// rolePermissionState is the state for a permission as the server returned
+// it, in the workspace that the server names for its role.
+func rolePermissionState(permission client.RolePermission, role client.Role) rolePermissionModel {
+	return rolePermissionModel{
+		ID:              types.Int64Value(int64(permission.ID)),
+		RoleID:          types.Int64Value(int64(permission.RoleID)),
+		RoleWorkspace:   types.StringValue(role.Workspace),
+		ResourceType:    types.StringValue(permission.ResourceType),
+		ResourcePattern: types.StringValue(permission.ResourcePattern),
+		Permission:      types.StringValue(permission.Permission),
+	}
+}
+
+// permissionOf finds the permission of the state among those of its role,
+// which is the one way to read it: the server has no call for a single
+// permission. It is found by its type and its pattern, of which a role has
+// one at most: that is the permission the state means, under whatever id.
+// The id is no help. One that is gone, or that a permission for another
+// type or pattern has, is what a permission leaves that somebody removed,
+// on SQLite the next one gets its id, and after an import there is none to
+// begin with. So the id of the state follows what is found here, and an
+// update and a delete name the id that this read gave.
+func (m rolePermissionModel) permissionOf(role client.Role) (client.RolePermission, bool) {
+	resourceType, pattern := m.ResourceType.ValueString(), m.ResourcePattern.ValueString()
+	index := slices.IndexFunc(role.Permissions, func(permission client.RolePermission) bool {
+		return permission.ResourceType == resourceType && permission.ResourcePattern == pattern
+	})
+	if index < 0 {
+		return client.RolePermission{}, false
+	}
+	return role.Permissions[index], true
+}
+
+// anotherRole reports whether a role that the server has under the role_id
+// of the state is not the role the permission was created for. A database
+// may give the id of a role that was deleted to the next one, and SQLite
+// does. Nothing moves a role to another workspace, so a role in another
+// one than the state has is such a role, and what it holds for the type and
+// the pattern is a permission of somebody else: every workspace that the
+// server creates gets roles with a permission for the workspace itself. A
+// role that took the id in the same workspace cannot be told from the role
+// of the state, as for mlflow_role. A state without the workspace is one
+// that an import has not completed yet.
+func (m rolePermissionModel) anotherRole(role client.Role) bool {
+	return isSet(m.RoleWorkspace) && m.RoleWorkspace.ValueString() != role.Workspace
+}
+
+// anotherRolePermissionSummary titles what is said of such a role.
+const anotherRolePermissionSummary = "The role of the permission is another one than the one in the state"
+
+// anotherRoleText says what the server holds under the role_id of the
+// state, and how it came to. What the operation does about it follows the
+// text.
+func (m rolePermissionModel) anotherRoleText(role client.Role) string {
+	return fmt.Sprintf("The server has a role with the id %d in the workspace %q, named %q, and the Terraform state "+
+		"has a permission for %s of the role with that id in the workspace %q. Nothing moves a role to another "+
+		"workspace: the role of the state was deleted, which deleted this permission with it, and its id was given to "+
+		"another one, as a server does whose database is SQLite.",
+		role.ID, role.Workspace, role.Name, m.target(), m.RoleWorkspace.ValueString())
+}
+
+// importID is what `terraform import` takes for the permission.
+func (m rolePermissionModel) importID() string {
+	return fmt.Sprintf("%d/%s/%s", m.RoleID.ValueInt64(), m.ResourceType.ValueString(), m.ResourcePattern.ValueString())
+}
+
+// target names what a permission is for, in a sentence.
+func (m rolePermissionModel) target() string {
+	return rolePermissionTarget(m.ResourceType.ValueString(), m.ResourcePattern.ValueString())
+}
+
+// rolePermissionTarget names the objects of a type that a pattern selects.
+// A permission of the type workspace is for the workspace of the role, and
+// its pattern, which is always "*", names nothing.
+func rolePermissionTarget(resourceType, pattern string) string {
+	noun := strings.ReplaceAll(resourceType, "_", " ")
+	switch {
+	case resourceType == resourceTypeWorkspace:
+		return "the workspace"
+	case pattern == everyObject:
+		return "every " + noun
+	default:
+		return fmt.Sprintf("the %s %q", noun, pattern)
+	}
+}
+
+// Create reads the role before it adds the permission. The server lets a
+// permission be added to a role of its own, in which it keeps what one user
+// holds directly, and the provider does not: see serversOwnRole.
+func (r *rolePermissionResource) Create(
+	ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse,
+) {
+	var plan rolePermissionModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	mlflow, info, diags := r.data.server(ctx, capability.Roles)
+	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(plan.refusals()...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	what := rolePermissionKind
+	roleID := plan.RoleID.ValueInt64()
+	const summary = "Cannot create the role permission"
+	role, err := mlflow.GetRole(ctx, roleID)
+	switch {
+	case client.IsNotFound(err):
+		resp.Diagnostics.AddAttributeError(path.Root(attrRoleID), "The role does not exist", noSuchRole(roleID))
+		return
+	case err != nil:
+		resp.Diagnostics.AddError(summary, fmt.Sprintf("The provider reads the role of a permission before it adds "+
+			"the permission, and that failed: %s\n\nNothing was created.",
+			sentence(roleFailure(what, err, workspaceOfProvider))))
+		return
+	case role.Direct():
+		resp.Diagnostics.AddAttributeError(path.Root(attrRoleID), "The role is one of the server's own",
+			serversOwnRole(role)+" Nothing was created.")
+		return
+	}
+	created, err := mlflow.AddRolePermission(ctx, roleID, plan.ResourceType.ValueString(),
+		plan.ResourcePattern.ValueString(), plan.Permission.ValueString())
+	if err != nil {
+		resp.Diagnostics.Append(rolePermissionAddFailure(ctx, mlflow, info, plan, err))
+		return
+	}
+	stored := created
+	switch read, err := mlflow.GetRole(ctx, roleID); {
+	case err != nil:
+		// The permission exists. Without it in the state the next apply
+		// would be told that the role has one already.
+		resp.Diagnostics.Append(resp.State.Set(ctx, rolePermissionState(created, role))...)
+		resp.Diagnostics.AddError("The role permission was created and could not be read",
+			fmt.Sprintf("The permission for %s was added to the role with the id %d, and reading it back failed: %s\n\n"+
+				"It is in the Terraform state. %s", plan.target(), roleID,
+				roleFailure(what, err, workspaceOfProvider), taintedNote))
+		return
+	default:
+		role = read
+		if found, has := rolePermissionState(created, read).permissionOf(read); has {
+			stored = found
+		}
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, rolePermissionState(stored, role))...)
+	if stored.ResourcePattern != plan.ResourcePattern.ValueString() {
+		resp.Diagnostics.AddAttributeError(path.Root(attrResourcePattern), "The server stored another pattern",
+			fmt.Sprintf("The permission was added with the pattern %q, and the server stored it as %q. The Terraform "+
+				"state has what the server holds. Write the pattern as the server stores it. %s",
+				plan.ResourcePattern.ValueString(), stored.ResourcePattern, taintedNote))
+	}
+}
+
+// noSuchRole is the error for a role_id the server has no role for.
+func noSuchRole(roleID int64) string {
+	return fmt.Sprintf("The server has no role with the id %d, which is what %s names. Nothing was created.",
+		roleID, attrRoleID)
+}
+
+// rolePermissionAddFailure turns the error of an add into a diagnostic.
+// Three answers leave open what the role holds for the type and the
+// pattern: one is there already, the answer was lost, or the database
+// refused something. For each the role is read before anything is said,
+// nothing the server said is repeated where it has the words of a database
+// in it, and nothing is taken over: the provider cannot tell a permission
+// that its own request made from one that was there before.
+func rolePermissionAddFailure(
+	ctx context.Context, mlflow *client.Client, info capability.ServerInfo, plan rolePermissionModel, cause error,
+) diag.Diagnostic {
+	const summary = "Cannot create the role permission"
+	what := rolePermissionKind
+	roleID := plan.RoleID.ValueInt64()
+	taken, ambiguous, refused := client.IsAlreadyExists(cause), client.IsAmbiguousWrite(cause), client.IsBadRequest(cause)
+	switch {
+	case client.IsNotFound(cause):
+		return diag.NewAttributeErrorDiagnostic(path.Root(attrRoleID), "The role does not exist", noSuchRole(roleID))
+	case client.IsInvalidParameter(cause):
+		// MLflow's own sentence, which lists what the release takes.
+		detail := what.explain(cause, workspaceOfProvider)
+		if strange := strangeChoices(plan.choices(info)...); strange != "" {
+			detail = sentence(detail) + "\n\n" + strange
+		}
+		return diag.NewErrorDiagnostic(summary, detail)
+	case !taken && !ambiguous && !refused:
+		return diag.NewErrorDiagnostic(summary, roleFailure(what, cause, workspaceOfProvider))
+	}
+	said := sentence(what.explain(cause, workspaceOfProvider))
+	if refused {
+		// Without the words of the database.
+		said = "The database of the MLflow server refused to store the permission."
+	}
+	command := what.importCommand(shellWord(plan.importID()))
+	role, err := mlflow.GetRole(ctx, roleID)
+	existing, found := plan.permissionOf(role)
+	switch {
+	case client.IsNotFound(err):
+		return diag.NewAttributeErrorDiagnostic(path.Root(attrRoleID), "The role does not exist", noSuchRole(roleID))
+	case err != nil && taken:
+		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("The server answered that the role with the id %d already "+
+			"has a permission for %s. The provider then read the role, to say how to import that permission, and "+
+			"that failed: %s", roleID, plan.target(), roleFailure(what, err, workspaceOfProvider)))
+	case err != nil:
+		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("%s\n\nThe provider then read the role with the id %d, to "+
+			"see whether the request was applied, and that failed too: %s\n\nIf the role has a permission for %s "+
+			"now, import it before the next apply, or remove it on the server:\n\n  %s\n\n%s",
+			said, roleID, sentence(roleFailure(what, err, workspaceOfProvider)), plan.target(), command,
+			importCommandNote))
+	case !found && taken:
+		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("The server answered that the role %q already has a "+
+			"permission for %s, and the role has none when it is read: it may have been removed in between. Apply "+
+			"again.", role.Name, plan.target()))
+	case !found && refused:
+		return diag.NewErrorDiagnostic(summary, said+" A value of the permission is then what the database does not "+
+			"take, for example a pattern that is too long for its column. The role has no such permission.")
+	case !found:
+		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("%s\n\nThe role %q has no permission for %s, so the "+
+			"request was not applied. Apply again.", said, role.Name, plan.target()))
+	case taken:
+		return diag.NewErrorDiagnostic("The role permission already exists", fmt.Sprintf("The role %q, with the id "+
+			"%d, already has a permission for %s: %s, with the id %d. A role has one permission for a type and a "+
+			"pattern, whatever it lets. The provider does not take over a permission it did not create. To manage "+
+			"this one, import it:\n\n  %s\n\n%s",
+			role.Name, roleID, plan.target(), existing.Permission, int64(existing.ID), command, importCommandNote))
+	default:
+		return diag.NewErrorDiagnostic("The creation of the role permission was not confirmed", fmt.Sprintf("%s\n\n"+
+			"The role %q, with the id %d, has a permission for %s now: %s, with the id %d. The provider cannot tell "+
+			"whether this request created it or whether it was there before, and takes over nothing on a guess. If "+
+			"this run created it, import it, or remove it on the server before the next apply:\n\n  %s\n\n%s",
+			said, role.Name, roleID, plan.target(), existing.Permission, int64(existing.ID), command, importCommandNote))
+	}
+}
+
+// Read finds the permission among those of its role. A role that is gone
+// took its permissions along; a refusal is never that.
+func (r *rolePermissionResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var state rolePermissionModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	mlflow, _, diags := r.data.server(ctx, capability.Roles)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	roleID := state.RoleID.ValueInt64()
+	// Only an import leaves the id open: this is the read that completes
+	// it.
+	imported := state.ID.IsNull()
+	origin := workspaceOfState
+	if imported {
+		origin = workspaceOfImportID
+	}
+	role, err := mlflow.GetRole(ctx, roleID)
+	switch {
+	case client.IsNotFound(err):
+		// The server says, as an MLflow error about the role itself, that it
+		// does not exist, and it deletes a role with its permissions.
+		tflog.Info(ctx, "the role of the permission no longer exists, and the permission leaves the state",
+			map[string]any{attrRoleID: roleID})
+		resp.State.RemoveResource(ctx)
+		return
+	case err != nil:
+		resp.Diagnostics.AddError("Cannot read the role permission", roleFailure(rolePermissionKind, err, origin))
+		return
+	case imported && role.Direct():
+		resp.Diagnostics.AddError("The role is one of the server's own", serversOwnRole(role)+" Nothing was imported.")
+		return
+	case state.anotherRole(role):
+		// What this role holds for the type and the pattern is not the
+		// permission of the state, and is not read as it.
+		resp.Diagnostics.AddWarning(anotherRolePermissionSummary, state.anotherRoleText(role)+" The resource leaves "+
+			"the state, and the plan shows a create: for the role of the configuration where role_id takes the id of "+
+			"an mlflow_role, and for the role that has the id now where the configuration has the number written out.")
+		resp.State.RemoveResource(ctx)
+		return
+	}
+	permission, found := state.permissionOf(role)
+	if !found {
+		tflog.Info(ctx, "the role no longer has the permission, which leaves the state", map[string]any{
+			attrRoleID: roleID, attrResourceType: state.ResourceType.ValueString(),
+			attrResourcePattern: state.ResourcePattern.ValueString(),
+		})
+		resp.State.RemoveResource(ctx)
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, rolePermissionState(permission, role))...)
+}
+
+// Update changes what the permission lets, which is all of a permission
+// that the server changes.
+//
+// The request names the permission by its id and nothing else, and an id
+// may have gone to another permission since the plan was made: of another
+// role, with the id of the role, on a server whose database gives ids out
+// again. So the role is read first. The update goes to the permission that
+// the role of the state has for the type and the pattern, under the id that
+// this read gave, or nowhere.
+func (r *rolePermissionResource) Update(
+	ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse,
+) {
+	var plan, state rolePermissionModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	mlflow, info, diags := r.data.server(ctx, capability.Roles)
+	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(plan.refusals()...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	what := rolePermissionKind
+	const (
+		summary = "Cannot change the role permission"
+		gone    = "\n\nThe permission was removed on the server since the plan was made. Plan again: it will be planned " +
+			"to be created."
+	)
+	roleID := state.RoleID.ValueInt64()
+	role, err := mlflow.GetRole(ctx, roleID)
+	switch {
+	case client.IsNotFound(err):
+		resp.Diagnostics.AddError(summary, sentence(what.explain(err, workspaceOfState))+"\n\nThe role was deleted on "+
+			"the server since the plan was made, and its permissions with it. Plan again: the permission will be "+
+			"planned to be created.")
+		return
+	case err != nil:
+		resp.Diagnostics.AddError(summary, fmt.Sprintf("The provider reads the role of a permission before it changes "+
+			"the permission, and that failed: %s\n\nNothing was changed.",
+			sentence(roleFailure(what, err, workspaceOfState))))
+		return
+	case state.anotherRole(role):
+		resp.Diagnostics.AddError(anotherRolePermissionSummary, state.anotherRoleText(role)+" Nothing was changed. Plan "+
+			"again: the resource leaves the state.")
+		return
+	}
+	current, found := state.permissionOf(role)
+	if !found {
+		resp.Diagnostics.AddError(summary, fmt.Sprintf("The role %q has no permission for %s any more.%s",
+			role.Name, state.target(), gone))
+		return
+	}
+	err = mlflow.SetRolePermission(ctx, int64(current.ID), plan.Permission.ValueString())
+	switch {
+	case err == nil:
+	case client.IsNotFound(err):
+		resp.Diagnostics.AddError(summary, sentence(what.explain(err, workspaceOfState))+gone)
+		return
+	case client.IsAmbiguousWrite(err):
+		resp.Diagnostics.AddError("The change of the role permission was not confirmed",
+			sentence(what.explain(err, workspaceOfState))+"\n\nThe Terraform state was not changed. Apply again: an "+
+				"update sets a value, so it does no harm when it arrives twice.")
+		return
+	case client.IsInvalidParameter(err):
+		detail := what.explain(err, workspaceOfState)
+		if strange := strangeChoices(plan.choices(info)...); strange != "" {
+			detail = sentence(detail) + "\n\n" + strange
+		}
+		resp.Diagnostics.AddError(summary, detail)
+		return
+	default:
+		resp.Diagnostics.AddError(summary, roleFailure(what, err, workspaceOfState))
+		return
+	}
+	role, err = mlflow.GetRole(ctx, roleID)
+	if err != nil {
+		resp.Diagnostics.AddError("The role permission was changed and could not be read",
+			roleFailure(what, err, workspaceOfState))
+		return
+	}
+	permission, found := state.permissionOf(role)
+	if !found {
+		resp.Diagnostics.AddError(summary, fmt.Sprintf("The permission was changed, and the role %q does not have it "+
+			"when it is read.%s", role.Name, gone))
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, rolePermissionState(permission, role))...)
+}
+
+// Delete reads the role before it removes the permission, for the reason
+// Update does: the request names an id, which may be that of a permission
+// of another role by now. What is removed is the permission that the role
+// of the state has for the type and the pattern, and where that role or
+// that permission is gone, the destroy has nothing left to do.
+func (r *rolePermissionResource) Delete(
+	ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse,
+) {
+	var state rolePermissionModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	mlflow, _, diags := r.data.server(ctx, capability.Roles)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	what := rolePermissionKind
+	const summary = "Cannot delete the role permission"
+	roleID := state.RoleID.ValueInt64()
+	role, gone, err := roleOrGone(ctx, mlflow, roleID, state.RoleWorkspace)
+	switch {
+	case gone:
+		// The server deletes a role with its permissions.
+		return
+	case err != nil:
+		resp.Diagnostics.AddError(summary, fmt.Sprintf("The provider reads the role of a permission before it removes "+
+			"the permission, and that failed: %s\n\nNothing was removed.",
+			sentence(roleFailure(what, err, workspaceOfState))))
+		return
+	case state.anotherRole(role):
+		resp.Diagnostics.AddWarning("The role permission was gone already", state.anotherRoleText(role)+" Nothing was "+
+			"removed.")
+		return
+	}
+	current, found := state.permissionOf(role)
+	if !found {
+		return
+	}
+	err = mlflow.RemoveRolePermission(ctx, int64(current.ID))
+	if err == nil || client.IsNotFound(err) {
+		return
+	}
+	detail := roleFailure(what, err, workspaceOfState)
+	// Two answers do not say what became of the permission: a write whose
+	// answer was lost, and the refusal of the basic-auth app, which is also
+	// its answer for a permission that is gone. A read of the role tells,
+	// and without one nothing is said of what the server holds.
+	if client.IsAmbiguousWrite(err) || client.IsPermissionDenied(err) {
+		after, went, readErr := roleOrGone(ctx, mlflow, roleID, state.RoleWorkspace)
+		_, left := state.permissionOf(after)
+		switch {
+		case went, readErr == nil && (!left || state.anotherRole(after)):
+			return
+		case readErr != nil:
+			detail = fmt.Sprintf("%s\n\nWhether the permission is removed is not known, because reading its role "+
+				"failed too: %s", sentence(detail), roleFailure(what, readErr, workspaceOfState))
+		default:
+			detail = sentence(detail) + "\n\nThe permission is still there."
+		}
+	}
+	resp.Diagnostics.AddError(summary, detail)
+}
+
+// ImportState takes "<role_id>/<resource_type>/<resource_pattern>": what
+// the server holds unique, and what somebody who looks at a role can write
+// down. The pattern comes last and is taken whole, because it may have a
+// slash in it. There is no workspace in front: a permission is in the
+// workspace of its role, and the id of the role is a number, which the
+// name of a workspace in its place is not.
+func (r *rolePermissionResource) ImportState(
+	ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse,
+) {
+	parts := strings.SplitN(req.ID, "/", 3)
+	if len(parts) != 3 || !roleID.MatchString(parts[0]) || !lowerCaseNamePattern.MatchString(parts[1]) || parts[2] == "" {
+		resp.Diagnostics.AddError("Invalid import ID", invalidRolePermissionImportID(req.ID))
+		return
+	}
+	id, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid import ID", invalidRolePermissionImportID(req.ID))
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(attrRoleID), id)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(attrResourceType), parts[1])...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(attrResourcePattern), parts[2])...)
+}
+
+func invalidRolePermissionImportID(id string) string {
+	return fmt.Sprintf("Expected <role_id>/<resource_type>/<resource_pattern>, such as 5/registered_model/fraud-detector "+
+		"or '5/experiment/*'; got %q. The id of the role comes first and is a number, the type is in lower case, and "+
+		"the pattern comes last and is taken whole, a slash in it included. A permission is in the workspace of its "+
+		"role, so its import ID has no workspace in front.", id)
+}
