@@ -959,15 +959,34 @@ func TestRolePermissionUpdate(t *testing.T) {
 			},
 		},
 		{
-			// The id of the state is that of another permission of the role by
-			// now, which is not the one to change.
-			name: "the permission has another id by now: the update names the one the role has", config: manage,
-			state: permissionProbe(attributes{"id": int64(4)}),
-			script: func(t *testing.T, server *scripted) {
-				server.on(roleGetRoute, roleFound(t), managed(t)).on(permissionUpdateRoute, updated(t))
+			// Somebody removed the permission and added it again since the
+			// state was read. The plan has the id of the state, and a state
+			// with the id of today is none that either CLI takes from an
+			// apply: nothing is sent, and the read before the next plan has
+			// the id.
+			name: "the permission has another id by now: nothing is sent", config: manage,
+			state:     permissionProbe(attributes{"id": int64(4)}),
+			script:    func(t *testing.T, server *scripted) { server.on(roleGetRoute, roleFound(t)) },
+			wantState: permissionProbe(attributes{"id": int64(4)}), wantRequests: []string{roleRead},
+			wantErrors: []string{
+				"Cannot change the role permission",
+				`The permission of the role "probe-role" for every experiment has the id 3 on the server, and the Terraform ` +
+					"state has the id 4 for it: it was removed and added again since the state was read. Nothing was changed. " +
+					"Plan again, with the refresh that a plan has unless it is given `-refresh=false`: the read before that " +
+					"plan finds the permission under the id it has, and the change goes to that one.",
 			},
-			wantState:    permissionProbe(attributes{"permission": "MANAGE"}),
-			wantRequests: []string{roleRead, permissionUpdate, roleRead},
+		},
+		{
+			// The plan of such a state has no id either.
+			name: "a state without the id of the permission: nothing is sent", config: manage,
+			state:     permissionProbe(attributes{"id": nil}),
+			script:    func(t *testing.T, server *scripted) { server.on(roleGetRoute, roleFound(t)) },
+			wantState: permissionProbe(attributes{"id": nil}), wantRequests: []string{roleRead},
+			wantErrors: []string{
+				"Cannot change the role permission",
+				`The permission of the role "probe-role" for every experiment has the id 3 on the server, and the Terraform ` +
+					"state has no id for it: it was not read since it was created. Nothing was changed. Plan again",
+			},
 		},
 		{
 			name: "the role is gone: nothing is sent", config: manage,

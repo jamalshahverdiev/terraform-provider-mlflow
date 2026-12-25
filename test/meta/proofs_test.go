@@ -1,9 +1,13 @@
 package meta
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -51,25 +55,31 @@ func testFunctions(t *testing.T) map[string][]string {
 		if !strings.HasSuffix(parsed.Name.Name, "_test") {
 			continue
 		}
-		for _, declaration := range parsed.Decls {
-			function, ok := declaration.(*ast.FuncDecl)
-			if !ok || function.Body == nil {
-				continue
-			}
-			var names []string
-			ast.Inspect(function.Body, func(node ast.Node) bool {
-				if identifier, ok := node.(*ast.Ident); ok {
-					names = append(names, identifier.Name)
-				}
-				return true
-			})
-			used[function.Name.Name] = append(used[function.Name.Name], names...)
-		}
+		usedIn(parsed, used)
 	}
 	if len(used) == 0 {
 		t.Fatal("internal/provider has no test functions; the test reads the wrong files")
 	}
 	return used
+}
+
+// usedIn adds, for every function and method of a file, the names its body
+// uses.
+func usedIn(parsed *ast.File, used map[string][]string) {
+	for _, declaration := range parsed.Decls {
+		function, ok := declaration.(*ast.FuncDecl)
+		if !ok || function.Body == nil {
+			continue
+		}
+		var names []string
+		ast.Inspect(function.Body, func(node ast.Node) bool {
+			if identifier, ok := node.(*ast.Ident); ok {
+				names = append(names, identifier.Name)
+			}
+			return true
+		})
+		used[function.Name.Name] = append(used[function.Name.Name], names...)
+	}
 }
 
 // reach returns every name a function uses, itself or through the
@@ -186,5 +196,135 @@ func TestReach(t *testing.T) {
 	// A helper that names itself and is named twice is read once.
 	if got["steps"] != 2 || got["Config"] != 1 {
 		t.Errorf("reach() counts steps %d times and Config %d times, want 2 and 1", got["steps"], got["Config"])
+	}
+}
+
+// acceptancePrefix is what hack/testacc.sh selects the tests of a lane by,
+// and what its tally counts them by.
+const acceptancePrefix = "TestAcc"
+
+// asksForTheRun are the two functions of internal/acctest of which every
+// acceptance test calls one, and no other test does. Use gives a test its
+// server: outside a run of the acceptance tests it skips the test, and in a
+// lane it fails the test for a server that is declared and is not there.
+// Enabled is for the few tests that drive the CLI against no server of the
+// lane, an address where nothing listens or a stand-in: it says whether the
+// run is one of the acceptance tests.
+var asksForTheRun = []string{"Use", "Enabled"}
+
+// uncounted lists the tests of the module whose names start with the prefix
+// of the acceptance tests and that never ask whether the run is one of
+// them, each with its file. A test asks in its body or in a function of its
+// package that it calls; the tests of a directory that are in two packages,
+// as those of the provider are, are read as two.
+func uncounted(sources map[string]string) ([]string, int, error) {
+	type testPackage struct{ dir, name string }
+	functions := map[testPackage]map[string][]string{}
+	tests := map[testPackage]map[string]string{}
+	for file, source := range sources {
+		parsed, err := parser.ParseFile(token.NewFileSet(), file, source, 0)
+		if err != nil {
+			return nil, 0, err
+		}
+		in := testPackage{filepath.ToSlash(filepath.Dir(file)), parsed.Name.Name}
+		if functions[in] == nil {
+			functions[in], tests[in] = map[string][]string{}, map[string]string{}
+		}
+		usedIn(parsed, functions[in])
+		for _, declaration := range parsed.Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if ok && function.Recv == nil && strings.HasPrefix(function.Name.Name, acceptancePrefix) {
+				tests[in][function.Name.Name] = file
+			}
+		}
+	}
+	var without []string
+	counted := 0
+	for in, named := range tests {
+		for name, file := range named {
+			counted++
+			uses := reach(functions[in], name)
+			if !slices.ContainsFunc(asksForTheRun, func(asks string) bool { return uses[asks] > 0 }) {
+				without = append(without, fmt.Sprintf("%s in %s", name, file))
+			}
+		}
+	}
+	slices.Sort(without)
+	return without, counted, nil
+}
+
+// TestOnlyAcceptanceTestsStartWithTestAcc: hack/testacc.sh runs every test
+// of the module whose name starts with TestAcc, and its tally counts each
+// that passed against ACCEPTANCE_TESTS. A unit test of such a name, which
+// TestAccessOfSomething would be, passes on every lane without asking a
+// server, and stands in that number for an acceptance test that is gone.
+//
+// So every test of the prefix has to be one that only a run of the
+// acceptance tests runs: it asks for a server of the lane, or whether the
+// run is such a run (asksForTheRun). This reads names, as the test of the
+// proofs does: it finds a test that never gets to either question, and not
+// one that asks and then does nothing with the answer.
+func TestOnlyAcceptanceTestsStartWithTestAcc(t *testing.T) {
+	t.Parallel()
+	// The prefix of this test is the one the run selects and counts by.
+	if script := read(t, "hack/testacc.sh"); !strings.Contains(script, "-run '^"+acceptancePrefix+"'") {
+		t.Errorf("hack/testacc.sh does not select its tests with -run '^%s'", acceptancePrefix)
+	}
+	if tally := read(t, "internal/acctest/tally/main.go"); !strings.Contains(tally, fmt.Sprintf("acceptancePrefix = %q", acceptancePrefix)) {
+		t.Errorf("the tally of internal/acctest does not count the tests that start with %s", acceptancePrefix)
+	}
+	// Every test file that `go test ./...` reads: the module, without the
+	// module of the tools and without what a dot hides.
+	sources := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			_, nested := os.Stat(filepath.Join(path, "go.mod"))
+			if relative != "." && (strings.HasPrefix(entry.Name(), ".") || nested == nil) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(relative, "_test.go") {
+			sources[filepath.ToSlash(relative)] = read(t, relative)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	without, counted, err := uncounted(sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counted == 0 {
+		t.Fatalf("no test of the module starts with %s; the test reads the wrong files", acceptancePrefix)
+	}
+	for _, test := range without {
+		t.Errorf("%s starts with %s and calls none of %v of internal/acctest: hack/testacc.sh runs it and counts it as "+
+			"an acceptance test that passed, on a lane whose servers it did not ask. Give a unit test another name",
+			test, acceptancePrefix, asksForTheRun)
+	}
+
+	// What the reading finds, and what it lets through.
+	probes := map[string]string{
+		"internal/provider/unit_test.go": "package provider\nfunc TestAccessIsTheSame(t *testing.T) { compare(t) }\n" +
+			"func TestAccThing_unit(t *testing.T) { compare(t) }\nfunc compare(t *testing.T) {}\n",
+		"internal/provider/acc_test.go": "package provider_test\nfunc TestAccThing_basic(t *testing.T) { inPlaces(t) }\n" +
+			"func inPlaces(t *testing.T) { acctest.Use(t, acctest.Plain) }\nfunc TestThing(t *testing.T) {}\n" +
+			"func TestAccThing_noServer(t *testing.T) { if !acctest.Enabled() { t.Skip() } }\n",
+	}
+	found, counted, err := uncounted(probes)
+	want := []string{
+		"TestAccThing_unit in internal/provider/unit_test.go", "TestAccessIsTheSame in internal/provider/unit_test.go",
+	}
+	if err != nil || counted != 4 || !slices.Equal(found, want) {
+		t.Errorf("uncounted() = %v of %d tests, %v; want %v of 4", found, counted, err, want)
 	}
 }

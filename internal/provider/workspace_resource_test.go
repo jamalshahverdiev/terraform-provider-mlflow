@@ -207,11 +207,30 @@ func TestAccWorkspaceResource_drift(t *testing.T) {
 // has the import command, and nothing of what the server said about the
 // name, which ends in the words of its database. The workspace stays as it
 // was. Imported, it plans nothing but what the configuration says.
+//
+// The workspace of somebody else has an artifact root, which the
+// configuration leaves to whoever set it. On a lane whose release stores a
+// relative path for one, it is such a path, which no configuration of the
+// provider may name: imported, the workspace keeps it while its description
+// changes, and the update names the description and nothing else. A newer
+// release refuses such a root to the second client in a sentence of its
+// own, and the workspace of the test has an absolute path there.
 func TestAccWorkspaceResource_nameConflict(t *testing.T) {
 	t.Parallel()
 	inPlaces(t, withWorkspaces(), func(t *testing.T, s site) {
-		name := s.workspaceName(t)
-		config := s.oneWorkspace(name, `description = "Of the configuration."`)
+		direct := s
+		s, sent := s.through(t)
+		name := direct.workspaceName(t)
+		const relative, absolute = "tfacc/relative", "/mnt/tfacc/kept"
+		// Decided from the release the lane declares, and never from what
+		// the server does.
+		storesRelative := s.target.Declared.Version.Less(capability.WorkspaceRootChecked())
+		root := absolute
+		if storesRelative {
+			root = relative
+		}
+		config := s.oneWorkspace(name, `description = "Of the configuration."`,
+			"lifecycle {\n    ignore_changes = [default_artifact_root]\n  }")
 
 		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: acctest.ProviderFactories(),
@@ -219,7 +238,20 @@ func TestAccWorkspaceResource_nameConflict(t *testing.T) {
 			Steps: []resource.TestStep{
 				{
 					PreConfig: func() {
-						_, err := s.admin.CreateWorkspace(t.Context(), client.WorkspaceSettings{Name: name, Description: "Of somebody else."})
+						settings := client.WorkspaceSettings{Name: name, Description: "Of somebody else.", DefaultArtifactRoot: relative}
+						_, err := s.admin.CreateWorkspace(t.Context(), settings)
+						if storesRelative {
+							do(t, "create the workspace that holds the name, with a relative path for its root", err)
+							return
+						}
+						const refusal = "Invalid value for 'default_artifact_root'. Expected a URI (for example " +
+							"'s3://bucket/prefix' or 'mlflow-artifacts:/prefix') or an absolute path, got '" + relative + "'."
+						if !client.IsInvalidParameter(err) || !strings.Contains(said(err), refusal) {
+							t.Fatalf("a workspace with the relative path %q for its root is answered with %s, want the refusal %q",
+								relative, said(err), refusal)
+						}
+						settings.DefaultArtifactRoot = absolute
+						_, err = s.admin.CreateWorkspace(t.Context(), settings)
 						do(t, "create the workspace that holds the name", err)
 					},
 					Config: config,
@@ -229,8 +261,8 @@ func TestAccWorkspaceResource_nameConflict(t *testing.T) {
 				},
 				{
 					PreConfig: func() {
-						if got := s.theWorkspace(t, name).Description; got != "Of somebody else." {
-							t.Fatalf("the create that was refused changed the workspace: its description is %q", got)
+						if got := s.theWorkspace(t, name); got.Description != "Of somebody else." || got.DefaultArtifactRoot != root {
+							t.Fatalf("the create that was refused changed the workspace: it is %+v", got)
 						}
 					},
 					Config:        config,
@@ -244,7 +276,18 @@ func TestAccWorkspaceResource_nameConflict(t *testing.T) {
 					Config:           config,
 					ConfigPlanChecks: preApply(plans(workspaceAddress, plancheck.ResourceActionUpdate)),
 					ConfigStateChecks: []statecheck.StateCheck{
-						s.workspaceIs(workspaceAddress, heldWorkspace{name: name, description: "Of the configuration."}),
+						s.workspaceIs(workspaceAddress, heldWorkspace{name: name, description: "Of the configuration.", root: root}),
+					},
+					Check: func(*terraform.State) error {
+						// The create that was refused is a write too.
+						updates := slices.DeleteFunc(workspaceWrites(sent()), func(write string) bool {
+							return !strings.HasPrefix(write, "PATCH ")
+						})
+						want := "/api/3.0/mlflow/workspaces/" + name + ` {"description":"Of the configuration."}`
+						if len(updates) != 1 || !strings.HasSuffix(updates[0], want) {
+							return fmt.Errorf("the provider updated the workspace with %q, want one request that ends with %q", updates, want)
+						}
+						return nil
 					},
 				},
 			},

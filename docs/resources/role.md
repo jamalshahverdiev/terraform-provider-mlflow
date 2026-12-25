@@ -136,9 +136,10 @@ without them works: an administrator of the server needs no role.
 
 **`__user_<id>__`.** In roles of this name the server keeps the permissions
 that a single user holds directly, one role for each workspace. It makes such a
-role itself, when the user creates something, and deletes it with the user.
-This resource does not manage them: a name that starts with `__user_` is an
-error, and so is the import of such a role.
+role itself, the first time the user creates something in a workspace or is
+granted a permission of its own there, and deletes it with the user. This
+resource does not manage them: a name that starts with `__user_` is an error,
+and so is the import of such a role.
 
 ## A role that was deleted and created again on the server
 
@@ -201,7 +202,8 @@ details and the way on.
 A role is imported by its `id`, on a server with workspaces also with the
 workspace in front. With one in front the import fails when the role is in
 another workspace, and names both. Without one, `workspace` is read from the
-server.
+server. A server without workspaces takes `default` in front, the one workspace
+it reports, and no other name.
 
 ```shell
 # By the id of the role, a number. A role cannot be imported by its name.

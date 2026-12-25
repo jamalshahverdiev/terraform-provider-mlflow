@@ -454,6 +454,60 @@ func TestAccUserResource_anotherAccount(t *testing.T) {
 	})
 }
 
+// A plan that no read precedes has the user of the state to delete, and
+// names it by its name. Where somebody deleted that user and created it
+// again, the account of today is none of this resource's: the plan of the
+// destroy says nothing of what that account holds, the destroy deletes
+// nothing and says so, and the account keeps the role it was given.
+//
+// What must not be printed is looked for where it is printed first: the
+// same plan names the role of the account of the state, while that one is
+// still there. SQLite gives the id of its newest user to the next one, so a
+// user that the test makes in between keeps the id of the state from going
+// to the account that is created again.
+func TestAccUserResource_withoutARefresh(t *testing.T) {
+	target := acctest.Use(t, acctest.Auth)
+	t.Parallel()
+	s := place{server: acctest.Auth}.open(t, target)
+	name := s.userName(t)
+	role := s.madeRole(t, s.roleName(t))
+	cli := acctest.NewCLI(t, s.oneUser(name, withPassword(acctest.RandomName("password"), 1)...))
+	cli.Run(t, "apply", "-no-color", "-auto-approve")
+	first := s.theUser(t, name)
+	_, err := s.admin.AssignRole(t.Context(), name, role.ID)
+	do(t, "give the user a role", err)
+
+	const whatGoes = "The roles and permissions of the user will be deleted with it"
+	destroyPlan := []string{"plan", "-destroy", "-refresh=false", "-no-color"}
+	prints(t, cli.Run(t, destroyPlan...), whatGoes,
+		fmt.Sprintf("This plan deletes the user %q, and with it what it holds on the server: 1 role (%q).", name, role.Name))
+
+	s.madeUser(t)
+	do(t, "delete the user", s.admin.DeleteUser(t.Context(), name))
+	second, err := s.admin.CreateUser(t.Context(), name, acctest.RandomName("password"))
+	do(t, "create a user of the same name", err)
+	if second.ID == first.ID {
+		t.Fatalf("the server gave the id %d a second time, so the test shows nothing", int64(first.ID))
+	}
+	given, err := s.admin.AssignRole(t.Context(), name, role.ID)
+	do(t, "give the new account the role", err)
+
+	if output := cli.Run(t, destroyPlan...); acctest.ErrorPattern(whatGoes).MatchString(output) || strings.Contains(output, role.Name) {
+		t.Errorf("the plan of a destroy names what another account than the one of the state holds:\n%s", output)
+	}
+	prints(t, cli.Run(t, "destroy", "-no-color", "-auto-approve", "-refresh=false"),
+		"The user was gone already",
+		fmt.Sprintf("The server has a user named %q with the id %d, and the Terraform state has the id %d for that name",
+			name, int64(second.ID), int64(first.ID)),
+		"Nothing was deleted: the account of today was not created by this resource, and it keeps what it holds.")
+	if left := s.theUser(t, name); left != second {
+		t.Errorf("after the destroy the server has the user %+v, want the account that was created again: %+v", left, second)
+	}
+	if holders, err := s.admin.ListRoleAssignments(t.Context(), role.ID); err != nil || !slices.Equal(holders, []client.RoleAssignment{given}) {
+		t.Errorf("after the destroy the role is held by %+v, %v; want the one assignment of the new account, %+v", holders, err, given)
+	}
+}
+
 // Under the basic-auth app users belong to the administrators: a user who
 // is none, also with a role in a workspace, is told so by the plan, and
 // nothing is sent.

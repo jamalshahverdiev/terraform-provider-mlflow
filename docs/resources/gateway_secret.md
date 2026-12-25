@@ -192,7 +192,8 @@ such a user can do with those of others.
 
 A secret is imported by its id: the server reads one by nothing else. On a
 server that runs with workspaces the workspace can go in front; without it, the
-secret is looked for in the workspace of the provider configuration.
+secret is looked for in the workspace of the provider configuration. A server without workspaces takes
+`default` in front, the one workspace it reports, and no other name.
 
 ```shell
 # By the id of the secret. The server reads a secret by nothing else.

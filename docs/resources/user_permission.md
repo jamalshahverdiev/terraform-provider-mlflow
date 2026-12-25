@@ -103,6 +103,14 @@ A change of `permission` is an update in place: the user is at no moment
 without the permission, and `id` stays what it was. Everything else replaces
 the permission, which revokes it first.
 
+A permission that somebody revokes on the server and grants again has another
+`id`. The read before the next plan finds it under that one, and the plan shows
+what differs. An update whose plan was saved, or made with `-refresh=false`,
+before the permission was granted again has the `id` from before in it: the
+apply fails with an error that says to plan again with a refresh, and sends
+nothing. A plan that is made with `-refresh=false` once more has that `id` once
+more.
+
 ## A registered model that a permission names
 
 The server moves the permissions that users hold directly for a registered
@@ -184,6 +192,24 @@ the number the permission has in that role.
 Those roles are the server's own business. [`mlflow_role`](role.md) and
 [`mlflow_role_permission`](role_permission.md) do not import them, and
 [`mlflow_role_assignment`](role_assignment.md) gives them to nobody.
+
+**The server itself gives such a role to whoever it is asked to**, through its
+API. A user who was given the role of another user holds what that user holds
+directly, and none of it is a permission of its own: this resource neither
+reads nor imports it as one, and a permission of the user's own for the same
+type and pattern can be created beside it. The `id` of the user says which role
+is its own, and the server tells the `id` of a user to an administrator alone.
+
+- **An administrator** creates such a permission like any other. The provider
+  reads the user before it grants, which is one request more for every create,
+  and the state has the permission of the role that is named after the `id` of
+  the user.
+- **A user who manages the workspace** is shown two roles `__user_<id>__` with
+  a permission for the type and the pattern after the grant, and nothing that
+  says which of them it granted. The create takes the permission back and fails
+  with an error that names the roles. Take the role of the other user away from
+  the user on the server, with `DELETE /api/3.0/mlflow/roles/unassign`, or
+  apply as an administrator.
 
 ## Who can manage permissions
 
@@ -272,8 +298,9 @@ terraform import mlflow_user_permission.read_returns team-a/returns-auditor/expe
 parts is a permission in the workspace of the provider configuration. An ID of
 more than three parts starts with a workspace, and the pattern, which comes
 last, is everything after the type. So a pattern with a `/` in it, as that of
-a scorer, is written with its workspace on every server, and a server without
-workspaces takes `default` for it:
+a scorer, is written with its workspace on every server. A server without
+workspaces takes `default` in front, the one workspace it reports, and no other
+name:
 
 ```shell
 terraform import mlflow_user_permission.relevance default/alice/scorer/12/relevance
@@ -284,12 +311,26 @@ Nothing else of an ID is written in another way than it is.
 
 This is how the `MANAGE` that the server gave the creator of an object comes
 under Terraform. The server lists what a user holds, each permission with its
-workspace and with the role it comes from; those of a role `__user_<id>__` are
-the ones this resource imports:
+workspace and with the role it comes from; those of the role `__user_<id>__`
+that is named after the `id` of the user are the ones this resource imports:
 
 ```shell
 curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/users/permissions/list?username=alice"
 ```
+
+**A permission in the role of another user is not imported.** The server gives
+every role to whoever it is asked to, a role `__user_<id>__` included, and a
+user who was given the one of another user holds what that user holds directly.
+The import of an administrator reads the user for its `id` and takes the
+permission of the role that is named after it. Where the user holds the
+permission in the role of another `id` alone, the import fails with an error
+that names the role and says whose permission it is: imported for this user, a
+change of it would change what the other user holds, and its destroy would
+revoke nothing, because the server looks for the permission to revoke in the
+role of the user that the request names. The server tells the `id` of a user to
+an administrator alone, so the import of a user who manages the workspace goes
+by the roles the user holds, and takes the first role `__user_<id>__` of the
+workspace that has the permission.
 
 Where the configuration names no `workspace`, the permission belongs to the
 workspace of the provider configuration: one that was imported from another

@@ -250,6 +250,12 @@ func (s site) importID(id string) string {
 	return id
 }
 
+// hasWorkspaces is the SkipFunc of a step that is about a server without
+// workspaces: every other server leaves the step out.
+func (s site) hasWorkspaces() (bool, error) {
+	return s.target.Server.HasWorkspaces(), nil
+}
+
 // plans is a plan check: the plan does exactly this to the resource.
 func plans(address string, action plancheck.ResourceActionType) []plancheck.PlanCheck {
 	return []plancheck.PlanCheck{plancheck.ExpectResourceAction(address, action)}

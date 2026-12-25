@@ -12,6 +12,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 
+	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/capability"
 	"github.com/jamalshahverdiev/terraform-provider-mlflow/internal/client"
 )
 
@@ -712,6 +713,12 @@ func TestWorkspaceApplyRefusesWhatNoPlanKnew(t *testing.T) {
 			name: "an update to a relative root", prior: workspaceFull(nil),
 			planned: workspaceFull(attributes{"default_artifact_root": "relative"}), wantError: "Invalid artifact root",
 		},
+		{
+			// Only the root that the state has is left as it is.
+			name: "an update of a relative root to another one", prior: workspaceFull(attributes{"default_artifact_root": "relative"}),
+			planned:   workspaceFull(attributes{"default_artifact_root": "another/relative"}),
+			wantError: `default_artifact_root turned out to be "another/relative"`,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -813,6 +820,9 @@ func TestWorkspaceRead(t *testing.T) {
 
 func TestWorkspaceUpdate(t *testing.T) {
 	const patch = "PATCH 3.0:workspaces/" + probeWorkspace + " "
+	// relative is the state of a workspace that a server stored with a
+	// relative path for its root.
+	relative := workspaceFull(attributes{"default_artifact_root": "relative/path"})
 	tests := []struct {
 		name         string
 		state        attributes
@@ -850,6 +860,25 @@ func TestWorkspaceUpdate(t *testing.T) {
 			},
 			wantState:    workspaceProbe(nil),
 			wantRequests: []string{patch + `{"description":"","default_artifact_root":""}`, workspaceRead},
+		},
+		{
+			// What a release before MLflow 3.17.0 stored, in a workspace that
+			// was imported: the configuration ignores the attribute, so the
+			// plan has the root of the state. It is not sent, and so not
+			// held to what a configuration may say.
+			name: "another description for a workspace whose root is a relative path", state: relative,
+			config: workspaceFull(attributes{"description": "Team B", "default_artifact_root": "relative/path"}),
+			script: func(t *testing.T, server *scripted) {
+				stored := ok(strings.Replace(recorded(t, "workspace-get.json"), "s3://probe-bucket/team-a", "relative/path", 1))
+				server.on(workspaceUpdateRoute, stored).on(workspaceGetRoute, stored)
+			},
+			wantState: relative, wantRequests: []string{patch + `{"description":"Team B"}`, workspaceRead},
+		},
+		{
+			name: "another delete mode alone for such a workspace: nothing is sent", state: relative,
+			config:    workspaceFull(attributes{"default_artifact_root": "relative/path", "delete_mode": "CASCADE"}),
+			script:    func(*testing.T, *scripted) {},
+			wantState: workspaceFull(attributes{"default_artifact_root": "relative/path", "delete_mode": "CASCADE"}),
 		},
 		{
 			// A setting of the destroy alone: nothing is sent, and the
@@ -1574,6 +1603,20 @@ func TestWorkspaceDeleteStopsAtAQuestionThatFails(t *testing.T) {
 				t.Errorf("requests =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 			}
 		})
+	}
+}
+
+// The page of the resource dates the release from which a server refuses a
+// relative path for the artifact root of a workspace, in a sentence that is
+// written by hand. It has to be the release the tests go by.
+func TestWorkspacePageDatesTheRelativeRoot(t *testing.T) {
+	template, err := os.ReadFile(filepath.Join("..", "..", "templates", "resources", "workspace.md.tmpl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("A server before MLflow %s stores a relative path as a root.", capability.WorkspaceRootChecked())
+	if page := strings.Join(strings.Fields(string(template)), " "); !strings.Contains(page, want) {
+		t.Errorf("the page of the resource does not say %q", want)
 	}
 }
 

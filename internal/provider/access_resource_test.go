@@ -295,6 +295,11 @@ func TestAccUserAccess_drift(t *testing.T) {
 // the same model that lets something else, and on the server with
 // workspaces the user holds a third for a model of that name in the default
 // workspace: what the errors and the state say is neither.
+//
+// The server does give such a role when it is asked directly. A user who
+// holds the role of another user's own permissions holds what that user
+// holds, and the import of such a permission for the user is refused: it is
+// the other user's.
 func TestAccUserAccess_taken(t *testing.T) {
 	t.Parallel()
 	inPlaces(t, onePlaceEach(asAdministratorOfRoles()), func(t *testing.T, s site) {
@@ -340,7 +345,10 @@ func TestAccUserAccess_taken(t *testing.T) {
 		roles, err := s.admin.ListUserRoles(t.Context(), creator)
 		do(t, "list the roles of the user", err)
 		direct := slices.IndexFunc(roles, func(role client.Role) bool { return role.Direct() })
-		if direct < 0 || own.Permission != "MANAGE" {
+		// The role in which the server keeps that permission: the one of the
+		// workspace of the test.
+		keeps := slices.IndexFunc(roles, func(role client.Role) bool { return role.ID == int64(own.RoleID) })
+		if direct < 0 || keeps < 0 || own.Permission != "MANAGE" {
 			t.Fatalf("the creator of the model holds %+v, want MANAGE on it in a role of the server's own", roles)
 		}
 
@@ -354,6 +362,11 @@ func TestAccUserAccess_taken(t *testing.T) {
 		}
 		inTheWorkspace := strings.Replace(ofTheWorkspace, " of ", " in ", 1)
 		grantID := s.printedImportID(creator + "/registered_model/" + model)
+		// A permission of the second user's own for the model, beside the
+		// one permission that every other block of the test is about.
+		const othersAddress = userPermissionType + ".other"
+		othersGrant := strings.Replace(s.grantBlock(other, "registered_model", quote(model), "READ"), `"this"`, `"other"`, 1)
+		othersOwn := grantIs{site: s, address: othersAddress, want: heldGrant{other, "registered_model", model, "READ"}}
 
 		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: acctest.ProviderFactories(),
@@ -382,26 +395,78 @@ func TestAccUserAccess_taken(t *testing.T) {
 						roles[direct].Name, roles[direct].ID)),
 				},
 				{
+					// The server gives that role to whoever it is asked to, and
+					// the second user then holds what the first one holds
+					// directly. That is no permission of its own, and is not
+					// imported as one.
+					PreConfig: func() {
+						_, err := s.admin.AssignRole(t.Context(), other, roles[keeps].ID)
+						do(t, "give a user the role of another user's own permissions", err)
+					},
+					Config:        s.provider + s.grantBlock(other, "registered_model", quote(model), "MANAGE"),
+					ResourceName:  userPermissionAddress,
+					ImportState:   true,
+					ImportStateId: s.printedImportID(other + "/registered_model/" + model),
+					ExpectError: acctest.ErrorPattern(fmt.Sprintf("The user %q has the id %d, and holds a permission for the "+
+						"registered model %q%s in the role %q alone. The server names such a role after the id of the user whose "+
+						"permissions it keeps there, so this permission is the one of the user with the id %d: the user %q "+
+						"holds it because somebody gave it that role, which the server does when it is asked to. Nothing was "+
+						"imported.", other, int64(s.theUser(t, other).ID), model, inTheWorkspace, roles[keeps].Name,
+						int64(s.theUser(t, creator).ID), other)),
+				},
+				{
+					// A permission of its own is what the resource creates for
+					// such a user, as that error says. The user still holds the
+					// role of the first one, which has a permission for the
+					// same model and which the server lists first: the state is
+					// the permission of the role that is named after the id of
+					// the user, and what the first user holds is what it was.
+					Config:            s.provider + othersGrant,
+					ConfigStateChecks: []statecheck.StateCheck{othersOwn},
+					Check: func(*terraform.State) error {
+						if after := s.theGrant(t, creator, "registered_model", model); after != own {
+							return fmt.Errorf("the creator holds %+v for the model, want what the server gave it: %+v", after, own)
+						}
+						listed, err := s.admin.ListUserRoles(t.Context(), other)
+						if err != nil {
+							return fmt.Errorf("the roles of the user %q: %w", other, err)
+						}
+						first := slices.IndexFunc(listed, func(role client.Role) bool {
+							return role.Direct() && role.Workspace == s.workspace
+						})
+						if first < 0 || listed[first].ID != roles[keeps].ID {
+							return fmt.Errorf("the server does not list the role %q first among the roles of its own that the "+
+								"user %q holds in the workspace, so the step shows nothing: %+v", roles[keeps].Name, other, listed)
+						}
+						return nil
+					},
+				},
+				{
 					// What the two errors say works.
-					Config:             assignment + s.grantBlock(creator, "registered_model", quote(model), "MANAGE"),
+					PreConfig: func() {
+						do(t, "take the role of another user's own permissions away again",
+							s.admin.UnassignRole(t.Context(), other, roles[keeps].ID))
+					},
+					Config:             assignment + s.grantBlock(creator, "registered_model", quote(model), "MANAGE") + othersGrant,
 					ResourceName:       roleAssignmentAddress,
 					ImportState:        true,
 					ImportStateId:      fmt.Sprintf("%d/%s", held.ID, creator),
 					ImportStatePersist: true,
 				},
 				{
-					Config:             assignment + s.grantBlock(creator, "registered_model", quote(model), "MANAGE"),
+					Config:             assignment + s.grantBlock(creator, "registered_model", quote(model), "MANAGE") + othersGrant,
 					ResourceName:       userPermissionAddress,
 					ImportState:        true,
 					ImportStateId:      grantID,
 					ImportStatePersist: true,
 				},
 				{
-					Config:           assignment + s.grantBlock(creator, "registered_model", quote(model), "MANAGE"),
+					Config:           assignment + s.grantBlock(creator, "registered_model", quote(model), "MANAGE") + othersGrant,
 					ConfigPlanChecks: preApply([]plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}),
 					ConfigStateChecks: []statecheck.StateCheck{
 						s.assignmentIs(roleAssignmentAddress, creator),
 						s.grantIs(heldGrant{creator, "registered_model", model, "MANAGE"}),
+						othersOwn,
 					},
 					Check: func(*terraform.State) error {
 						if after := s.theGrant(t, creator, "registered_model", model); after != own {
@@ -600,7 +665,10 @@ func TestAccUserAccess_notAManager(t *testing.T) {
 // The same user shows what nobody but a manager is told, and what the test
 // of the life of an assignment leaves to a unit test: a create over an
 // assignment that is there names an import that such a user cannot run, and
-// says so; and another role replaces an assignment.
+// says so; and another role replaces an assignment. And a permission for a
+// user who was given the role of another user's own permissions, with one
+// for the same model in it, is taken back: the server tells such a user
+// nothing that says which of the two it granted.
 func TestAccUserAccess_workspaceLost(t *testing.T) {
 	target := acctest.Use(t, acctest.AuthWS)
 	t.Parallel()
@@ -623,6 +691,17 @@ func TestAccUserAccess_workspaceLost(t *testing.T) {
 	model := acctest.RandomName("model")
 	_, err = s.server().CreateRegisteredModel(t.Context(), model, "", nil)
 	do(t, "create a registered model", err)
+	// A second user holds a permission of its own for the model, in a role
+	// that the server gives to whoever it is asked to.
+	another, _ := s.madeUser(t)
+	do(t, "grant a second user a permission for the model",
+		s.server().GrantUserPermission(t.Context(), another, "registered_model", model, "EDIT"))
+	held, err := s.admin.ListUserRoles(t.Context(), another)
+	do(t, "list the roles of the second user", err)
+	anothers := slices.IndexFunc(held, func(role client.Role) bool { return role.Direct() && role.Workspace == s.workspace })
+	if anothers < 0 {
+		t.Fatalf("the second user holds %+v, want a role of the server's own in the workspace %q", held, s.workspace)
+	}
 	s.provider = target.ProviderConfigAs(manager, password)
 	configuration := func(role client.Role) string {
 		return s.provider + assignmentBlock(username, fmt.Sprint(role.ID)) +
@@ -656,17 +735,30 @@ func TestAccUserAccess_workspaceLost(t *testing.T) {
 				PreConfig: func() {
 					_, err := s.admin.AssignRole(t.Context(), username, first.ID)
 					do(t, "give the user the role behind Terraform's back", err)
+					_, err = s.admin.AssignRole(t.Context(), username, held[anothers].ID)
+					do(t, "give the user the role of another user's own permissions", err)
 				},
 				Config: configuration(first),
 				ExpectError: inAnyOrder("The user holds the role already", acctest.ErrorPattern(fmt.Sprintf(
 					"terraform import mlflow_role_assignment.<name> %d/%s", first.ID, username)).String(),
-					acctest.ErrorPattern("The import of a role assignment needs an administrator").String()),
+					acctest.ErrorPattern("The import of a role assignment needs an administrator").String(),
+					acctest.ErrorPattern(fmt.Sprintf("The user %q was granted READ on the registered model %q in the "+
+						"workspace %q, and holds a permission for it in 2 roles of the server's own now:",
+						username, model, s.workspace)).String()+".*"+acctest.ErrorPattern("The provider manages no "+
+						"permission on a guess, so it took the permission back: the user holds what it held before.").String()),
 			},
 			{
+				// The permission is created here, so the step before took
+				// back what it had granted: a user holds one at most.
 				PreConfig: func() {
 					do(t, "take the role from the user", s.admin.UnassignRole(t.Context(), username, first.ID))
+					do(t, "take the role of another user's own permissions from the user",
+						s.admin.UnassignRole(t.Context(), username, held[anothers].ID))
 				},
-				Config:            configuration(first),
+				Config: configuration(first),
+				ConfigPlanChecks: preApply([]plancheck.PlanCheck{
+					plancheck.ExpectResourceAction(userPermissionAddress, plancheck.ResourceActionCreate),
+				}),
 				ConfigStateChecks: want,
 			},
 			{
@@ -944,15 +1036,42 @@ func TestAccUserPermission_modelOrder(t *testing.T) {
 //
 // A destroy that no read precedes has the two of the state to take away,
 // and names the user by its name. It takes nothing from the new account.
+//
+// The same database tells a permission that was revoked and granted again
+// from the one before: it has another id. An update that no read precedes
+// has the id of the state in its plan, and is refused with nothing sent.
 func TestAccRoleAssignment_anotherAccount(t *testing.T) {
 	target := acctest.Use(t, acctest.AuthWSPG)
 	t.Parallel()
 	s := place{server: acctest.AuthWSPG, ownWorkspace: true}.open(t, target)
 	name := s.roleName(t)
 	username, password := s.madeUser(t)
-	cli := acctest.NewCLI(t, s.provider+s.roleBlock(name)+assignmentBlock(username, roleAddress+".id")+
-		s.grantBlock(username, "experiment", quote("*"), "READ"))
+	configuration := func(may string) string {
+		return s.provider + s.roleBlock(name) + assignmentBlock(username, roleAddress+".id") +
+			s.grantBlock(username, "experiment", quote("*"), may)
+	}
+	cli := acctest.NewCLI(t, configuration("READ"))
 	cli.Run(t, "apply", "-no-color", "-auto-approve")
+
+	planned := s.theGrant(t, username, "experiment", "*")
+	do(t, "revoke the permission of the user", s.server().RevokeUserPermission(t.Context(), username, "experiment", "*"))
+	do(t, "grant the permission again", s.server().GrantUserPermission(t.Context(), username, "experiment", "*", "READ"))
+	again := s.theGrant(t, username, "experiment", "*")
+	if again.ID == planned.ID {
+		t.Fatalf("PostgreSQL gave the id %d of a revoked permission to the next one", int64(planned.ID))
+	}
+	cli.Write(t, configuration("EDIT"))
+	prints(t, cli.Fails(t, "apply", "-no-color", "-auto-approve", "-refresh=false"),
+		"Cannot change the user permission",
+		fmt.Sprintf("The permission of the user %q for every experiment in the workspace %q has the id %d on the server, and "+
+			"the Terraform state has the id %d for it: it was revoked and granted again since the state was read. Nothing "+
+			"was changed. Plan again, with the refresh that a plan has unless it is given `-refresh=false`: the read "+
+			"before that plan finds the permission under the id it has, and the change goes to that one.",
+			username, s.workspace, int64(again.ID), int64(planned.ID)))
+	if left := s.theGrant(t, username, "experiment", "*"); left != again {
+		t.Errorf("after an update that was refused the user holds %+v, want the permission as it was granted again: %+v", left, again)
+	}
+	cli.Write(t, configuration("READ"))
 
 	before := s.theUser(t, username)
 	role := s.theRole(t, name)

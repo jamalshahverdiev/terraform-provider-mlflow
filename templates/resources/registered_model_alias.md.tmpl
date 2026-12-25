@@ -131,7 +131,8 @@ An alias is imported by the name of its model and its own, with a slash
 between them. On a server that runs with workspaces the workspace can go in
 front; without it, the model is looked for in the workspace of the provider
 configuration. No part can hold a slash, so the number of parts says which
-form it is.
+form it is. A server without workspaces takes
+`default` in front, the one workspace it reports, and no other name.
 
 The guide [Importing existing objects](../guides/importing.md) has import blocks and
 generated configuration.

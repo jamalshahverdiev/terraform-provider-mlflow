@@ -156,7 +156,8 @@ webhooks can have the same one. For the same reason no create fails because the
 webhook is there already: **import it before the first apply**, or the server has two
 and calls the receiver twice. On a server that runs with workspaces the
 workspace can go in front; without it, the webhook is looked for in the
-workspace of the provider configuration.
+workspace of the provider configuration. A server without workspaces takes
+`default` in front, the one workspace it reports, and no other name.
 
 The guide [Importing existing objects](../guides/importing.md) has the command that
 lists the ids, import blocks and generated configuration.

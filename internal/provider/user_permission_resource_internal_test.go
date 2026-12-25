@@ -73,6 +73,23 @@ func anotherAccounts(t *testing.T) answer {
 const notShown = `The server answered the provider's user with the roles of the user "probe-user", and with none in the ` +
 	`workspace "probe-ws".`
 
+// Two roles of the server's own in the workspace of the permission, each
+// with a permission for the model: the one of the user of user-get.json,
+// and the one in which the server keeps what the user with the id 5 holds
+// directly.
+const (
+	ownRole = `{"id":4,"name":"__user_2__","workspace":"probe-ws","description":null,"permissions":[{"id":4,` +
+		`"role_id":4,"resource_type":"registered_model","resource_pattern":"probe-model","permission":"READ"}]}`
+	anothersRole = `{"id":9,"name":"__user_5__","workspace":"probe-ws","description":null,"permissions":[{"id":14,` +
+		`"role_id":9,"resource_type":"registered_model","resource_pattern":"probe-model","permission":"MANAGE"}]}`
+)
+
+// rolesOf is an answer with the roles of a user, in the order they are
+// given in.
+func rolesOf(roles ...string) answer {
+	return ok(`{"roles":[` + strings.Join(roles, ",") + `]}`)
+}
+
 // grantsHeld is what the user of the recorded answers holds: a role of the
 // workspace, the two permissions of its own there, and one in the default
 // workspace. Some of its texts can be replaced.
@@ -287,7 +304,92 @@ func TestUserPermissionCreate(t *testing.T) {
 			script: func(t *testing.T, server *scripted) {
 				server.on(grantRoute, emptyObject(t)).on(userRolesRoute, grantsHeld(t))
 			},
+			wantState: grantProbe(nil), wantRequests: []string{userRead, granted, userRoles},
+		},
+		{
+			// The server gives every role to whoever it is asked to. The
+			// user was given the role in which the server keeps what the user
+			// with the id 5 holds directly, which has a permission for the
+			// model too and comes first. What was granted is in the role that
+			// is named after the id of the user.
+			name:   "the user also holds the role of another user's own permissions: the state is its own",
+			config: grantConfig(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(grantRoute, emptyObject(t)).on(userRolesRoute, rolesOf(anothersRole, ownRole))
+			},
+			wantState: grantProbe(nil), wantRequests: []string{userRead, granted, userRoles},
+		},
+		{
+			name:   "granted, and only the role of another user has such a permission: not the one that was granted",
+			config: grantConfig(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(grantRoute, emptyObject(t)).on(userRolesRoute, rolesOf(anothersRole))
+			},
+			wantRequests: []string{userRead, granted, userRoles},
+			wantErrors: []string{
+				"Cannot create the user permission", "does not hold that permission when its permissions are read",
+			},
+		},
+		{
+			// The server tells the id of a user to an administrator alone.
+			name: "by a user who manages the workspace: the user is not read", nonAdmin: true, config: grantConfig(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(grantRoute, emptyObject(t)).on(userRolesRoute, grantsHeld(t))
+			},
 			wantState: grantProbe(nil), wantRequests: []string{granted, userRoles},
+		},
+		{
+			// Two roles of the server's own have the permission, and nothing
+			// that such a user is shown says which is named after this user.
+			name:     "a manager for a user who also holds the role of another user: taken back",
+			nonAdmin: true, config: grantConfig(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(grantRoute, emptyObject(t)).on(userRolesRoute, rolesOf(anothersRole, ownRole)).
+					on(revokeRoute, emptyObject(t))
+			},
+			wantRequests: []string{granted, userRoles, revoked},
+			wantErrors: []string{
+				"The provider's user cannot tell which permission is the user's own",
+				`The user "probe-user" was granted READ on the registered model "probe-model" in the workspace "probe-ws", ` +
+					`and holds a permission for it in 2 roles of the server's own now: "__user_5__", "__user_2__".`,
+				"Only the id of the user tells them apart, and the server tells the id of a user to an administrator alone.",
+				"The provider manages no permission on a guess, so it took the permission back: the user holds what it " +
+					"held before.",
+				`Take the role of the other user away from the user "probe-user" on the server, with DELETE ` +
+					"/api/3.0/mlflow/roles/unassign, and apply again. Or apply as an administrator",
+			},
+			wantAbsent: []string{"tainted", "state rm"},
+		},
+		{
+			name:     "a manager for such a user, and taking it back fails: in the state, as it was sent",
+			nonAdmin: true, config: grantConfig(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(grantRoute, emptyObject(t)).on(userRolesRoute, rolesOf(anothersRole, ownRole)).
+					on(revokeRoute, badGateway)
+			},
+			wantState: grantProbe(attributes{"id": nil, "user_id": nil}), wantRequests: []string{granted, userRoles, revoked},
+			wantErrors: []string{
+				"The user permission was created and cannot be told from that of another user",
+				"The provider manages no permission on a guess, and taking the permission back failed too",
+				"It is in the Terraform state.", "tainted", "Take the role of the other user away",
+			},
+		},
+		{
+			name: "no such user: nothing is sent", config: grantConfig(nil),
+			script:       func(t *testing.T, server *scripted) { server.on(userGetRoute, userGone(t)) },
+			wantRequests: []string{userRead},
+			wantErrors: []string{
+				"The user does not exist", `The server has no user named "probe-user", which is what username names.`,
+			},
+		},
+		{
+			name: "the user cannot be read: nothing is sent", config: grantConfig(nil),
+			script:       func(_ *testing.T, server *scripted) { server.on(userGetRoute, badGateway) },
+			wantRequests: []string{userRead},
+			wantErrors: []string{
+				"Cannot create the user permission", "The provider reads a user before it grants it a permission",
+				"GET /api/2.0/mlflow/users/get: HTTP 502", "Nothing was created.",
+			},
 		},
 		{
 			name: "every attribute of the state is the server's, and none the plan's", config: grantConfig(nil),
@@ -308,15 +410,17 @@ func TestUserPermissionCreate(t *testing.T) {
 				"id": int64(6), "workspace": "default", "resource_type": "experiment", "resource_pattern": "7",
 			}),
 			wantRequests: []string{
-				`POST 3.0:users/permissions/grant {"username":"probe-user","resource_type":"experiment","resource_id":"7",` +
-					`"permission":"READ"}`, userRoles,
+				userRead, `POST 3.0:users/permissions/grant {"username":"probe-user","resource_type":"experiment",` +
+					`"resource_id":"7","permission":"READ"}`, userRoles,
 			},
 		},
 		{
-			// Whatever it lets, and for the creator of an object.
+			// Whatever it lets, and for the creator of an object. What the
+			// user holds in the role of another user, which comes first, is
+			// not what the server answered about.
 			name: "the user holds one already: its import command, and nothing taken over", config: grantConfig(attributes{"permission": "MANAGE"}),
 			script: func(t *testing.T, server *scripted) {
-				server.on(grantRoute, taken(t)).on(userRolesRoute, grantsHeld(t))
+				server.on(grantRoute, taken(t)).on(userRolesRoute, rolesOf(anothersRole, ownRole))
 			},
 			wantErrors: []string{
 				"The user permission already exists",
@@ -338,11 +442,13 @@ func TestUserPermissionCreate(t *testing.T) {
 			},
 		},
 		{
-			name: "no such user: the error is about the username", config: grantConfig(nil),
+			// Deleted between the read of the user and the grant, or a user
+			// that a provider who is no administrator does not read first.
+			name: "no such user for the grant: the error is about the username", config: grantConfig(nil),
 			script: func(t *testing.T, server *scripted) {
 				server.on(grantRoute, refusedWith(t, http.StatusNotFound, "role-assign-user-not-found.json"))
 			},
-			wantRequests: []string{granted},
+			wantRequests: []string{userRead, granted},
 			wantErrors: []string{
 				"The user does not exist", `The server has no user named "probe-user", which is what username names.`,
 			},
@@ -387,7 +493,7 @@ func TestUserPermissionCreate(t *testing.T) {
 				server.on(grantRoute, refusedWith(t, http.StatusBadRequest, "user-permission-pattern-too-long-postgres.json")).
 					on(userRolesRoute, noRoles(t))
 			},
-			wantRequests: []string{granted, userRoles},
+			wantRequests: []string{userRead, granted, userRoles},
 			wantErrors: []string{
 				"Cannot create the user permission", "The database of the MLflow server refused to store the permission.",
 				"The user holds no such permission.",
@@ -411,7 +517,7 @@ func TestUserPermissionCreate(t *testing.T) {
 			script: func(t *testing.T, server *scripted) {
 				server.on(grantRoute, badGateway).on(userRolesRoute, grantsHeld(t))
 			},
-			wantRequests: []string{granted, userRoles},
+			wantRequests: []string{userRead, granted, userRoles},
 			wantErrors: []string{
 				"The creation of the user permission was not confirmed", "takes over nothing on a guess", grantImportCommand,
 			},
@@ -474,7 +580,7 @@ func TestUserPermissionCreate(t *testing.T) {
 			script: func(t *testing.T, server *scripted) {
 				server.on(grantRoute, taken(t)).on(userRolesRoute, userGone(t))
 			},
-			wantRequests: []string{granted, userRoles},
+			wantRequests: []string{userRead, granted, userRoles},
 			wantErrors: []string{
 				"The user does not exist", `The server has no user named "probe-user", which is what username names.`,
 			},
@@ -485,7 +591,7 @@ func TestUserPermissionCreate(t *testing.T) {
 			script: func(t *testing.T, server *scripted) {
 				server.on(grantRoute, taken(t)).on(userRolesRoute, noRoles(t))
 			},
-			wantRequests: []string{granted, userRoles},
+			wantRequests: []string{userRead, granted, userRoles},
 			wantErrors: []string{
 				"Cannot create the user permission",
 				`The server answered that the user "probe-user" already holds a permission for the registered model ` +
@@ -495,11 +601,22 @@ func TestUserPermissionCreate(t *testing.T) {
 			wantAbsent: []string{"terraform import"},
 		},
 		{
+			name:   "the user holds one already, and only the role of another user has one when they are read",
+			config: grantConfig(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(grantRoute, taken(t)).on(userRolesRoute, rolesOf(anothersRole))
+			},
+			wantErrors: []string{
+				"Cannot create the user permission", "the user holds none when its permissions are read",
+			},
+			wantAbsent: []string{"terraform import"},
+		},
+		{
 			name: "granted and not read back: in the state, as it was sent", config: grantConfig(nil),
 			script: func(t *testing.T, server *scripted) {
 				server.on(grantRoute, emptyObject(t)).on(userRolesRoute, badGateway)
 			},
-			wantState: grantProbe(attributes{"id": nil, "user_id": nil}), wantRequests: []string{granted, userRoles},
+			wantState: grantProbe(attributes{"id": nil, "user_id": nil}), wantRequests: []string{userRead, granted, userRoles},
 			wantErrors: []string{
 				"The user permission was created and could not be read", "It is in the Terraform state.", "tainted",
 			},
@@ -520,6 +637,8 @@ func TestUserPermissionCreate(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			server := &scripted{t: t, auth: true, workspaces: !tc.noWorkspaces, version: tc.version, nonAdmin: tc.nonAdmin}
+			// An administrator reads the user before the grant, for its id.
+			server.on(userGetRoute, userFound(t))
 			tc.script(t, server)
 			state, diagnostics := server.configured(nil).apply(userPermissionType, nil, tc.config)
 			if len(tc.wantErrors) == 0 {
@@ -787,10 +906,62 @@ func TestUserPermissionRead(t *testing.T) {
 		},
 		{
 			// The roles of a user are asked for without a workspace, so the
-			// one of the import ID is asked for first.
+			// one of the import ID is asked for first. An administrator then
+			// reads the user, whose id says which role is its own.
 			name: "the first read after an import", state: imported,
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, grantsHeld(t))
+			},
+			wantState: grantProbe(nil), wantRequests: []string{workspaceAsked, userRead, userRoles},
+		},
+		{
+			// The server gives every role to whoever it is asked to. The
+			// user was given the role in which the server keeps what the user
+			// with the id 5 holds directly, and that one comes first.
+			name: "an import for a user who also holds the role of another user's own permissions", state: imported,
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, rolesOf(anothersRole, ownRole))
+			},
+			wantState: grantProbe(nil), wantRequests: []string{workspaceAsked, userRead, userRoles},
+		},
+		{
+			// What the user holds for the type and the pattern is the
+			// permission of the user with the id 5, and is imported for
+			// nobody else.
+			name: "an import of what the user holds in the role of another user alone: an error", state: imported,
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, rolesOf(anothersRole))
+			},
+			wantState: imported, wantRequests: []string{workspaceAsked, userRead, userRoles},
+			wantErrors: []string{
+				"The permission is the one of another user",
+				`The user "probe-user" has the id 2, and holds a permission for the registered model "probe-model" in the ` +
+					`workspace "probe-ws" in the role "__user_5__" alone.`,
+				`this permission is the one of the user with the id 5: the user "probe-user" holds it because somebody gave ` +
+					"it that role, which the server does when it is asked to. Nothing was imported.",
+				"To manage the permission, import it for the user it is kept for.",
+				`To take it from the user "probe-user", take the role with the id 9 away from that user on the server, with ` +
+					"DELETE /api/3.0/mlflow/roles/unassign",
+				`A permission of its own for the user "probe-user" is one that this resource creates`,
+			},
+		},
+		{
+			// The server tells the id of a user to an administrator alone, so
+			// every other import goes by the roles of the user.
+			name: "an import by a user who is no administrator: the user is not read", nonAdmin: true, state: imported,
 			script:    func(t *testing.T, server *scripted) { server.on(userRolesRoute, grantsHeld(t)) },
 			wantState: grantProbe(nil), wantRequests: []string{workspaceAsked, userRoles},
+		},
+		{
+			name: "an import for a user the server does not have: no state", state: imported,
+			script:       func(t *testing.T, server *scripted) { server.on(userGetRoute, userGone(t)) },
+			wantRequests: []string{workspaceAsked, userRead},
+		},
+		{
+			name: "an import whose read of the user fails: an error", state: imported,
+			script:    func(_ *testing.T, server *scripted) { server.on(userGetRoute, badGateway) },
+			wantState: imported, wantRequests: []string{workspaceAsked, userRead},
+			wantErrors: []string{"Cannot read the user permission", "GET /api/2.0/mlflow/users/get: HTTP 502"},
 		},
 		{
 			name: "an import into a workspace the server does not have", state: imported,
@@ -812,11 +983,13 @@ func TestUserPermissionRead(t *testing.T) {
 				"id": nil, "username": probeUser, "user_id": nil, "workspace": nil, "resource_type": "experiment",
 				"resource_pattern": "7", "permission": nil,
 			},
-			script: func(t *testing.T, server *scripted) { server.on(userRolesRoute, grantsHeld(t)) },
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, grantsHeld(t))
+			},
 			wantState: grantProbe(attributes{
 				"id": int64(6), "workspace": "default", "resource_type": "experiment", "resource_pattern": "7",
 			}),
-			wantRequests: []string{userRoles},
+			wantRequests: []string{userRead, userRoles},
 		},
 	}
 	for _, tc := range tests {
@@ -852,9 +1025,11 @@ func TestUserPermissionUpdate(t *testing.T) {
 	edit := grantConfig(attributes{"permission": "EDIT"})
 	changed := []string{`"id":4,"permission":"READ"`, `"id":4,"permission":"EDIT"`}
 	tests := []struct {
-		name         string
-		version      string
-		nonAdmin     bool
+		name     string
+		version  string
+		nonAdmin bool
+		// state is the state before the update; that of the probe when nil.
+		state        attributes
 		config       attributes
 		script       func(t *testing.T, server *scripted)
 		wantState    attributes
@@ -870,17 +1045,35 @@ func TestUserPermissionUpdate(t *testing.T) {
 			wantState: grantProbe(attributes{"permission": "EDIT"}), wantRequests: []string{userRoles, grantChanged, userRoles},
 		},
 		{
-			// Somebody revoked it and granted it again: the id of the state
-			// is no longer that of the permission.
-			name: "the update names the id that the read gave",
+			// Somebody revoked it and granted it again since the state was
+			// read. The plan has the id of the state, and a state with the id
+			// of today is none that either CLI takes from an apply: nothing is
+			// sent, and the read before the next plan has the id.
+			name: "the permission has another id by now: nothing is sent",
 			script: func(t *testing.T, server *scripted) {
-				server.on(userRolesRoute, grantsHeld(t, `"id":4,"permission":"READ"`, `"id":9,"permission":"READ"`),
-					grantsHeld(t, `"id":4,"permission":"READ"`, `"id":9,"permission":"EDIT"`)).
-					on(permissionUpdateRoute, ok(recorded(t, "role-permission-update.json")))
+				server.on(userRolesRoute, grantsHeld(t, `"id":4,"permission":"READ"`, `"id":9,"permission":"READ"`))
 			},
-			wantState: grantProbe(attributes{"id": int64(9), "permission": "EDIT"}),
-			wantRequests: []string{
-				userRoles, `PATCH 3.0:roles/permissions/update {"role_permission_id":9,"permission":"EDIT"}`, userRoles,
+			wantState: grantProbe(nil), wantRequests: []string{userRoles},
+			wantErrors: []string{
+				"Cannot change the user permission",
+				`The permission of the user "probe-user" for the registered model "probe-model" in the workspace "probe-ws" ` +
+					"has the id 9 on the server, and the Terraform state has the id 4 for it: it was revoked and granted " +
+					"again since the state was read. Nothing was changed. Plan again, with the refresh that a plan has " +
+					"unless it is given `-refresh=false`: the read before that plan finds the permission under the id it " +
+					"has, and the change goes to that one.",
+			},
+		},
+		{
+			// What a create leaves that could not be read back, in a plan
+			// that no read precedes: the plan has no id either.
+			name:      "a state without the id of the permission: nothing is sent",
+			state:     grantProbe(attributes{"id": nil, "user_id": nil}),
+			script:    func(t *testing.T, server *scripted) { server.on(userRolesRoute, grantsHeld(t)) },
+			wantState: grantProbe(attributes{"id": nil, "user_id": nil}), wantRequests: []string{userRoles},
+			wantErrors: []string{
+				"Cannot change the user permission",
+				"has the id 4 on the server, and the Terraform state has no id for it: it was not read since it was " +
+					"created. Nothing was changed. Plan again",
 			},
 		},
 		{
@@ -1020,7 +1213,11 @@ func TestUserPermissionUpdate(t *testing.T) {
 			if config == nil {
 				config = edit
 			}
-			state, diagnostics := server.configured(nil).apply(userPermissionType, grantProbe(nil), config)
+			prior := tc.state
+			if prior == nil {
+				prior = grantProbe(nil)
+			}
+			state, diagnostics := server.configured(nil).apply(userPermissionType, prior, config)
 			if len(tc.wantErrors) == 0 {
 				wantDiagnostics(t, diagnostics)
 			} else {
@@ -1418,7 +1615,7 @@ func TestUserPermissionImportIDReadsBack(t *testing.T) {
 				on(userRolesRoute, noRoles(t))
 			// The user holds none when it is read, so the error has no
 			// command; the one of the answer that is lost has.
-			server.on(grantRoute, badGateway).on(userRolesRoute, badGateway)
+			server.on(grantRoute, badGateway).on(userRolesRoute, badGateway).on(userGetRoute, userFound(t))
 			mlflow := server.configured(nil)
 			_, diagnostics := mlflow.apply(userPermissionType, nil, config)
 			wantDiagnostics(t, diagnostics, tc.wantCommand)

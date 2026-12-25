@@ -204,7 +204,10 @@ func (r *rolePermissionResource) Schema(_ context.Context, _ resource.SchemaRequ
 				MarkdownDescription: "Workspace of the role, as the server names it: the workspace the permission is " +
 					"in. The provider uses it to recognise the role. Nothing moves a role to another workspace, so a " +
 					"role that has the id of `role_id` in another one is a role that got the id after the role of " +
-					"this permission was deleted, and its permissions are neither taken over, changed nor removed.",
+					"this permission was deleted, and its permissions are neither taken over, changed nor removed. " +
+					"The same holds for a role of the server's own under that id, named `__user_<id>__`, in " +
+					"whatever workspace it is: nobody can rename a role into one, and its permissions are what one " +
+					"user holds directly.",
 				// Terraform plans a replacement, which another role_id is, as a
 				// create of its own, without a state to take a value from.
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
@@ -535,6 +538,37 @@ func (m rolePermissionModel) permissionOf(role client.Role) (client.RolePermissi
 	return role.Permissions[index], true
 }
 
+// underAnotherID says why an update does not go to a permission that the
+// read before it found under another id than the state has. Somebody
+// removed the permission and added it again since the state was read, which
+// a plan that was made without a refresh, or one that was saved, does not
+// know of. Such a plan has the id of the state, the state after the update
+// would have the id of today, and both CLIs report a state that is not the
+// planned one as a fault of the provider, after the change was made. So
+// nothing is sent, and nothing is lost by that: the read before the next
+// plan finds the permission under the id it has. A plan that is made
+// without a refresh once more has the id of the state once more, and ends
+// here again, so the sentence names the refresh.
+//
+// whose names the permission in the sentence, and undone is what happened
+// to it, in the words of its resource. A state without an id is what a
+// create leaves that could not be read back, and its plan has none either.
+func underAnotherID(kept types.Int64, found int64, whose, undone string) (detail string, another bool) {
+	const planAgain = "Nothing was changed. Plan again, with the refresh that a plan has unless it is given " +
+		"`-refresh=false`: the read before that plan finds the permission under the id it has, and the change goes " +
+		"to that one."
+	switch {
+	case kept.IsNull():
+		return fmt.Sprintf("The permission of %s has the id %d on the server, and the Terraform state has no id for it: "+
+			"it was not read since it was created. %s", whose, found, planAgain), true
+	case kept.ValueInt64() != found:
+		return fmt.Sprintf("The permission of %s has the id %d on the server, and the Terraform state has the id %d for "+
+			"it: it was %s again since the state was read. %s", whose, found, kept.ValueInt64(), undone, planAgain), true
+	default:
+		return "", false
+	}
+}
+
 // anotherRole reports whether a role that the server has under the role_id
 // of the state is not the role the permission was created for: see
 // notTheRoleKept. What such a role holds for the type and the pattern is a
@@ -807,7 +841,8 @@ func (r *rolePermissionResource) Read(ctx context.Context, req resource.ReadRequ
 // role, with the id of the role, on a server whose database gives ids out
 // again. So the role is read first. The update goes to the permission that
 // the role of the state has for the type and the pattern, under the id that
-// this read gave, or nowhere.
+// this read gave, or nowhere. And it goes nowhere when that id is not the
+// one of the state: see underAnotherID.
 func (r *rolePermissionResource) Update(
 	ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse,
 ) {
@@ -851,6 +886,11 @@ func (r *rolePermissionResource) Update(
 	if !found {
 		resp.Diagnostics.AddError(summary, fmt.Sprintf("The role %q has no permission for %s any more.%s",
 			role.Name, state.target(), gone))
+		return
+	}
+	if detail, another := underAnotherID(state.ID, int64(current.ID),
+		fmt.Sprintf("the role %q for %s", role.Name, state.target()), "removed and added"); another {
+		resp.Diagnostics.AddError(summary, detail)
 		return
 	}
 	err = mlflow.SetRolePermission(ctx, int64(current.ID), plan.Permission.ValueString())

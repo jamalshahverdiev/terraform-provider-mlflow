@@ -111,6 +111,18 @@ func TestAccRoleResources_basic(t *testing.T) {
 					}),
 				},
 				{
+					// On a server without workspaces every role is in the
+					// default one, and that name in front of the id makes the
+					// state that the id alone makes.
+					SkipFunc:          s.hasWorkspaces,
+					ResourceName:      roleAddress,
+					ImportState:       true,
+					ImportStateVerify: true,
+					ImportStateIdFunc: importedBy(roleAddress, func(attributes map[string]string) string {
+						return client.DefaultWorkspace + "/" + attributes["id"]
+					}),
+				},
+				{
 					// By the role, the type and the pattern: the id of the
 					// permission is not asked for.
 					ResourceName:      experiments,
@@ -366,14 +378,25 @@ func TestAccRoleResources_taken(t *testing.T) {
 // destroys first: a permission, and the assignment of one of its three
 // holders. The destroy names what was left when the role went, with the two
 // users who still held it.
+//
+// Before that, the permission of the configuration is removed and added
+// again behind a plan that no read precedes. The role has it under another
+// id then, and the plan has the id of the state: the update is refused with
+// nothing sent, and the plan after it, which reads, changes the permission
+// of today. The permission that somebody gave the role in between keeps the
+// id of the state from going to the one that is added again, as SQLite
+// would give it otherwise.
 func TestAccRoleResources_destroyed(t *testing.T) {
 	target := acctest.Use(t, acctest.Auth)
 	t.Parallel()
 	s := place{server: acctest.Auth}.open(t, target)
 	name, model := s.roleName(t), acctest.RandomName("model")
 	managed, _ := s.madeUser(t)
-	cli := acctest.NewCLI(t, s.provider+s.roleBlock(name)+
-		permissionBlock("this", "experiment", quote("*"), "READ")+assignmentBlock(managed, roleAddress+".id"))
+	configuration := func(experimentsMay string) string {
+		return s.provider + s.roleBlock(name) +
+			permissionBlock("this", "experiment", quote("*"), experimentsMay) + assignmentBlock(managed, roleAddress+".id")
+	}
+	cli := acctest.NewCLI(t, configuration("READ"))
 	cli.Run(t, "apply", "-no-color", "-auto-approve")
 
 	role := s.theRole(t, name)
@@ -386,10 +409,31 @@ func TestAccRoleResources_destroyed(t *testing.T) {
 		do(t, "give a user the role", err)
 	}
 
+	planned := role.Permissions[0]
+	do(t, "remove the permission of the configuration", s.admin.RemoveRolePermission(t.Context(), int64(planned.ID)))
+	again, err := s.admin.AddRolePermission(t.Context(), role.ID, planned.ResourceType, planned.ResourcePattern, planned.Permission)
+	do(t, "add the permission of the configuration again", err)
+	if again.ID == planned.ID {
+		t.Fatalf("the server gave the id %d of the permission a second time, so the test shows nothing", int64(planned.ID))
+	}
+	cli.Write(t, configuration("MANAGE"))
+	prints(t, cli.Fails(t, "apply", "-no-color", "-auto-approve", "-refresh=false"),
+		"Cannot change the role permission",
+		fmt.Sprintf("The permission of the role %q for every experiment has the id %d on the server, and the Terraform state "+
+			"has the id %d for it: it was removed and added again since the state was read. Nothing was changed. Plan "+
+			"again, with the refresh that a plan has unless it is given `-refresh=false`: the read before that plan "+
+			"finds the permission under the id it has, and the change goes to that one.",
+			name, int64(again.ID), int64(planned.ID)))
+	if left := s.theRole(t, name).Permissions; !slices.Contains(left, again) {
+		t.Errorf("after an update that was refused the role has %+v, want the permission as it was added again: %+v", left, again)
+	}
+	cli.Run(t, "apply", "-no-color", "-auto-approve")
+
 	prints(t, cli.Run(t, "plan", "-destroy", "-no-color"),
 		"The permissions of the role will be deleted with it, and its holders lose it",
-		fmt.Sprintf("This plan deletes the role %q, and with it 2 permissions (READ on every experiment, EDIT on the "+
-			"registered model %q), and the assignments of the 3 users who hold it.", name, model),
+		fmt.Sprintf("This plan deletes the role %q, and with it 2 permissions (", name),
+		"MANAGE on every experiment", fmt.Sprintf("EDIT on the registered model %q", model),
+		"), and the assignments of the 3 users who hold it.",
 		"What of this the same configuration manages, Terraform destroys before the role")
 	prints(t, cli.Run(t, "destroy", "-no-color", "-auto-approve"),
 		"The permissions of the role were deleted with it, and its holders lost it",

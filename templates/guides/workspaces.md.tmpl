@@ -210,8 +210,9 @@ an error and nothing is removed from the state:
 
 Such a server reports the workspace `default` for everything it holds, and that is
 what `workspace` shows. The attribute may be set to `default` there, as a
-configuration does that Terraform generated from an import. Any other name is an
-error.
+configuration does that Terraform generated from an import, and an import ID may
+have `default` in front, where an ID has a workspace on a server with workspaces.
+Either selects nothing. Any other name is an error.
 
 ## Who may work in a workspace
 

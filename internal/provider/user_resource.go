@@ -176,7 +176,7 @@ func (r *userResource) ModifyPlan(
 			resp.Diagnostics.AddError(ownUserStaysSummary, ownUserStays(me, false))
 			return
 		}
-		r.warnOfWhatGoes(ctx, state.Username.ValueString(), false, &resp.Diagnostics)
+		r.warnOfWhatGoes(ctx, state, false, &resp.Diagnostics)
 		return
 	}
 	var password types.String
@@ -225,7 +225,7 @@ func (r *userResource) ModifyPlan(
 				return
 			}
 		}
-		r.warnOfWhatGoes(ctx, state.Username.ValueString(), true, &resp.Diagnostics)
+		r.warnOfWhatGoes(ctx, state, true, &resp.Diagnostics)
 		return
 	}
 	if !created && !state.PasswordWOVersion.IsNull() && planned.PasswordWOVersion.IsNull() {
@@ -260,12 +260,25 @@ func (r *userResource) self(ctx context.Context) string {
 // answer the destroy will refuse to act on, is left to the destroy: its
 // plan is also made for a resource whose server is gone. A question that
 // fails is said in the warning, as the destroy says it.
-func (r *userResource) warnOfWhatGoes(ctx context.Context, username string, replaced bool, diags *diag.Diagnostics) {
+//
+// A plan that was made without a refresh may find the name with another
+// account than the one of the state. The destroy deletes nothing of that
+// account, and says so: what it holds is not what this plan deletes. So
+// the user is read first, as the destroy reads it. A read that fails leaves
+// the look as it is without one: it decides nothing either.
+func (r *userResource) warnOfWhatGoes(ctx context.Context, state userModel, replaced bool, diags *diag.Diagnostics) {
 	if !r.data.configured() {
 		return
 	}
 	info, err := r.data.client.Server(ctx)
 	if err != nil || capability.Check(info, capability.Auth) != nil {
+		return
+	}
+	username := state.Username.ValueString()
+	current, err := r.data.client.GetUser(ctx, username)
+	if client.IsNotFound(err) || err == nil && state.anotherAccount(current) {
+		// Deleted since it was read, and with it what it held; or deleted
+		// and created again, with what somebody gave it since.
 		return
 	}
 	// What the same configuration manages of this, Terraform destroys
