@@ -89,7 +89,9 @@ func (r *roleAssignmentResource) Schema(_ context.Context, _ resource.SchemaRequ
 					"in. The provider uses it to recognise the role. Nothing moves a role to another workspace, so a " +
 					"role that has the id of `role_id` in another one is a role that got the id after the role of " +
 					"this assignment was deleted, and who holds that role is neither read as this assignment nor " +
-					"changed by it.",
+					"changed by it. The same holds for a role of the server's own under that id, named " +
+					"`__user_<id>__`, in whatever workspace it is: nobody can rename a role into one, and it is the " +
+					"role in which the server keeps what one user holds directly.",
 				// Terraform plans a replacement as a create of its own, without a
 				// state to take a value from.
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},

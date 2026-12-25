@@ -153,11 +153,12 @@ type heldGrant struct {
 }
 
 // grantIs is assignmentIs for the permission of a single user that a test
-// has: the roles of the user, read through the second client, have it in a
-// role of the server's own in the workspace of the site, under the id of
-// the state and with what the test expects; and the state says what the
-// server says, the id of the user included, which the server has in the
-// name of that role alone.
+// has: the roles of the user, read through the second client, have it in
+// the role of the workspace of the site that the server named after the id
+// of the user, under the id of the state and with what the test expects;
+// and the state says what the server says, the id of the user included.
+// What the user holds in the role of another user's own permissions is
+// none of its own, and is not looked at.
 func (s site) grantIs(want heldGrant) statecheck.StateCheck {
 	return grantIs{site: s, address: userPermissionAddress, want: want}
 }
@@ -189,13 +190,25 @@ func (c grantIs) check(ctx context.Context, state *tfjson.State) error {
 	if err != nil {
 		return fmt.Errorf("%s: the server does not return the user %q: %w", c.address, c.want.username, err)
 	}
-	onServer, found, err := c.site.grantOf(ctx, c.want.username, c.want.resourceType, c.want.pattern)
-	switch {
-	case err != nil:
-		return fmt.Errorf("%s: %w", c.address, err)
-	case !found:
-		return fmt.Errorf("%s: the user %q holds no permission of its own for the %s %q in the workspace %q",
-			c.address, c.want.username, c.want.resourceType, c.want.pattern, c.site.workspace)
+	roles, err := c.site.admin.ListUserRoles(ctx, c.want.username)
+	if err != nil {
+		return fmt.Errorf("%s: the roles of the user %q: %w", c.address, c.want.username, err)
+	}
+	var onServer client.RolePermission
+	found := false
+	for _, role := range roles {
+		if owner, named := role.DirectUser(); !named || owner != int64(user.ID) || role.Workspace != c.site.workspace {
+			continue
+		}
+		for _, permission := range role.Permissions {
+			if permission.ResourceType == c.want.resourceType && permission.ResourcePattern == c.want.pattern {
+				onServer, found = permission, true
+			}
+		}
+	}
+	if !found {
+		return fmt.Errorf("%s: the user %q holds no permission of its own for the %s %q in the workspace %q: %+v",
+			c.address, c.want.username, c.want.resourceType, c.want.pattern, c.site.workspace, roles)
 	}
 	var problems []string
 	differ := func(what string, got, want any) {

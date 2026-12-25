@@ -16,10 +16,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 
@@ -262,6 +264,257 @@ func (p *protocol) object(schema *tfprotov6.Schema, values map[string]any) *tfpr
 	return &encoded
 }
 
+// schemaTypes reads the type of every resource and of every data source
+// off its schema, as the framework has it. What the provider tells a CLI
+// about a schema has one type for every number, so it does not tell a
+// 32-bit float from a 64-bit one, nor either from an integer: the state of
+// a provider that changed one into the other is read by the same CLI, and
+// by another type of the code.
+func schemaTypes(t *testing.T) (resources, dataSources map[string]attr.Type) {
+	t.Helper()
+	mlflow := New("test")()
+	resources, dataSources = map[string]attr.Type{}, map[string]attr.Type{}
+	for _, factory := range mlflow.Resources(t.Context()) {
+		managed := factory()
+		var metadata resource.MetadataResponse
+		managed.Metadata(t.Context(), resource.MetadataRequest{ProviderTypeName: "mlflow"}, &metadata)
+		var schema resource.SchemaResponse
+		managed.Schema(t.Context(), resource.SchemaRequest{}, &schema)
+		resources[metadata.TypeName] = schema.Schema.Type()
+	}
+	for _, factory := range mlflow.DataSources(t.Context()) {
+		source := factory()
+		var metadata datasource.MetadataResponse
+		source.Metadata(t.Context(), datasource.MetadataRequest{ProviderTypeName: "mlflow"}, &metadata)
+		var schema datasource.SchemaResponse
+		source.Schema(t.Context(), datasource.SchemaRequest{}, &schema)
+		dataSources[metadata.TypeName] = schema.Schema.Type()
+	}
+	return resources, dataSources
+}
+
+// membersOf returns the attributes of a type that holds objects, and how it
+// holds them: an object itself, or a list, a set or a map of objects. A type
+// that holds none has neither.
+func membersOf(held attr.Type) (shape string, members map[string]attr.Type) {
+	of := func(collection string, element attr.Type) (string, map[string]attr.Type) {
+		if object, isObject := element.(attr.TypeWithAttributeTypes); isObject {
+			return collection + " of objects", object.AttributeTypes()
+		}
+		return "", nil
+	}
+	switch typed := held.(type) {
+	case attr.TypeWithAttributeTypes:
+		return "object", typed.AttributeTypes()
+	case basetypes.ListType:
+		return of("list", typed.ElemType)
+	case basetypes.SetType:
+		return of("set", typed.ElemType)
+	case basetypes.MapType:
+		return of("map", typed.ElemType)
+	default:
+		return "", nil
+	}
+}
+
+// agreement is what the comparison of two types found: the attributes that
+// both have under one name, those that have another type in one than in the
+// other, and those that only one of the two has. An attribute inside
+// another one is named with a period, as models.weight.
+type agreement struct {
+	shared, differ, onlyFirst, onlySecond []string
+}
+
+// compare holds a type to another one, attribute for attribute, the
+// members of an attribute that holds objects included. What only one of
+// the two has is written down and not looked into. The types are those of
+// the framework, of which a number has three: an integer of 64 bits and a
+// float of 32 and of 64.
+func (a *agreement) compare(path string, first, second attr.Type) {
+	if path != "" {
+		a.shared = append(a.shared, path)
+	}
+	firstShape, firstMembers := membersOf(first)
+	secondShape, secondMembers := membersOf(second)
+	if firstMembers == nil || secondMembers == nil {
+		if !first.Equal(second) {
+			a.differ = append(a.differ, fmt.Sprintf("%s: %s, and %s", path, first, second))
+		}
+		return
+	}
+	if firstShape != secondShape {
+		a.differ = append(a.differ, fmt.Sprintf("%s: %s, and %s", path, firstShape, secondShape))
+	}
+	inside := func(name string) string {
+		if path == "" {
+			return name
+		}
+		return path + "." + name
+	}
+	for _, name := range slices.Sorted(maps.Keys(firstMembers)) {
+		if other, both := secondMembers[name]; both {
+			a.compare(inside(name), firstMembers[name], other)
+		} else {
+			a.onlyFirst = append(a.onlyFirst, inside(name))
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(secondMembers)) {
+		if _, both := firstMembers[name]; !both {
+			a.onlySecond = append(a.onlySecond, inside(name))
+		}
+	}
+}
+
+// What a data source says of an object is what its resource says of it,
+// and what a resource takes from another one is what that one gives: a
+// configuration passes a value on, and no conversion stands between the
+// two. The names and the types are read off the schemas of the framework
+// (schemaTypes), so a number of another width is another type.
+//
+// Every type name that is both a data source and a resource is compared,
+// with the members of the attributes that hold objects. What only one of
+// the two has is listed here: an attribute that is renamed in one of them
+// is then one that each has alone, and fails the test. The pairs below are
+// what refers from one type to another: an id that an attribute of another
+// resource takes, and the rows of a list that are objects with a resource
+// of their own.
+func TestDataSourcesAgreeWithTheirResources(t *testing.T) {
+	resources, dataSources := schemaTypes(t)
+	type alone struct{ dataSource, managed []string }
+	both := map[string]alone{
+		experimentType:        {dataSource: []string{"last_update_time"}, managed: []string{"force_destroy"}},
+		gatewayEndpointType:   {},
+		gatewayDefinitionType: {},
+		gatewaySecretType:     {managed: []string{"secret_value_wo", "secret_value_wo_version"}},
+		modelType: {
+			dataSource: []string{"aliases", "last_updated_timestamp", "latest_version"}, managed: []string{"force_destroy"},
+		},
+		roleType:      {dataSource: []string{"permissions"}},
+		userType:      {managed: []string{"password_wo", "password_wo_version"}},
+		workspaceType: {managed: []string{"delete_mode"}},
+	}
+	for typeName, source := range dataSources {
+		managed, isResource := resources[typeName]
+		if !isResource {
+			continue
+		}
+		expected, listed := both[typeName]
+		if !listed {
+			t.Errorf("%s is a data source and a resource, and the test does not say what only one of them has", typeName)
+			continue
+		}
+		delete(both, typeName)
+		var found agreement
+		found.compare("", source, managed)
+		if len(found.shared) == 0 {
+			t.Errorf("%s: the data source and the resource have no attribute of the same name", typeName)
+		}
+		for _, difference := range found.differ {
+			t.Errorf("%s: the data source and the resource have another type for %s", typeName, difference)
+		}
+		if !slices.Equal(found.onlyFirst, expected.dataSource) {
+			t.Errorf("%s: only the data source has %v, want %v", typeName, found.onlyFirst, expected.dataSource)
+		}
+		if !slices.Equal(found.onlySecond, expected.managed) {
+			t.Errorf("%s: only the resource has %v, want %v", typeName, found.onlySecond, expected.managed)
+		}
+	}
+	for typeName := range both {
+		t.Errorf("%s is not both a data source and a resource any more", typeName)
+	}
+
+	// at returns the type of an attribute of a schema, by its name, and of
+	// a member of the objects it holds by the names with periods between.
+	at := func(schemas map[string]attr.Type, typeName, path string) attr.Type {
+		t.Helper()
+		held, has := schemas[typeName]
+		if !has {
+			t.Fatalf("the provider has no %s among %v", typeName, slices.Sorted(maps.Keys(schemas)))
+		}
+		for name := range strings.SplitSeq(path, ".") {
+			_, members := membersOf(held)
+			member, has := members[name]
+			if !has {
+				t.Fatalf("%s has no attribute %s", typeName, path)
+			}
+			held = member
+		}
+		return held
+	}
+
+	// An attribute that takes the value of an attribute of another type, or
+	// that the provider writes from the same value of the server.
+	type attribute struct {
+		schemas        map[string]attr.Type
+		typeName, path string
+	}
+	for _, reference := range []struct{ takes, from attribute }{
+		{attribute{resources, roleAssignmentType, "role_id"}, attribute{resources, roleType, "id"}},
+		{attribute{resources, roleAssignmentType, "role_id"}, attribute{dataSources, roleDataType, "id"}},
+		{attribute{resources, rolePermissionType, "role_id"}, attribute{resources, roleType, "id"}},
+		{attribute{resources, rolePermissionType, "role_id"}, attribute{dataSources, roleDataType, "id"}},
+		{attribute{resources, roleAssignmentType, "user_id"}, attribute{resources, userType, "id"}},
+		{attribute{resources, roleAssignmentType, "user_id"}, attribute{dataSources, userDataType, "id"}},
+		{attribute{resources, userPermissionType, "user_id"}, attribute{resources, userType, "id"}},
+		{attribute{resources, userPermissionType, "user_id"}, attribute{dataSources, userDataType, "id"}},
+		{attribute{resources, roleAssignmentType, "username"}, attribute{resources, userType, "username"}},
+		{attribute{resources, userPermissionType, "username"}, attribute{resources, userType, "username"}},
+		{attribute{resources, roleAssignmentType, "role_workspace"}, attribute{resources, roleType, "workspace"}},
+		{attribute{resources, rolePermissionType, "role_workspace"}, attribute{resources, roleType, "workspace"}},
+		{attribute{resources, roleType, "workspace"}, attribute{resources, workspaceType, "name"}},
+		{attribute{resources, userPermissionType, "workspace"}, attribute{resources, workspaceType, "name"}},
+		{attribute{resources, experimentType, "workspace"}, attribute{resources, workspaceType, "name"}},
+		{attribute{resources, gatewayDefinitionType, "secret_id"}, attribute{resources, gatewaySecretType, "id"}},
+		{attribute{resources, gatewayEndpointType, "models.model_definition_id"}, attribute{resources, gatewayDefinitionType, "id"}},
+		{attribute{resources, gatewayEndpointType, "experiment_id"}, attribute{resources, experimentType, "id"}},
+		{attribute{resources, budgetPolicyType, "target_value"}, attribute{resources, gatewayEndpointType, "id"}},
+		{attribute{resources, aliasType, "name"}, attribute{resources, modelType, "name"}},
+	} {
+		takes := at(reference.takes.schemas, reference.takes.typeName, reference.takes.path)
+		from := at(reference.from.schemas, reference.from.typeName, reference.from.path)
+		if !takes.Equal(from) {
+			t.Errorf("%s of %s is %s, and %s of %s, which it has the value of, is %s",
+				reference.takes.path, reference.takes.typeName, takes, reference.from.path, reference.from.typeName, from)
+		}
+	}
+
+	// The rows of a list of a data source, and what manages or reads one
+	// such object: every attribute of a row is one of the other, with its
+	// type. A permission of a single user is a permission of a role of the
+	// server's own, and is listed as one.
+	permissionRow := []string{"id", "permission", "resource_pattern", "resource_type"}
+	workspaceRow := []string{"default_artifact_root", "description", "name"}
+	for _, rows := range []struct {
+		list    attribute
+		other   attr.Type
+		name    string
+		members []string
+	}{
+		{attribute{dataSources, roleDataType, "permissions"}, resources[rolePermissionType], rolePermissionType, permissionRow},
+		{attribute{dataSources, roleDataType, "permissions"}, resources[userPermissionType], userPermissionType, permissionRow},
+		{attribute{dataSources, workspacesDataType, "workspaces"}, resources[workspaceType], workspaceType, workspaceRow},
+		{attribute{dataSources, workspacesDataType, "workspaces"}, dataSources[workspaceDataType], "the data source " + workspaceDataType, workspaceRow},
+	} {
+		what := fmt.Sprintf("%s of %s, and %s", rows.list.path, rows.list.typeName, rows.name)
+		list, isList := at(rows.list.schemas, rows.list.typeName, rows.list.path).(basetypes.ListType)
+		if !isList {
+			t.Errorf("%s: the rows are no list", what)
+			continue
+		}
+		var found agreement
+		found.compare("", list.ElemType, rows.other)
+		for _, difference := range found.differ {
+			t.Errorf("%s: another type for %s", what, difference)
+		}
+		if len(found.onlyFirst) > 0 {
+			t.Errorf("%s: a row has %v, which the other does not have", what, found.onlyFirst)
+		}
+		if !slices.Equal(found.shared, rows.members) {
+			t.Errorf("%s: a row and the other share %v, want %v", what, found.shared, rows.members)
+		}
+	}
+}
+
 // holdsObjects reports whether an attribute is an object or a list of
 // objects.
 func holdsObjects(attributeType tftypes.Type) bool {
@@ -488,6 +741,66 @@ func TestImportExamplesAreIDsTheResourcesTake(t *testing.T) {
 					t.Errorf("%s: the import of %q has the workspace %#v, want %q", path, found[2], state[attrWorkspace], workspace)
 				}
 			}
+		})
+	}
+}
+
+// TestImportIDsTakeTheDefaultWorkspaceWhereThereIsNoOther: a server without
+// workspaces reports the workspace "default" for everything it holds, and
+// the workspace attribute of every resource takes that name there. So does
+// its import ID: with "default" in front, the import makes the state that
+// the same ID makes without it, and any other workspace in front is the
+// error it is for the attribute. The IDs are those of the import.sh of each
+// resource.
+//
+// A permission of a single user is the one resource whose import writes the
+// name to the state itself, because an ID with a pattern that has a slash
+// needs a workspace in front on every server. Its read writes the same
+// name for an ID without it, as the read of every resource does.
+func TestImportIDsTakeTheDefaultWorkspaceWhereThereIsNoOther(t *testing.T) {
+	command := regexp.MustCompile(`(?m)^terraform import (\S+)\.\S+ (\S+)$`)
+	for _, factory := range New("test")().Resources(t.Context()) {
+		var metadata resource.MetadataResponse
+		factory().Metadata(t.Context(), resource.MetadataRequest{ProviderTypeName: "mlflow"}, &metadata)
+		typeName := metadata.TypeName
+		if slices.Contains(notInAWorkspace, typeName) {
+			continue
+		}
+		t.Run(typeName, func(t *testing.T) {
+			content, err := os.ReadFile(filepath.Join("..", "..", "examples", "resources", typeName, "import.sh"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			commands := command.FindAllStringSubmatch(string(content), -1)
+			if len(commands) == 0 {
+				t.Fatalf("the import.sh of %s has no import command", typeName)
+			}
+			id := commands[0][2]
+			importing := func(id string) (attributes, []*tfprotov6.Diagnostic) {
+				server := &scripted{t: t, auth: slices.Contains(needTheAuthApp, typeName)}
+				return server.configured(nil).importing(typeName, id)
+			}
+			alone, diagnostics := importing(id)
+			wantDiagnostics(t, diagnostics)
+			inDefault, diagnostics := importing(client.DefaultWorkspace + "/" + id)
+			wantDiagnostics(t, diagnostics)
+			if alone == nil || inDefault == nil {
+				t.Fatalf("the import of %q returns the state %s, and with the default workspace in front %s", id, alone, inDefault)
+			}
+			want := maps.Clone(alone)
+			if typeName == "mlflow_user_permission" {
+				want[attrWorkspace] = client.DefaultWorkspace
+			}
+			if got := inDefault.String(); got != want.String() {
+				t.Errorf("the import of %q with the default workspace in front makes the state\n  %s\nwant the state of the "+
+					"import without it:\n  %s", id, got, want)
+			}
+			state, diagnostics := importing("team-a/" + id)
+			if state != nil || !hasError(diagnostics) {
+				t.Fatalf("the import of %q with another workspace in front is taken, with the state %s", id, state)
+			}
+			wantDiagnostics(t, diagnostics, withoutWorkspacesSummary, `names the workspace "team-a"`,
+				fmt.Sprintf("%q", client.DefaultWorkspace))
 		})
 	}
 }

@@ -5,6 +5,51 @@ its line to "Unreleased"; a release turns that section into its notes.
 
 ## Unreleased
 
+- An update of `mlflow_role_permission` or `mlflow_user_permission` fails with
+  an error that says to plan again with a refresh, and sends nothing, when the
+  permission has another `id` on the server than in the state: somebody removed
+  it and added it again after the state was read, behind a plan that was saved
+  or made without a refresh. Before, the change was sent, and Terraform and
+  OpenTofu then reported `Provider produced inconsistent result after apply`,
+  because the plan had the `id` from before.
+- The import of an `mlflow_user_permission` by an administrator reads the user
+  and takes the permission of the role that the server named after the `id` of
+  that user. A permission that the user holds only in the role of another
+  user's own permissions, which the server gives to whoever it is asked to, is
+  refused with an error that names the role and says whose permission it is.
+  Before, it was imported with the `user_id` of the other user, and a change of
+  it changed what that user holds.
+- The create of an `mlflow_user_permission` by an administrator reads the user
+  before it grants, which is one more request, and the state is the permission
+  of the role that the server named after the `id` of that user. Before, for a
+  user who also holds the role of another user's own permissions with a
+  permission for the same type and pattern in it, the state was the permission
+  of the other user: Terraform and OpenTofu reported `Provider produced
+  inconsistent result after apply` where the two let something else, and a
+  later change went to what the other user holds where they let the same. The
+  server tells the `id` of a user to an administrator alone, so the create of a
+  user who manages the workspace takes the permission back for such a user, and
+  fails with an error that names the two roles and says what to do.
+- An `mlflow_workspace` whose `default_artifact_root` is a relative path, which
+  a server before MLflow 3.17.0 stores, can be kept as it is after an import:
+  with `ignore_changes` on the attribute, a change of the description sends the
+  description alone. Before, the apply refused the root although the plan left
+  it as it was.
+- On a server without workspaces an import ID takes `default` in front, the one
+  workspace such a server reports, wherever an ID takes a workspace in front on
+  a server with workspaces, as the attribute `workspace` takes that name there.
+  The state is the one of an import without it. Before, only
+  `mlflow_user_permission` took it, and every other name in front is still an
+  error.
+- The plan that deletes an `mlflow_user`, by a destroy or by another
+  `username`, reads the user before it says what goes with it, which is one
+  more request, and says nothing of what an account holds that somebody created
+  again under the name: the destroy deletes nothing of that account.
+- The descriptions of `role_workspace` of `mlflow_role_permission` and of
+  `mlflow_role_assignment` say that a role of the server's own, `__user_<id>__`,
+  under the `role_id` is another role as well, and the page of `mlflow_role`
+  says both occasions on which the server makes such a role.
+
 ## v0.3.0
 
 - A destroy of `mlflow_webhook` disables the webhook and gives it the name

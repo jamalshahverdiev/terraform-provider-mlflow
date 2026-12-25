@@ -85,6 +85,18 @@ func TestAccExperimentResource_basic(t *testing.T) {
 					ImportStateIdFunc: importID,
 				},
 				{
+					// A server without workspaces reports the default one for
+					// what it holds, and takes that name in front of the id:
+					// the import makes the state that the id alone makes.
+					SkipFunc:          s.hasWorkspaces,
+					ResourceName:      experimentAddress,
+					ImportState:       true,
+					ImportStateVerify: true,
+					ImportStateIdFunc: func(state *terraform.State) (string, error) {
+						return client.DefaultWorkspace + "/" + state.RootModule().Resources[experimentAddress].Primary.ID, nil
+					},
+				},
+				{
 					Config: s.experiment(renamed,
 						`tags = { team = "b", added = "x", "mlflow.note.content" = "from the configuration" }`,
 						`force_destroy = true`),

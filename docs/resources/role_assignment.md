@@ -185,7 +185,7 @@ Three things are different for a user who is not an administrator.
 
 ### Read-Only
 
-- `role_workspace` (String) Workspace of the role, as the server names it: the workspace the assignment is in. The provider uses it to recognise the role. Nothing moves a role to another workspace, so a role that has the id of `role_id` in another one is a role that got the id after the role of this assignment was deleted, and who holds that role is neither read as this assignment nor changed by it.
+- `role_workspace` (String) Workspace of the role, as the server names it: the workspace the assignment is in. The provider uses it to recognise the role. Nothing moves a role to another workspace, so a role that has the id of `role_id` in another one is a role that got the id after the role of this assignment was deleted, and who holds that role is neither read as this assignment nor changed by it. The same holds for a role of the server's own under that id, named `__user_<id>__`, in whatever workspace it is: nobody can rename a role into one, and it is the role in which the server keeps what one user holds directly.
 - `user_id` (Number) Number the server gave the user, which is the `id` of the `mlflow_user`. It is how the server names the holders of a role, and how the provider recognises the account: a user that somebody deleted and created again under the same name is another account, which holds none of the roles of the one before.
 
 ## Import

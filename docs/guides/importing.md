@@ -94,10 +94,13 @@ front, or of a role that is in another workspace than the provider's, set
 `workspace` in the resource to that name: otherwise the next plan
 wants to replace the object with one in the provider's workspace.
 
-On a server without workspaces, leave it out, with one exception: the ID of an
+On a server without workspaces, leave it out, or write `default`: that is the
+one workspace such a server reports, and with it in front an import makes the
+state that the id alone makes. Any other name in front is an error there. One ID
+needs it: that of an
 [`mlflow_user_permission`](../resources/user_permission.md#import) whose pattern
-has a slash starts with `default` there, because an ID of more than three parts
-always starts with a workspace.
+has a slash starts with `default` on such a server, because an ID of more than
+three parts always starts with a workspace.
 
 The workspace itself is an [`mlflow_workspace`](../resources/workspace.md),
 imported by its name. The data source

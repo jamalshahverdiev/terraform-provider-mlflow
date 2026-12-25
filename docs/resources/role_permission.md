@@ -168,9 +168,16 @@ has what to do then.
 it, and nothing else does: `terraform import` takes the role, the type and the
 pattern, which is what the server holds unique. So when somebody removes a
 permission on the server and adds one for the same type and pattern again, this
-resource goes on with that one, under its new `id`, and the plan shows what
-differs. An update and a destroy read the role first and name the `id` the
-permission has then.
+resource goes on with that one, under its new `id`: the read before the next
+plan finds it, and the plan shows what differs.
+
+An update and a destroy read the role first, and go to the permission the role
+has for the type and the pattern then. A destroy removes it under whatever `id`
+it has. An update does not, where that `id` is another one than the state has:
+its plan was saved, or made with `-refresh=false`, before the permission was
+added again, and has the `id` from before in it. The apply fails with an error
+that says to plan again with a refresh, and sends nothing: a plan that is made
+with `-refresh=false` once more has that `id` once more.
 
 ## Who can manage permissions
 
@@ -191,7 +198,7 @@ rest, and what a refusal means for a resource that is in the state.
 ### Read-Only
 
 - `id` (Number) Number the server gave the permission. It is not what `terraform import` takes: that is the role, the type and the pattern.
-- `role_workspace` (String) Workspace of the role, as the server names it: the workspace the permission is in. The provider uses it to recognise the role. Nothing moves a role to another workspace, so a role that has the id of `role_id` in another one is a role that got the id after the role of this permission was deleted, and its permissions are neither taken over, changed nor removed.
+- `role_workspace` (String) Workspace of the role, as the server names it: the workspace the permission is in. The provider uses it to recognise the role. Nothing moves a role to another workspace, so a role that has the id of `role_id` in another one is a role that got the id after the role of this permission was deleted, and its permissions are neither taken over, changed nor removed. The same holds for a role of the server's own under that id, named `__user_<id>__`, in whatever workspace it is: nobody can rename a role into one, and its permissions are what one user holds directly.
 
 ## Import
 
