@@ -40,12 +40,45 @@ import (
 // are the two that depend on the release of the server: the scope of the
 // budget policy and its target, which released.scoped says more about.
 //
+// The last part, from the workspaces on, is in the configuration of a place
+// whose server runs the basic-auth app with workspaces, and in no other
+// (released.on): a server without them refuses the plan of each of these
+// blocks. What is where is chosen so that every attribute is set once and
+// left out once. The workspace that sets everything is deleted with what it
+// holds, and has a role, which names it by a reference; the bare role names
+// no workspace and is in the one of the provider, the default one. One
+// permission of a single user names the workspace of the place, where its
+// model is, and the other names none.
+//
+// The bare user has an import block, and is the one resource here that the
+// release does not create: a user without a password is one that was
+// imported, and the plan refuses to create one. The test makes that user
+// behind Terraform's back. Both CLIs take the import block for a resource
+// that is in the state as nothing to do, so the same configuration plans
+// nothing afterwards.
+//
 // One data source reads a secret that the test made behind Terraform's back,
 // without a value. The provider creates no such secret, and it is the one
 // object whose keys are an empty set in a state: a provider that wrote null
 // there would show nowhere else. Another reads the endpoint that leaves out
 // all it may: what a data source writes for a setting that an endpoint does
-// not have is in no state of an endpoint that has them all.
+// not have is in no state of an endpoint that has them all. The data sources
+// of the bare role and of the bare workspace are here for the same.
+//
+// Every data source that reads an object of the configuration refers to its
+// resource, and the two whose answer other resources decide name those in a
+// depends_on: the permissions of the role, and the workspaces of the list.
+// A data source without either is read while the release plans, before
+// anything is created, and the refresh of the working tree would then find
+// more than the state of the release has.
+//
+// The two permissions of the role are added in an order, which a depends_on
+// of the one on the other gives: the one that the data source of the role
+// lists first is added last. SQLite, which both places keep their data in,
+// returns them as they were added, and the CLI would otherwise add them side
+// by side. Added the other way round, the order of the server is the one the
+// data source promises, and a provider that listed them as the server does
+// would write the state of the release.
 //
 // Nothing here is called: no endpoint gets a request, so no server calls a
 // model with one of the secrets.
@@ -246,7 +279,107 @@ data "mlflow_gateway_endpoint" "by_id" {
 data "mlflow_gateway_endpoint" "bare" {
   id = mlflow_gateway_endpoint.bare.id
 }
-`
+{{if .Access}}
+resource "mlflow_workspace" "this" {
+  name                  = "{{.FullWorkspace}}"
+  description           = "Written by the last release."
+  default_artifact_root = "s3://tfacc-artifacts/{{.FullWorkspace}}"
+  delete_mode           = "CASCADE"
+}
+
+resource "mlflow_workspace" "bare" {
+  name = "{{.BareWorkspace}}"
+}
+
+resource "mlflow_user" "this" {
+  username            = "{{.User}}"
+  password_wo         = "{{.Password}}"
+  password_wo_version = 3
+  is_admin            = true
+}
+
+import {
+  to = mlflow_user.bare
+  id = "{{.BareUser}}"
+}
+
+resource "mlflow_user" "bare" {
+  username = "{{.BareUser}}"
+}
+
+resource "mlflow_role" "this" {
+  name        = "{{.Name}}"
+  description = "Written by the last release."
+  workspace   = mlflow_workspace.this.name
+}
+
+resource "mlflow_role" "bare" {
+  name = "{{.Name}}-bare"
+}
+
+resource "mlflow_role_permission" "this" {
+  role_id          = mlflow_role.this.id
+  resource_type    = "registered_model"
+  resource_pattern = "*"
+  permission       = "EDIT"
+
+  depends_on = [mlflow_role_permission.member]
+}
+
+resource "mlflow_role_permission" "member" {
+  role_id          = mlflow_role.this.id
+  resource_type    = "workspace"
+  resource_pattern = "*"
+  permission       = "USE"
+}
+
+resource "mlflow_role_assignment" "this" {
+  username = mlflow_user.this.username
+  role_id  = mlflow_role.this.id
+}
+
+resource "mlflow_user_permission" "this" {
+  username         = mlflow_user.this.username
+  resource_type    = "registered_model"
+  resource_pattern = mlflow_registered_model.this.name
+  permission       = "READ"
+  {{.Workspace}}
+}
+
+resource "mlflow_user_permission" "bare" {
+  username         = mlflow_user.bare.username
+  resource_type    = "registered_model"
+  resource_pattern = mlflow_registered_model.bare.name
+  permission       = "EDIT"
+}
+
+data "mlflow_role" "this" {
+  name      = mlflow_role.this.name
+  workspace = mlflow_role.this.workspace
+
+  depends_on = [mlflow_role_permission.this, mlflow_role_permission.member]
+}
+
+data "mlflow_role" "bare" {
+  name = mlflow_role.bare.name
+}
+
+data "mlflow_user" "this" {
+  username = mlflow_user.this.username
+}
+
+data "mlflow_workspace" "this" {
+  name = mlflow_workspace.this.name
+}
+
+data "mlflow_workspace" "bare" {
+  name = mlflow_workspace.bare.name
+}
+
+data "mlflow_workspaces" "this" {
+  depends_on = [mlflow_workspace.this, mlflow_workspace.bare]
+}
+{{end}}`
 
 // released is what releasedConfiguration is filled in with.
 type released struct {
@@ -260,6 +393,45 @@ type released struct {
 	Scope string
 	// Workspace, Location and Target are whole lines, or empty.
 	Workspace, Location, Target string
+	// Access says that the configuration has its last part: the workspaces,
+	// the users, the roles and what the users hold.
+	Access bool
+	// FullWorkspace and BareWorkspace are the two workspaces of that part.
+	FullWorkspace, BareWorkspace string
+	// User is the user that the release creates, with Password, and BareUser
+	// the one that it imports.
+	User, Password, BareUser string
+	// BarePassword is in no configuration: the user of the import was
+	// created with it, and has to log in with it afterwards.
+	BarePassword string
+}
+
+// on fills in what depends on the server of a place: whether the
+// configuration has the workspaces, the users, the roles and what the users
+// hold. They need the basic-auth app and a server that runs with workspaces,
+// and the plan of each of them is an error on a server without. The
+// configuration is held to all the release takes over what the places apply
+// between them (covers), so a place that leaves the part out leaves it to
+// the other.
+func (r released) on(server acctest.Server) released {
+	r.Access = server.HasAuth() && server.HasWorkspaces()
+	return r
+}
+
+// withNames gives that part its names where the configuration has it, and
+// makes what the release cannot: the user of the import block, who is there
+// before Terraform. Whatever the test leaves of these is removed when it is
+// over, from the default workspace too, where the bare role is.
+func (r released) withNames(t *testing.T, s site) released {
+	t.Helper()
+	if !r.Access {
+		return r
+	}
+	r.FullWorkspace, r.BareWorkspace = s.workspaceName(t), s.workspaceName(t)
+	r.User, r.Password = s.userName(t), acctest.RandomName("password")
+	r.BareUser, r.BarePassword = s.madeUser(t)
+	s.rolesDeletedAfterwards(t, client.DefaultWorkspace, r.Name+"-bare")
+	return r
 }
 
 // in fills in the lines that depend on the place: the workspace where the
@@ -315,7 +487,9 @@ func (r released) configuration(t *testing.T) string {
 // releasedPlaces are the places in which a state differs: a server without
 // workspaces, where no object names one, and a workspace of the test's own
 // on a server with them. The provider is the administrator, who alone can
-// manage a webhook under the auth app. One thing of a state depends on the
+// manage a webhook, a user and a workspace under the auth app. The second
+// place alone has users, roles and workspaces to manage, and is where the
+// configuration has them (released.on). One thing of a state depends on the
 // database of the server: a data source has the models of an endpoint in the
 // order of the server, which is the order they were sent in on SQLite and
 // another on PostgreSQL. Both places keep their data in SQLite.
@@ -1042,8 +1216,14 @@ func TestLostOrChanged(t *testing.T) {
 // release wrote, and the provider sends nothing to the server but reads.
 // Which of the two providers sent a request is read off the request itself.
 // At the end the provider of the working tree destroys what the release
-// created. No server is left with an experiment that it made for an endpoint
-// on its own, at any of these moments.
+// created, and the one user that the release imported. No server is left
+// with an experiment that it made for an endpoint on its own, at any of these
+// moments.
+//
+// The server without the basic-auth app has no users, roles and workspaces
+// to manage, so the configuration of that place is without them, and the
+// place on the server with workspaces is where their states are written and
+// read.
 //
 // It runs alone, not beside the other tests: acctest.Released says why.
 func TestAccReleasedState(t *testing.T) {
@@ -1072,7 +1252,8 @@ func TestAccReleasedState(t *testing.T) {
 	everywhere := make([]string, 0, len(releasedPlaces())*len(kinds))
 	for _, where := range releasedPlaces() {
 		for _, forEndpoint := range kinds {
-			everywhere = append(everywhere, released{}.in(where.ownWorkspace, where.name).scoped(forEndpoint).configuration(t))
+			everywhere = append(everywhere,
+				released{}.on(where.server).in(where.ownWorkspace, where.name).scoped(forEndpoint).configuration(t))
 		}
 	}
 	if err := covers(release.Schema, everywhere...); err != nil {
@@ -1091,7 +1272,7 @@ func TestAccReleasedState(t *testing.T) {
 				Name: acctest.RandomName("released"), Versioned: acctest.RandomName("released-versions"),
 				URL: inbox.URL, Secret: acctest.RandomName("secret"),
 				Key: acctest.RandomName("key"), BareKey: acctest.RandomName("key"),
-			}.in(s.named, s.workspace).scoped(forEndpoint)
+			}.on(where.server).in(s.named, s.workspace).scoped(forEndpoint).withNames(t, s)
 			s.modelWithVersions(t, values.Versioned, 2)
 			s.createSecret(t, s.server(), client.GatewaySecretSettings{Name: values.Name + "-without-value"}, map[string]string{})
 			configuration, bare := s.provider+values.configuration(t), values.Name+"-bare"
@@ -1103,7 +1284,7 @@ func TestAccReleasedState(t *testing.T) {
 			noExperiment := all(s.noExperimentOfTheServer(t, values.Name), inDefault.noExperimentOfTheServer(t, bare))
 
 			tags := map[string]string{"team": "a", "empty": "", "mlflow.note.content": "Written by the last release."}
-			holds := slices.Concat(values.gateway(s), []statecheck.StateCheck{
+			holds := slices.Concat(values.gateway(s), values.access(t, s), []statecheck.StateCheck{
 				s.serverHolds(experimentAddress, held{name: values.Name, tags: tags, location: locationOf(values.Location)}),
 				s.modelIs(modelAddress, heldModel{
 					name: values.Name, description: "Written by the last release.",
@@ -1124,18 +1305,20 @@ func TestAccReleasedState(t *testing.T) {
 			})
 			var asReleased stateValues
 			nothing := []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}
+			works := all(s.signsWith(t, inbox, values.Name, values.Secret), values.logsIn(t, s), noExperiment)
 
 			resource.Test(t, resource.TestCase{
-				CheckDestroy: all(s.checkDestroyed, s.modelsDestroyed, s.webhooksDestroyed, s.gatewayDestroyed, noExperiment),
+				CheckDestroy: all(
+					s.checkDestroyed, s.modelsDestroyed, s.webhooksDestroyed, s.gatewayDestroyed, noExperiment, values.accessGone(s),
+					func(*terraform.State) error { return removedByTheTree(configuration, sent()) },
+				),
 				Steps: []resource.TestStep{
 					{
 						ExternalProviders: release.Providers,
 						Config:            configuration,
 						ConfigStateChecks: append(slices.Clone(holds),
 							asReleased.remembered(release.Address), hasEveryBlock(configuration)),
-						Check: all(s.signsWith(t, inbox, values.Name, values.Secret), noExperiment, func(*terraform.State) error {
-							return sentByTheRelease(sent())
-						}),
+						Check: all(works, func(*terraform.State) error { return sentByTheRelease(sent()) }),
 					},
 					{
 						ProtoV6ProviderFactories: acctest.ProviderFactories(),
@@ -1144,9 +1327,7 @@ func TestAccReleasedState(t *testing.T) {
 							PreApply: nothing, PostApplyPreRefresh: nothing, PostApplyPostRefresh: nothing,
 						},
 						ConfigStateChecks: append(slices.Clone(holds), asReleased.unchanged(upgraded)),
-						Check: all(s.signsWith(t, inbox, values.Name, values.Secret), noExperiment, func(*terraform.State) error {
-							return readByTheTree(sent())
-						}),
+						Check:             all(works, func(*terraform.State) error { return readByTheTree(sent()) }),
 					},
 				},
 			})
@@ -1157,7 +1338,9 @@ func TestAccReleasedState(t *testing.T) {
 	// applied in the places is held to the release on its own. Without this,
 	// a lane that applies the wrong kind of configuration would take an
 	// attribute out of every state without a word, because the kind it should
-	// have applied was counted above all the same.
+	// have applied was counted above all the same; and so would a place that
+	// applies the configuration of another one, without the part that only
+	// its server can have.
 	if len(applied) == len(releasedPlaces()) && !lane.Version.Less(capability.Newest()) {
 		if err := covers(release.Schema, applied...); err != nil {
 			t.Errorf("this lane has MLflow %s, which is no older than the newest tested release, and every place of "+
@@ -1221,6 +1404,157 @@ func (r released) gateway(s site) []statecheck.StateCheck {
 		statecheck.ExpectKnownValue(bareEndpointRead, tfjsonpath.New("fallback"), knownvalue.Null()),
 		statecheck.ExpectKnownValue(bareEndpointRead, tfjsonpath.New("tags"), knownvalue.MapExact(map[string]knownvalue.Check{})),
 	}
+}
+
+// access returns what a state and the server have to say of the workspaces,
+// the users, the roles and what the users hold, where the configuration has
+// them: each as the configuration asks for it, through the second client,
+// and the state as the server has it.
+func (r released) access(t *testing.T, s site) []statecheck.StateCheck {
+	t.Helper()
+	if !r.Access {
+		return nil
+	}
+	const (
+		bareWorkspace, bareUser, bareRole = "mlflow_workspace.bare", "mlflow_user.bare", "mlflow_role.bare"
+		written                           = "Written by the last release."
+		model                             = "registered_model"
+	)
+	bare := r.Name + "-bare"
+	full := heldWorkspace{
+		name: r.FullWorkspace, description: written, root: "s3://tfacc-artifacts/" + r.FullWorkspace,
+		mode: string(client.WorkspaceCascade),
+	}
+	// The role that sets everything is in the workspace of the configuration,
+	// and what names no workspace is in the default one of the server.
+	inFull, inDefault := s, s
+	inFull.workspace, inDefault.workspace = r.FullWorkspace, client.DefaultWorkspace
+	return []statecheck.StateCheck{
+		s.workspaceIs(workspaceAddress, full),
+		s.workspaceIs(bareWorkspace, heldWorkspace{name: r.BareWorkspace}),
+		s.userIs(userAddress, heldUser{name: r.User, admin: true, passwordVersion: 3}),
+		// As an import leaves a user: no administrator, and no version of a
+		// password.
+		s.userIs(bareUser, heldUser{name: r.BareUser}),
+		inFull.roleIs(roleAddress, heldRole{name: r.Name, description: written}),
+		inDefault.roleIs(bareRole, heldRole{name: bare}),
+		inFull.permissionIs(rolePermissionAddress, heldPermission{resourceType: model, pattern: "*", permission: "EDIT"}),
+		inFull.permissionIs("mlflow_role_permission.member", heldPermission{resourceType: "workspace", pattern: "*", permission: "USE"}),
+		inFull.assignmentIs(roleAssignmentAddress, r.User),
+		s.grantIs(heldGrant{username: r.User, resourceType: model, pattern: r.Name, permission: "READ"}),
+		grantIs{site: inDefault, address: "mlflow_user_permission.bare", want: heldGrant{
+			username: r.BareUser, resourceType: model, pattern: bare, permission: "EDIT",
+		}},
+		// The permissions in the order the data source promises, which is not
+		// one that the CLI or the server decides.
+		inFull.roleDataIs("data.mlflow_role.this", lookedUpRole{
+			name: r.Name, description: written, permissions: []string{"EDIT on registered_model *", "USE on workspace *"},
+		}),
+		// Null for the description and a list without a member, as roleDataIs
+		// reads both, and null for all that the bare workspace does not have.
+		inDefault.roleDataIs("data.mlflow_role.bare", lookedUpRole{name: bare, permissions: []string{}}),
+		// The user of the configuration, and not whoever the state names: the
+		// administrator of the server is one too.
+		statecheck.ExpectKnownValue("data.mlflow_user.this", tfjsonpath.New("username"), knownvalue.StringExact(r.User)),
+		s.userDataIs("data.mlflow_user.this", true),
+		s.workspaceDataIs("data.mlflow_workspace.this", full),
+		s.workspaceDataIs("data.mlflow_workspace.bare", heldWorkspace{name: r.BareWorkspace}),
+		// The administrator is listed every workspace of the server: the two
+		// of the configuration, which the list has only because it waits for
+		// them, the one of the place and the default one, and whatever a run
+		// that was cut short left behind.
+		s.workspacesListed(t, "data.mlflow_workspaces.this", false,
+			r.FullWorkspace, r.BareWorkspace, s.workspace, client.DefaultWorkspace),
+	}
+}
+
+// logsIn is the check of a step that the two users log in, where the
+// configuration has them: the one with the password of the configuration,
+// as an administrator, and the one that was imported with the password it
+// was created with, which no request of a provider named.
+func (r released) logsIn(t *testing.T, s site) func(*terraform.State) error {
+	t.Helper()
+	if !r.Access {
+		return all()
+	}
+	return all(s.logsIn(t, r.User, r.Password, true), s.logsIn(t, r.BareUser, r.BarePassword, false))
+}
+
+// accessGone is the check after the destroy that the server has none of the
+// users and of the workspaces any more, and not the role that was in the
+// default workspace. With a user the server deletes what the user held, with
+// a role its permissions and its holders, and with a workspace its roles, so
+// none of those is left then; that the provider took each of them away
+// itself is what removedByTheTree looks for.
+func (r released) accessGone(s site) func(*terraform.State) error {
+	if !r.Access {
+		return all()
+	}
+	bare := r.Name + "-bare"
+	return all(
+		s.usersGone(&r.User, &r.BareUser),
+		s.rolesGoneFrom(client.DefaultWorkspace, &bare),
+		s.workspacesGone(&r.FullWorkspace, &r.BareWorkspace),
+	)
+}
+
+// removedWith are the kinds of object that the server removes with another
+// object of the configuration, each with the route of the request that
+// removes one: a permission goes with its role or its user, an assignment
+// with either, and a role with its workspace.
+var removedWith = map[string]string{
+	rolePermissionType: "/api/3.0/mlflow/roles/permissions/remove",
+	roleAssignmentType: "/api/3.0/mlflow/roles/unassign",
+	userPermissionType: "/api/3.0/mlflow/users/permissions/revoke",
+	roleType:           "/api/3.0/mlflow/roles/delete",
+}
+
+// removedByTheTree fails unless the provider of the working tree sent a
+// request that removes it for every object of a configuration that the
+// server removes with another one. After the destroy the server has none of
+// those whatever the provider did, and a provider that reads the state of
+// the last release in another way may send nothing for one: it holds a
+// permission, an assignment and a role to what the state says of them before
+// it removes one. A request that was repeated counts once more, which is no
+// fault.
+//
+// Where the provider of the working tree sent nothing at all, its step was
+// not reached: the test has failed in the step of the release, which is then
+// the provider that destroys, and this has nothing to add to that failure.
+func removedByTheTree(configuration string, requests []acctest.Request) error {
+	want, got := map[string]int{}, map[string]int{}
+	for _, block := range declaredIn(configuration) {
+		if route, found := removedWith[block.typeName]; found && block.kind == "resource" {
+			want[route]++
+		}
+	}
+	ofTheTree := 0
+	for _, request := range requests {
+		if request.Agent == releaseAgent {
+			continue
+		}
+		ofTheTree++
+		for route := range want {
+			if request.Method != http.MethodGet && strings.HasSuffix(request.Path, route) {
+				got[route]++
+			}
+		}
+	}
+	if ofTheTree == 0 {
+		return nil
+	}
+	var problems []string
+	for _, route := range slices.Sorted(mapKeysOf(want)) {
+		if got[route] < want[route] {
+			problems = append(problems, fmt.Sprintf("requests to %s: %d, and objects of the configuration that such a "+
+				"request removes: %d", route, got[route], want[route]))
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("the provider of the working tree did not remove everything itself that the server removes "+
+			"with something else:\n  %s", strings.Join(problems, "\n  "))
+	}
+	return nil
 }
 
 // locationOf reads the artifact location out of its line of the
@@ -1461,5 +1795,109 @@ func TestWhoSent(t *testing.T) {
 	// The release applies and plans, and nothing else has been sent yet.
 	if err := sentByTheRelease([]acctest.Request{read, create, read}); err != nil {
 		t.Errorf("sentByTheRelease() = %v, want nil", err)
+	}
+}
+
+func TestRemovedByTheTree(t *testing.T) {
+	t.Parallel()
+	const (
+		tree          = "terraform-provider-mlflow/acctest"
+		prefix        = "/mlflow/api/3.0/mlflow/"
+		configuration = "resource \"mlflow_role\" \"this\" {\n  name = \"a\"\n}\n\n" +
+			"resource \"mlflow_role_permission\" \"this\" {\n  role_id = mlflow_role.this.id\n}\n\n" +
+			"resource \"mlflow_role_permission\" \"member\" {\n  role_id = mlflow_role.this.id\n}\n\n" +
+			"resource \"mlflow_role_assignment\" \"this\" {\n  role_id = mlflow_role.this.id\n}\n\n" +
+			"resource \"mlflow_user_permission\" \"this\" {\n  username = \"b\"\n}\n\n" +
+			// Neither is removed with anything else: a user, and what a data
+			// source reads.
+			"resource \"mlflow_user\" \"this\" {\n  username = \"b\"\n}\n\n" +
+			"data \"mlflow_role\" \"this\" {\n  name = mlflow_role.this.name\n}\n"
+	)
+	sent := func(method, route string) acctest.Request {
+		return acctest.Request{Method: method, Path: prefix + route, Agent: tree}
+	}
+	byRelease := func(request acctest.Request) acctest.Request {
+		request.Agent = releaseAgent
+		return request
+	}
+	remove, unassign := sent(http.MethodDelete, "roles/permissions/remove"), sent(http.MethodDelete, "roles/unassign")
+	revoke, deleteRole := sent(http.MethodPost, "users/permissions/revoke"), sent(http.MethodDelete, "roles/delete")
+	deleteUser := acctest.Request{Method: http.MethodDelete, Path: "/mlflow/api/2.0/mlflow/users/delete", Agent: tree}
+	tests := []struct {
+		name          string
+		configuration string
+		requests      []acctest.Request
+		want          []string // empty: no error
+	}{
+		{
+			name: "everything, among the reads and the other deletes", configuration: configuration,
+			requests: []acctest.Request{
+				sent(http.MethodGet, "roles/get"), remove, unassign, remove, revoke, deleteRole, deleteUser,
+			},
+		},
+		{
+			// The client sends a delete again that the server answered as busy.
+			name: "a request that was repeated", configuration: configuration,
+			requests: []acctest.Request{remove, remove, remove, unassign, revoke, revoke, deleteRole},
+		},
+		{
+			name: "one permission of two, and no assignment", configuration: configuration,
+			requests: []acctest.Request{remove, revoke, deleteRole, deleteUser},
+			want: []string{
+				"requests to /api/3.0/mlflow/roles/permissions/remove: 1, and objects of the configuration that such a request removes: 2",
+				"requests to /api/3.0/mlflow/roles/unassign: 0, and objects of the configuration that such a request removes: 1",
+			},
+		},
+		{
+			// What the release sent is not what the working tree removed, and
+			// a read of a route removes nothing.
+			name: "requests of the release, and reads", configuration: configuration,
+			requests: []acctest.Request{
+				byRelease(remove), byRelease(remove), unassign, sent(http.MethodGet, "users/permissions/revoke"), deleteRole,
+			},
+			want: []string{
+				"requests to /api/3.0/mlflow/roles/permissions/remove: 0, and objects of the configuration that such a request removes: 2",
+				"requests to /api/3.0/mlflow/users/permissions/revoke: 0, and objects of the configuration that such a request removes: 1",
+			},
+		},
+		{
+			name: "the working tree only read", configuration: configuration,
+			requests: []acctest.Request{byRelease(remove), sent(http.MethodGet, "roles/get")},
+			want: []string{
+				"requests to /api/3.0/mlflow/roles/delete: 0", "requests to /api/3.0/mlflow/roles/permissions/remove: 0",
+				"requests to /api/3.0/mlflow/roles/unassign: 0", "requests to /api/3.0/mlflow/users/permissions/revoke: 0",
+			},
+		},
+		{
+			// The test failed in the step of the release, which then destroys
+			// what it created.
+			name: "the working tree was not reached", configuration: configuration,
+			requests: []acctest.Request{byRelease(sent(http.MethodPost, "roles/create")), byRelease(remove), byRelease(deleteRole)},
+		},
+		{name: "nothing was sent", configuration: configuration},
+		{
+			name:          "a configuration without such an object",
+			configuration: "resource \"mlflow_user\" \"this\" {\n  username = \"b\"\n}\n", requests: []acctest.Request{deleteUser},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := removedByTheTree(tc.configuration, tc.requests)
+			if len(tc.want) == 0 {
+				if err != nil {
+					t.Errorf("removedByTheTree() = %v, want nil", err)
+				}
+				return
+			}
+			for _, want := range tc.want {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("removedByTheTree() = %v, want it to say %q", err, want)
+				}
+			}
+			if err != nil && strings.Count(err.Error(), "\n") != len(tc.want) {
+				t.Errorf("removedByTheTree() = %v, want %d problems", err, len(tc.want))
+			}
+		})
 	}
 }

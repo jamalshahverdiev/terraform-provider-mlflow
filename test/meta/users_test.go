@@ -20,10 +20,12 @@ import (
 // the helpers that put a user into a configuration or have one deleted
 // when the test is over. What a user holds is a part of it: a role that is
 // given or taken, and a permission that is granted or revoked, by a call of
-// the client or by a block of a configuration.
+// the client or by a block of a configuration. The last one gives the
+// configuration of the test of the released state its users.
 var writesToAUser = []string{
 	"CreateUser", "SetUserPassword", "SetUserAdmin", "DeleteUser", "userBlock", "oneUser", "deletedAfterwards",
 	"AssignRole", "UnassignRole", "GrantUserPermission", "RevokeUserPermission", "madeUser", "assignmentBlock", "grantBlock",
+	"withNames",
 }
 
 // namesAUserFreely are the calls that may name the administrator in a
@@ -77,41 +79,73 @@ func TestNoTestChangesTheAdministratorOfATestServer(t *testing.T) {
 
 // namedInWritingFunctions returns each place of a file in which a function
 // that writes to a user names the administrator of the test servers, and
-// the number of functions that write to a user.
+// the number of functions that write to a user. A constant or a variable of
+// the package is read as a function is: a configuration that is kept in one
+// has its users there, and the function that applies it has none in its own
+// text.
 //
 // The whole function is read, and not the arguments of the write alone: a
 // name gets to a write through a variable, and into a configuration through
 // a text that is put together. What is not seen is a name that a function
-// is handed by its caller, or reads from a variable of its package.
+// is handed by its caller, or reads from a variable of its package that
+// writes to no user itself.
 func namedInWritingFunctions(files *token.FileSet, parsed *ast.File) (found []string, writing int) {
 	for _, declaration := range parsed.Decls {
-		function, ok := declaration.(*ast.FuncDecl)
-		if !ok || function.Body == nil {
-			continue
-		}
-		write := firstWriteToAUser(function.Body)
-		if write == "" {
-			continue
-		}
-		writing++
-		free, written := namedFreely(function.Body), argumentsOfWrites(function.Body)
-		ast.Inspect(function.Body, func(node ast.Node) bool {
-			expression, ok := node.(ast.Expr)
-			if !ok {
+		for _, part := range readAsAWhole(declaration) {
+			write := firstWriteToAUser(part.node)
+			if write == "" {
+				continue
+			}
+			writing++
+			free, written := namedFreely(part.node), argumentsOfWrites(part.node)
+			ast.Inspect(part.node, func(node ast.Node) bool {
+				expression, ok := node.(ast.Expr)
+				if !ok {
+					return true
+				}
+				if free[expression] {
+					return false
+				}
+				if namesTheAdministrator(expression, written[expression]) {
+					found = append(found, fmt.Sprintf("%s: %s names the administrator of the test servers, as whom every "+
+						"other test logs in, and writes to a user (%s)", files.Position(expression.Pos()), part.name, write))
+					return false
+				}
 				return true
-			}
-			if free[expression] {
-				return false
-			}
-			if namesTheAdministrator(expression, written[expression]) {
-				found = append(found, fmt.Sprintf("%s: %s names the administrator of the test servers, as whom every "+
-					"other test logs in, and writes to a user (%s)", files.Position(expression.Pos()), function.Name.Name, write))
-				return false
-			}
-			return true
-		})
+			})
+		}
 	}
 	return found, writing
+}
+
+// part is what the test reads as a whole: the body of a function, or the
+// value of a constant or of a variable of the package.
+type part struct {
+	name string
+	node ast.Node
+}
+
+// readAsAWhole returns the parts of a declaration of a file.
+func readAsAWhole(declaration ast.Decl) []part {
+	switch typed := declaration.(type) {
+	case *ast.FuncDecl:
+		if typed.Body != nil {
+			return []part{{name: typed.Name.Name, node: typed.Body}}
+		}
+	case *ast.GenDecl:
+		var parts []part
+		for _, spec := range typed.Specs {
+			if values, ok := spec.(*ast.ValueSpec); ok {
+				for i, value := range values.Values {
+					// Each value under its own name; a call that gives several
+					// names their values is under the first of them.
+					parts = append(parts, part{name: values.Names[min(i, len(values.Names)-1)].Name, node: value})
+				}
+			}
+		}
+		return parts
+	}
+	return nil
 }
 
 // firstWriteToAUser returns what makes a function one that writes to a
@@ -119,7 +153,7 @@ func namedInWritingFunctions(files *token.FileSet, parsed *ast.File) (found []st
 // assignment or of a permission of a single user that the general helper
 // renders, or a configuration written by hand that has one. It returns
 // nothing for a function that does none of it.
-func firstWriteToAUser(body *ast.BlockStmt) (write string) {
+func firstWriteToAUser(body ast.Node) (write string) {
 	ast.Inspect(body, func(node ast.Node) bool {
 		if write != "" {
 			return false
@@ -155,7 +189,7 @@ func firstWriteToAUser(body *ast.BlockStmt) (write string) {
 // A login is also every call that is handed the password of the
 // administrator beside the name, and the user of a configuration of a
 // client or of a provider block.
-func namedFreely(body *ast.BlockStmt) map[ast.Expr]bool {
+func namedFreely(body ast.Node) map[ast.Expr]bool {
 	free := map[ast.Expr]bool{}
 	ast.Inspect(body, func(node ast.Node) bool {
 		switch typed := node.(type) {
@@ -177,7 +211,7 @@ func namedFreely(body *ast.BlockStmt) map[ast.Expr]bool {
 
 // argumentsOfWrites returns the expressions that a call of writesToAUser is
 // handed as they are.
-func argumentsOfWrites(body *ast.BlockStmt) map[ast.Expr]bool {
+func argumentsOfWrites(body ast.Node) map[ast.Expr]bool {
 	written := map[ast.Expr]bool{}
 	ast.Inspect(body, func(node ast.Node) bool {
 		if call, ok := node.(*ast.CallExpr); ok && slices.Contains(writesToAUser, calledName(call)) {
@@ -287,15 +321,19 @@ func TestNamesTheAdministrator(t *testing.T) {
 
 // TestAdministratorIsSeenInAFunctionThatWritesToAUser holds the reading of
 // a function to what it claims: the name is found where it gets to a write
-// by a detour, and a read or a login is left alone.
+// by a detour, and a read or a login is left alone. So is the reading of a
+// constant and of a variable of the package.
 func TestAdministratorIsSeenInAFunctionThatWritesToAUser(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name string
-		body string
+		// outside is what the file declares beside the function, and body
+		// what the function does.
+		outside, body string
 		// want is the number of places that are reported.
 		want int
-		// wantWriting is whether the function is one that writes to a user.
+		// wantWriting is whether the function, or what is declared beside it,
+		// writes to a user.
 		wantWriting bool
 	}{
 		{
@@ -395,12 +433,43 @@ func TestAdministratorIsSeenInAFunctionThatWritesToAUser(t *testing.T) {
 			name: "a function that writes to no user", body: "t.Setenv(`MLFLOW_TRACKING_USERNAME`, acctest.AdminUsername)\n_ = `admin`",
 			want: 0,
 		},
+		{
+			// The function that applies it has no user in its own text.
+			name:    "a configuration of the package, with the name written out",
+			outside: "const configuration = `resource \"mlflow_user\" \"x\" {\n  username = \"admin\"\n}`",
+			body:    "_ = configuration",
+			want:    1, wantWriting: true,
+		},
+		{
+			name: "an import block in a configuration of the package",
+			outside: "const configuration = `import {\n  to = mlflow_user.x\n  id = \"admin\"\n}\n\n" +
+				"resource \"mlflow_user\" \"x\" {\n  username = \"{{.Name}}\"\n}`",
+			want: 1, wantWriting: true,
+		},
+		{
+			name: "a configuration of the package that is put together",
+			outside: "var configuration = fmt.Sprintf(\"resource \\\"mlflow_role_assignment\\\" \\\"x\\\" {\\n  username = %q\\n}\", " +
+				"acctest.AdminUsername)",
+			want: 1, wantWriting: true,
+		},
+		{
+			name: "a configuration of the package for the users of the test, and the role that every workspace has",
+			outside: "const (\n\tconfiguration = `resource \"mlflow_user_permission\" \"x\" {\n  username = \"{{.Name}}\"\n}\n\n" +
+				"data \"mlflow_role\" \"x\" {\n  name = \"admin\"\n}`\n\tplace = `admin`\n)",
+			want: 0, wantWriting: true,
+		},
+		{
+			name:    "a text of the package that writes to no user",
+			outside: "const lookup = `data \"mlflow_role\" \"x\" {\n  id = \"admin\"\n}`\n\nvar administrator = acctest.AdminUsername",
+			want:    0,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			files := token.NewFileSet()
-			parsed, err := parser.ParseFile(files, "probe_test.go", "package probe_test\n\nfunc probe() {\n"+tc.body+"\n}\n", 0)
+			source := "package probe_test\n\n" + tc.outside + "\n\nfunc probe() {\n" + tc.body + "\n}\n"
+			parsed, err := parser.ParseFile(files, "probe_test.go", source, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -409,7 +478,7 @@ func TestAdministratorIsSeenInAFunctionThatWritesToAUser(t *testing.T) {
 				t.Errorf("%d places are reported, want %d: %q", len(found), tc.want, found)
 			}
 			if (writing == 1) != tc.wantWriting {
-				t.Errorf("%d functions write to a user, want one: %t", writing, tc.wantWriting)
+				t.Errorf("%d functions and declarations write to a user, want one: %t", writing, tc.wantWriting)
 			}
 		})
 	}
