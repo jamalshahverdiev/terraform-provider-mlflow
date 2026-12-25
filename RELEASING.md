@@ -167,9 +167,11 @@ the registry wants at least one. That, and the OpenTofu registry, are part of
    there are only pre-releases, the page of the repository shows no release
    beside the code, only the number of tags: that place is for the latest one.
 
-7. The last two jobs wait for up to half an hour for the version to appear in
+7. The last two jobs wait for up to 50 minutes for the version to appear in
    the Terraform Registry and in the OpenTofu registry, install it in an empty
-   directory and start it. The release is done when both are green.
+   directory and start it. An `init` that fails although the registry has the
+   version is tried again for up to 5 minutes. The release is done when both
+   are green.
 
 8. After a full release, the first pull request moves the test of the released
    state to it, before anything else is merged. From now on every user has a
@@ -316,10 +318,58 @@ three two hours, with four four hours. The entries go when the version is
 taken in, and the registry lists it some minutes after that.
 
 Start the job again then. Where it says that no signature was checked, the
-registry has the provider and not its key: see the second form above. The
-list of the versions and the address of a download do not change at the same
-moment, and either can be the first by some minutes. `tofu init` needs both,
-and the job waits for both.
+registry has the provider and not its key: see the second form above.
+
+The registry answers through a cache that keeps every answer for 20 minutes
+(`cache-control: max-age=1200`), also the answer that a file does not exist.
+So the list of the versions and the address of a download do not change at the
+same moment for whoever asks, and either can be the first: by 20 minutes, when
+the other one was asked for before the registry had it. `tofu init` needs
+both, and the job waits for both. With v0.3.0 the job was still answered that
+the version had no package half an hour after the release was public, and was
+given the package four minutes later.
+
+### A registry lists a version and the CLI does not install it
+
+The two jobs ask a registry what the CLI is going to ask it, and start the CLI
+when the registry lists the version and offers its package. An `init` that
+fails all the same is tried again by the job itself, every 30 seconds and 10
+times in all, with a line in the log for each try. The job does not read what
+the CLI said: a registry answers a version that is on its way as one that does
+not exist, as one without a package for the platform, or as one without
+checksums. When the tries are used up, the log has what the last `init` said.
+Start the job again.
+
+- The Terraform Registry answers the list of versions through a cache
+  (`cache-control: max-age=30, stale-while-revalidate=1800`): for half an hour
+  it may give out the list from before while it fetches the new one. It keeps
+  one copy for a request that takes a compressed answer, as both CLIs send
+  it (`Accept-Encoding: gzip`), and another for one that does not, and renews
+  each on its own. With v0.3.0 the script asked for the second: it was given
+  the list with the version, and `terraform init`, 84 milliseconds later, one
+  without it: `no available releases match the given constraints`. The job
+  that was started again half an hour later installed. The script now asks as
+  the CLIs do, and waits for the copy that they are given. An `init` that
+  says the same in a job that was started again an hour later is no delay:
+  write to terraform-registry@hashicorp.com with the name of the provider,
+  the version and the output.
+- The OpenTofu registry has every answer in the cache of the section above,
+  for 20 minutes. The job asks for the list and for the package for Linux on
+  amd64, which is what it runs on, and `tofu init` asks the registry for the
+  same two. An `init` that fails after them was given another answer, or
+  could not fetch the files of the release from GitHub, where both registries
+  send the CLI for them. An `init` that still fails in a job that was started
+  again an hour later is no delay of the cache: look at what the last `init`
+  said, and at the release on GitHub for the file it names. Where the release
+  has the file, open an issue in the repository `opentofu/registry` with the
+  name of the provider, the version and the output.
+
+What fails after an `init` that worked is not tried again, because no wait
+changes it: a version that was installed without a checked signature, a
+provider that does not start, and data sources and resources that are not
+those of the tag. For the first, the registry lacks the key, as the section
+about the OpenTofu registry says. For the other two, see [A published version
+is broken](#a-published-version-is-broken).
 
 Both checks run outside GitHub too, in a checkout of the tag:
 `hack/verify-release.sh v1.2.3`, with `terraform` or `tofu` after it for one

@@ -110,6 +110,9 @@ here so that the failure is not a surprise.
 | add a resource, or rename one of its acceptance tests | its row in `internal/acctest/proofs.go`: the test that holds each of the nine proofs. A test that holds the import of several resources has an import step for each, with `ImportStateVerify` | `TestEveryResourceHasTheNineProofs`, which counts those steps and, for every other proof, reads names alone: it does not tell for which of the resources of such a test a step is |
 | a workflow | pin each action by commit hash with `# vX.Y.Z`, one `uses` to a line; keep `permissions: contents: read`, a timeout on each job, triggers on pull requests, main and schedules only; no secrets, no `continue-on-error`, no `|| true`, no `if` beyond the ones the test lists, no environment, no expression but the ones the test lists, and none but `matrix.*` inside a script. A key that no workflow had before, such as `shell` or `defaults`, is refused until the types of the test have it: add it there together with a check of what it may say | `TestActionsArePinnedByCommit`, `TestWorkflowsAreLeastPrivilegeAndBounded`, `TestWorkflowsCannotPassWithoutChecking`, `TestWorkflowsReadNoSecret`, `TestNoExpressionOfTheEventReachesAShell`, `TestUnknownKeysOfAWorkflowAreRefused` |
 | `release.yml` | it alone starts for a tag, and its job `publish` alone has `contents: write`, the environment `release`, the two secrets and the token. What each job runs and waits for, and the inputs of its checkout and of setup-go, are spelt out in the test | `TestReleaseWorkflowPublishesOnlyWhatWasChecked` |
+| the interval, the number of questions or the number of tries of `hack/verify-release.sh` (the defaults of `VERIFY_INTERVAL`, `VERIFY_ATTEMPTS` and `VERIFY_INSTALL_ATTEMPTS`), or the timeout of the two jobs of `release.yml` that run it | the other of the two: the script sleeps between two questions and between two tries, and five minutes of the job are left over. The workflow sets none of the three variables, so its jobs run with the defaults; the numbers and the arithmetic in the header of the script; the minutes in step 7 of `RELEASING.md`, and the tries under "A registry lists a version and the CLI does not install it" there | `TestVerifyReleaseFitsItsJobs` |
+| the exit status of `hack/check-install.sh` for an `init` that failed | `NOT_INSTALLED` in `hack/verify-release.sh`, which tries again after that status and after no other | `TestCheckInstall`, `TestVerifyRelease` |
+| the heading of `RELEASING.md` about a version that a registry lists and the CLI does not install | `UNINSTALLED` in `hack/verify-release.sh`, whose way on names it | `TestVerifyRelease` |
 | a key of `.goreleaser.yml` that was not there before | `goreleaserConfig` in the test. Many keys of goreleaser run a command or publish somewhere else, and none of those belongs here | `TestGoreleaserRunsNothingElse` |
 | the newest Terraform or OpenTofu of the acceptance matrix | every other workflow that installs one | `TestWorkflowsInstallTheNewestCLIOfTheMatrix` |
 | the platforms or the file names of a release (`.goreleaser.yml`) | `PLATFORMS` in `hack/archives.sh`, the list in the test, and the number of archives in `RELEASING.md`. The changelog gets a line as for any change, which no test asks for | `TestArchivesAreWhatTheRegistriesRead` |
@@ -2913,6 +2916,20 @@ Dropping the oldest release is the same in reverse: the first entry of
   wrong is looked for before the draft is made public, which is the last
   command of `hack/publish-release.sh`; a new check goes before it. No step
   changes a release that is public, and no tag is moved.
+- **The check of a published release tries again what a registry is late
+  with, and nothing else.** `hack/verify-release.sh` waits until the registry
+  lists the version and offers its package, and tries again an `init` that
+  fails after that, a bounded number of times. It asks a registry as both
+  CLIs do, with `Accept-Encoding: gzip`: the Terraform Registry keeps another
+  copy of an answer for a request without it, and the two do not change at
+  the same moment. Both registries answer through a cache, and a version
+  that is on its way is answered in more than one way, so the script matches
+  no words of a CLI: `hack/check-install.sh` tells an `init` that failed from
+  everything else by its exit status. What it finds after an `init` that
+  worked fails at once, because no wait changes it: a version that was
+  installed without a checked signature, a provider that does not start,
+  another schema. So does an install from the archives of a build
+  (`hack/archives.sh try`), where nothing is on its way.
 - The version is written by `hack/release.sh` alone: as a heading of the
   changelog, and as the constraint in the README, which is the newest full
   release and its patches, or the newest pre-release while there is no full one.
