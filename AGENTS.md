@@ -1909,6 +1909,13 @@ Terraform and OpenTofu, with a registered model and a permission that names it:
   state keeps the permission of the old name, which the next refresh finds
   gone, and the import of the one the server moved ends in an empty plan:
   seen on both CLIs.
+- An import writes down nothing of what a resource refers to. The state has
+  the model among the dependencies of an imported permission only after an
+  apply, also one that changes nothing, and until then a model and its
+  permission that leave the configuration together are destroyed side by
+  side, in whatever order they end: seen with Terraform, in a lane where
+  the model went first. A test that expects an order of a destroy applies
+  after its import (`TestAccUserPermission_modelOrder`).
 
 Terraform and OpenTofu, with the objects of the gateway:
 

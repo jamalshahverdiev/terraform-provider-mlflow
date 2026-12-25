@@ -920,7 +920,10 @@ func TestAccUserPermission_modelOrder(t *testing.T) {
 	// replaces: a refresh finds it gone, and then the import has its place.
 	cli.Run(t, "apply", "-no-color", "-auto-approve", "-refresh-only")
 	cli.Run(t, "import", "-no-color", userPermissionAddress, username+"/registered_model/"+fourth)
-	plansNothing(t, cli)
+	// An import writes down nothing of what a resource refers to. The apply
+	// that changes nothing does, and without it the CLI destroys the two side
+	// by side.
+	prints(t, cli.Run(t, apply...), "Apply complete! Resources: 0 added, 0 changed, 0 destroyed.")
 
 	// Both leave the configuration: the permission goes first.
 	cli.Write(t, s.provider)
