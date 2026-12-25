@@ -1158,6 +1158,8 @@ func TestUserRead(t *testing.T) {
 
 func TestUserUpdate(t *testing.T) {
 	rotated := userConfig(attributes{"password_wo_version": int64(2)})
+	// A change of everything an update sends.
+	both := userConfig(attributes{"is_admin": true, "password_wo_version": int64(2)})
 	tests := []struct {
 		name         string
 		state        attributes
@@ -1170,9 +1172,9 @@ func TestUserUpdate(t *testing.T) {
 		{
 			name: "made an administrator", state: userProbe(nil), config: userConfig(attributes{"is_admin": true}),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userAdminRoute, emptyObject(t)).on(userGetRoute, userFoundAsAdmin(t))
+				server.on(userAdminRoute, emptyObject(t)).on(userGetRoute, userFound(t), userFoundAsAdmin(t))
 			},
-			wantState: userProbe(attributes{"is_admin": true}), wantRequests: []string{userPromote, userRead},
+			wantState: userProbe(attributes{"is_admin": true}), wantRequests: []string{userRead, userPromote, userRead},
 		},
 		{
 			// What the server holds after the update, and not what the plan
@@ -1183,21 +1185,21 @@ func TestUserUpdate(t *testing.T) {
 			script: func(t *testing.T, server *scripted) {
 				server.on(userAdminRoute, emptyObject(t)).on(userGetRoute, userFound(t))
 			},
-			wantState: userProbe(nil), wantRequests: []string{userPromote, userRead},
+			wantState: userProbe(nil), wantRequests: []string{userRead, userPromote, userRead},
 		},
 		{
 			name: "no administrator any more", state: userProbe(attributes{"is_admin": true}), config: userConfig(nil),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userAdminRoute, emptyObject(t)).on(userGetRoute, userFound(t))
+				server.on(userAdminRoute, emptyObject(t)).on(userGetRoute, userFoundAsAdmin(t), userFound(t))
 			},
-			wantState: userProbe(nil), wantRequests: []string{userDemote, userRead},
+			wantState: userProbe(nil), wantRequests: []string{userRead, userDemote, userRead},
 		},
 		{
 			name: "another version: the password is sent", state: userProbe(nil), config: rotated,
 			script: func(t *testing.T, server *scripted) {
 				server.on(userPasswordRoute, emptyObject(t)).on(userGetRoute, userFound(t))
 			},
-			wantState: userProbe(attributes{"password_wo_version": int64(2)}), wantRequests: []string{userNewPassword, userRead},
+			wantState: userProbe(attributes{"password_wo_version": int64(2)}), wantRequests: []string{userRead, userNewPassword, userRead},
 		},
 		{
 			// The password of the configuration replaces the one the
@@ -1206,7 +1208,7 @@ func TestUserUpdate(t *testing.T) {
 			script: func(t *testing.T, server *scripted) {
 				server.on(userPasswordRoute, emptyObject(t)).on(userGetRoute, userFound(t))
 			},
-			wantState: userProbe(nil), wantRequests: []string{userNewPassword, userRead},
+			wantState: userProbe(nil), wantRequests: []string{userRead, userNewPassword, userRead},
 		},
 		{
 			// No request names the password of a user that is managed
@@ -1214,62 +1216,62 @@ func TestUserUpdate(t *testing.T) {
 			name: "a user that was imported is made an administrator: nothing about its password", state: userProbe(attributes{"password_wo_version": nil}),
 			config: withoutPasswordConfig(attributes{"is_admin": true}),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userAdminRoute, emptyObject(t)).on(userGetRoute, userFoundAsAdmin(t))
+				server.on(userAdminRoute, emptyObject(t)).on(userGetRoute, userFound(t), userFoundAsAdmin(t))
 			},
 			wantState:    userProbe(attributes{"password_wo_version": nil, "is_admin": true}),
-			wantRequests: []string{userPromote, userRead},
+			wantRequests: []string{userRead, userPromote, userRead},
 		},
 		{
 			name: "the password leaves the configuration: nothing is written", state: userProbe(nil), config: withoutPasswordConfig(nil),
 			script: func(t *testing.T, server *scripted) {
 				server.on(userGetRoute, userFound(t))
 			},
-			wantState: userProbe(attributes{"password_wo_version": nil}), wantRequests: []string{userRead},
+			wantState: userProbe(attributes{"password_wo_version": nil}), wantRequests: []string{userRead, userRead},
 		},
 		{
-			name: "both: the rights first", state: userProbe(nil), config: userConfig(attributes{"is_admin": true, "password_wo_version": int64(2)}),
+			name: "both: the rights first", state: userProbe(nil), config: both,
 			script: func(t *testing.T, server *scripted) {
-				server.on(userAdminRoute, emptyObject(t)).on(userPasswordRoute, emptyObject(t)).on(userGetRoute, userFoundAsAdmin(t))
+				server.on(userAdminRoute, emptyObject(t)).on(userPasswordRoute, emptyObject(t)).
+					on(userGetRoute, userFound(t), userFoundAsAdmin(t))
 			},
 			wantState:    userProbe(attributes{"is_admin": true, "password_wo_version": int64(2)}),
-			wantRequests: []string{userPromote, userNewPassword, userRead},
+			wantRequests: []string{userRead, userPromote, userNewPassword, userRead},
 		},
 		{
 			// The state keeps the version from before: the next apply sends
 			// the password again.
-			name: "the password is refused after the rights were changed", state: userProbe(nil),
-			config: userConfig(attributes{"is_admin": true, "password_wo_version": int64(2)}),
+			name: "the password is refused after the rights were changed", state: userProbe(nil), config: both,
 			script: func(t *testing.T, server *scripted) {
-				server.on(userAdminRoute, emptyObject(t)).
+				server.on(userGetRoute, userFound(t)).on(userAdminRoute, emptyObject(t)).
 					on(userPasswordRoute, refusedWith(t, http.StatusBadRequest, "user-password-too-short.json"))
 			},
-			wantState: userProbe(nil), wantRequests: []string{userPromote, userNewPassword},
+			wantState: userProbe(nil), wantRequests: []string{userRead, userPromote, userNewPassword},
 			wantErrors: []string{"Cannot change the user", "Password must be at least 12 characters."},
 		},
 		{
 			// No tested server repeats a password. An error that quotes the
 			// request it refuses would put one into a diagnostic.
 			name: "the server refuses the password and quotes it", state: userProbe(nil), config: rotated,
-			script: func(_ *testing.T, server *scripted) {
-				server.on(userPasswordRoute, quotesPassword)
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userFound(t)).on(userPasswordRoute, quotesPassword)
 			},
-			wantState: userProbe(nil), wantRequests: []string{userNewPassword},
+			wantState: userProbe(nil), wantRequests: []string{userRead, userNewPassword},
 			wantErrors: []string{"Cannot change the user", hiddenPassword},
 		},
 		{
 			name: "the answer was lost, with the password in what came instead", state: userProbe(nil), config: rotated,
-			script: func(_ *testing.T, server *scripted) {
-				server.on(userPasswordRoute, lostAndQuotesPassword)
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userFound(t)).on(userPasswordRoute, lostAndQuotesPassword)
 			},
-			wantState: userProbe(nil), wantRequests: []string{userNewPassword},
+			wantState: userProbe(nil), wantRequests: []string{userRead, userNewPassword},
 			wantErrors: []string{"The change of the user was not confirmed", hiddenLostPassword},
 		},
 		{
 			name: "the answer was lost: the state stays", state: userProbe(nil), config: rotated,
-			script: func(_ *testing.T, server *scripted) {
-				server.on(userPasswordRoute, badGateway)
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userFound(t)).on(userPasswordRoute, badGateway)
 			},
-			wantState: userProbe(nil), wantRequests: []string{userNewPassword},
+			wantState: userProbe(nil), wantRequests: []string{userRead, userNewPassword},
 			wantErrors: []string{
 				"The change of the user was not confirmed", "The Terraform state was not changed. Apply again",
 			},
@@ -1277,27 +1279,82 @@ func TestUserUpdate(t *testing.T) {
 		{
 			name: "changed and not read back: the state stays, the version too", state: userProbe(nil), config: rotated,
 			script: func(t *testing.T, server *scripted) {
-				server.on(userPasswordRoute, emptyObject(t)).on(userGetRoute, badGateway)
+				server.on(userPasswordRoute, emptyObject(t)).on(userGetRoute, userFound(t), badGateway)
 			},
-			wantState: userProbe(nil), wantRequests: []string{userNewPassword, userRead},
+			wantState: userProbe(nil), wantRequests: []string{userRead, userNewPassword, userRead},
 			wantErrors: []string{"The user was changed and could not be read"},
 		},
 		{
-			name: "deleted since the plan", state: userProbe(nil), config: userConfig(attributes{"is_admin": true}),
+			name: "deleted since the plan: nothing is sent", state: userProbe(nil), config: both,
 			script: func(t *testing.T, server *scripted) {
-				server.on(userAdminRoute, userGone(t))
+				server.on(userGetRoute, userGone(t))
 			},
-			wantState: userProbe(nil), wantRequests: []string{userPromote},
+			wantState: userProbe(nil), wantRequests: []string{userRead},
 			wantErrors: []string{
 				"Cannot change the user", "The user was deleted on the server since the plan was made. Plan again",
 			},
 		},
 		{
+			name: "deleted between the read and the change", state: userProbe(nil), config: userConfig(attributes{"is_admin": true}),
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userFound(t)).on(userAdminRoute, userGone(t))
+			},
+			wantState: userProbe(nil), wantRequests: []string{userRead, userPromote},
+			wantErrors: []string{
+				"Cannot change the user", "The user was deleted on the server since the plan was made. Plan again",
+			},
+		},
+		{
+			// PostgreSQL gives no id twice. A plan that was made without a
+			// refresh, or before somebody deleted the user and created it
+			// again, is about the account of before: the one of today is
+			// neither made an administrator nor given the password, and the
+			// state does not take its id.
+			name: "the name belongs to another account: nothing is sent", state: userProbe(attributes{"id": int64(7)}), config: both,
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userFound(t))
+			},
+			wantState: userProbe(attributes{"id": int64(7)}), wantRequests: []string{userRead},
+			wantErrors: []string{
+				"The user is another account than the one in the state",
+				`The server has a user named "probe-user" with the id 2, and the Terraform state has the id 7 for that ` +
+					`name: somebody deleted the user and created it again.`,
+				"Nothing was changed. Plan again: the resource leaves the state, and the plan shows a create, which will " +
+					"find the name taken.",
+			},
+		},
+		{
+			// Whose account the name is nobody knows then.
+			name: "the user cannot be read: nothing is sent", state: userProbe(nil), config: both,
+			script: func(_ *testing.T, server *scripted) {
+				server.on(userGetRoute, badGateway)
+			},
+			wantState: userProbe(nil), wantRequests: []string{userRead},
+			wantErrors: []string{
+				"Cannot change the user", "The provider reads a user before it changes it, and that failed", "HTTP 502",
+				"Nothing was changed.",
+			},
+		},
+		{
+			// Also the answer for a user that does not exist, to a user who is
+			// no administrator any more: never "the user is gone".
+			name: "the read is refused: nothing is sent", state: userProbe(nil), config: both,
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, refusedToUser(t))
+			},
+			wantState: userProbe(nil), wantRequests: []string{userRead},
+			wantErrors: []string{
+				"Cannot change the user", "The provider reads a user before it changes it, and that failed",
+				"Permission denied", "the app answers in the same words for a user that does not exist",
+				"Nothing was changed.",
+			},
+		},
+		{
 			name: "refused: no administrator any more", state: userProbe(nil), config: rotated,
 			script: func(t *testing.T, server *scripted) {
-				server.on(userPasswordRoute, refusedToUser(t))
+				server.on(userGetRoute, userFound(t)).on(userPasswordRoute, refusedToUser(t))
 			},
-			wantState: userProbe(nil), wantRequests: []string{userNewPassword},
+			wantState: userProbe(nil), wantRequests: []string{userRead, userNewPassword},
 			wantErrors: []string{"Cannot change the user", "Permission denied"},
 		},
 	}
@@ -1347,17 +1404,18 @@ func TestUserDelete(t *testing.T) {
 		{
 			name: "a user that holds nothing: nothing to say", state: userProbe(nil),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userRolesRoute, noRoles(t)).on(userDeleteRoute, emptyObject(t))
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, noRoles(t)).on(userDeleteRoute, emptyObject(t))
 			},
-			wantRequests: []string{userRoles, userDelete},
+			wantRequests: []string{userRead, userRoles, userDelete},
 		},
 		{
 			// Asked before the delete: the server no longer knows afterwards.
 			name: "a user with a role and permissions of its own: the warning says what went", workspaces: true, state: userProbe(nil),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userRolesRoute, ok(recorded(t, "user-roles-list.json"))).on(userDeleteRoute, emptyObject(t))
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, ok(recorded(t, "user-roles-list.json"))).
+					on(userDeleteRoute, emptyObject(t))
 			},
-			wantRequests: []string{userRoles, userDelete},
+			wantRequests: []string{userRead, userRoles, userDelete},
 			wantWarnings: []string{
 				lost, `The user "probe-user" is deleted, and with it what it held on the server: 1 role ("user" in the workspace ` +
 					`"probe-ws"); 2 permissions of its own (MANAGE on the experiment "42" in the workspace "probe-ws", MANAGE on ` +
@@ -1369,9 +1427,10 @@ func TestUserDelete(t *testing.T) {
 			// A server without workspaces has one, which goes without saying.
 			name: "the same on a server without workspaces", state: userProbe(nil),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userRolesRoute, ok(recorded(t, "user-roles-list.json"))).on(userDeleteRoute, emptyObject(t))
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, ok(recorded(t, "user-roles-list.json"))).
+					on(userDeleteRoute, emptyObject(t))
 			},
-			wantRequests: []string{userRoles, userDelete},
+			wantRequests: []string{userRead, userRoles, userDelete},
 			wantWarnings: []string{
 				`1 role ("user"); 2 permissions of its own (MANAGE on the experiment "42", MANAGE on the registered model "probe-model").`,
 			},
@@ -1380,55 +1439,105 @@ func TestUserDelete(t *testing.T) {
 			// The delete is what the configuration asked for.
 			name: "the question fails: deleted all the same, and the warning says that nobody knows", state: userProbe(nil),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userRolesRoute, badGateway).on(userDeleteRoute, emptyObject(t))
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, badGateway).on(userDeleteRoute, emptyObject(t))
 			},
-			wantRequests: []string{userRoles, userDelete},
+			wantRequests: []string{userRead, userRoles, userDelete},
 			wantWarnings: []string{lost, "What those were is not known, because the provider could not ask before the delete", whatStays},
 		},
 		{
 			name: "gone before the destroy: nothing is deleted", state: userProbe(nil),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userRolesRoute, userGone(t))
+				server.on(userGetRoute, userGone(t))
 			},
-			wantRequests: []string{userRoles},
+			wantRequests: []string{userRead},
+		},
+		{
+			name: "gone between the read and the question: nothing is deleted", state: userProbe(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, userGone(t))
+			},
+			wantRequests: []string{userRead, userRoles},
 		},
 		{
 			name: "gone between the question and the delete", state: userProbe(nil),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userRolesRoute, noRoles(t)).on(userDeleteRoute, userGone(t))
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, noRoles(t)).on(userDeleteRoute, userGone(t))
 			},
-			wantRequests: []string{userRoles, userDelete},
+			wantRequests: []string{userRead, userRoles, userDelete},
+		},
+		{
+			// PostgreSQL gives no id twice. Somebody deleted the user and
+			// created it again, and a destroy that no refresh came before,
+			// or whose plan was made earlier, names the account of today by
+			// its name: it is not deleted, with the roles it was given since.
+			name: "the name belongs to another account: nothing is deleted", state: userProbe(attributes{"id": int64(7)}),
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userFound(t))
+			},
+			wantRequests: []string{userRead},
+			wantWarnings: []string{
+				"The user was gone already",
+				`The server has a user named "probe-user" with the id 2, and the Terraform state has the id 7 for that ` +
+					`name: somebody deleted the user and created it again.`,
+				"Nothing was deleted: the account of today was not created by this resource, and it keeps what it holds.",
+			},
+		},
+		{
+			// Whose account the name is nobody knows then.
+			name: "the user cannot be read: nothing is sent", state: userProbe(nil),
+			script: func(_ *testing.T, server *scripted) {
+				server.on(userGetRoute, badGateway)
+			},
+			wantState: userProbe(nil), wantRequests: []string{userRead},
+			wantErrors: []string{
+				"Cannot delete the user", "The provider reads a user before it deletes it, and that failed", "HTTP 502",
+				"Nothing was deleted.",
+			},
+		},
+		{
+			// Also the answer for a user that does not exist, to a user who is
+			// no administrator any more: never "the user is gone".
+			name: "the read is refused: nothing is sent", state: userProbe(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, refusedToUser(t))
+			},
+			wantState: userProbe(nil), wantRequests: []string{userRead},
+			wantErrors: []string{
+				"Cannot delete the user", "The provider reads a user before it deletes it, and that failed",
+				"Permission denied", "the app answers in the same words for a user that does not exist",
+				"Nothing was deleted.",
+			},
 		},
 		{
 			// No diagnostic states what the server was not asked.
 			name: "the answer was lost, and the user is gone", state: userProbe(nil),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userRolesRoute, noRoles(t)).on(userDeleteRoute, badGateway).on(userGetRoute, userGone(t))
+				server.on(userRolesRoute, noRoles(t)).on(userDeleteRoute, badGateway).on(userGetRoute, userFound(t), userGone(t))
 			},
-			wantRequests: []string{userRoles, userDelete, userRead},
+			wantRequests: []string{userRead, userRoles, userDelete, userRead},
 		},
 		{
 			name: "the answer was lost, and the user is still there", state: userProbe(nil),
 			script: func(t *testing.T, server *scripted) {
 				server.on(userRolesRoute, noRoles(t)).on(userDeleteRoute, badGateway).on(userGetRoute, userFound(t))
 			},
-			wantState: userProbe(nil), wantRequests: []string{userRoles, userDelete, userRead},
+			wantState: userProbe(nil), wantRequests: []string{userRead, userRoles, userDelete, userRead},
 			wantErrors: []string{"Cannot delete the user", "The user is still there."},
 		},
 		{
 			name: "the answer was lost, and the read fails too", state: userProbe(nil),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userRolesRoute, noRoles(t)).on(userDeleteRoute, badGateway).on(userGetRoute, badGateway)
+				server.on(userRolesRoute, noRoles(t)).on(userDeleteRoute, badGateway).on(userGetRoute, userFound(t), badGateway)
 			},
-			wantState: userProbe(nil), wantRequests: []string{userRoles, userDelete, userRead},
+			wantState: userProbe(nil), wantRequests: []string{userRead, userRoles, userDelete, userRead},
 			wantErrors: []string{"Cannot delete the user", "Whether the user is deleted is not known, because reading it failed too"},
 		},
 		{
 			name: "refused: no administrator any more", state: userProbe(nil),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userRolesRoute, refusedToUser(t)).on(userDeleteRoute, refusedToUser(t))
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, refusedToUser(t)).on(userDeleteRoute, refusedToUser(t))
 			},
-			wantState: userProbe(nil), wantRequests: []string{userRoles, userDelete},
+			wantState: userProbe(nil), wantRequests: []string{userRead, userRoles, userDelete},
 			wantErrors: []string{"Cannot delete the user", "Permission denied"},
 		},
 		{
@@ -1562,7 +1671,7 @@ func TestHeldByUser(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			server := (&scripted{t: t, auth: true, workspaces: tc.workspaces}).
+			server := (&scripted{t: t, auth: true, workspaces: tc.workspaces}).on(userGetRoute, userFound(t)).
 				on(userRolesRoute, ok(`{"roles":`+tc.roles+`}`)).on(userDeleteRoute, emptyObject(t))
 			_, diagnostics := server.configured(nil).destroy(userType, userProbe(nil))
 			if hasError(diagnostics) {

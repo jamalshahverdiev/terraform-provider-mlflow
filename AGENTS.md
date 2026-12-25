@@ -702,8 +702,14 @@ here so that the failure is not a surprise.
   A Read that finds the name under another id than the state has takes the
   resource out of the state, with a warning that says why and what the
   create of the next plan will be told: the name is taken, and nothing is
-  taken over. SQLite gives the id of its newest user to the next one, and
-  then nothing tells the two apart.
+  taken over. An Update and a Delete name a user by its name and nothing
+  else, so both read the user first and hold it to the id of the state
+  (`userModel.anotherAccount`), for a plan that was saved or made without a
+  refresh, and for an account that changed since: an Update for another
+  account is an error that says to plan again, a Delete of one deletes
+  nothing and warns, and a read that fails sends nothing. SQLite gives the
+  id of its newest user to the next one, and then nothing tells the two
+  apart.
 - **The destroy of a user says what the server deleted with it**: the
   roles it was given and the permissions it held directly, asked for in one
   request before the delete (`heldByUser`), because the server no longer
@@ -778,13 +784,23 @@ here so that the failure is not a surprise.
 - **An id of a role that now belongs to another role.** A role has no time
   of creation, and SQLite gives the id of its newest role to the next one.
   A Read that finds the id in another workspace takes the resource out of
-  the state with a warning: nothing moves a role. One that finds another
+  the state with a warning: nothing moves a role. So does one that finds
+  the id with a role of the server's own, `__user_<id>__`, in whatever
+  workspace: no state has such a role and no rename makes one, so it is no
+  role of the state under another name, and its permissions and its holder
+  are those of one user (`givenAgain`, which the permission and the
+  assignment of a role say too, `notTheRoleKept`). One that finds another
   name in the same workspace cannot tell a rename from another role, so it
   keeps the resource, with a warning that says both and what to do in the
   second case. An Update and a Delete name a role by its id and nothing
   else, so both read the role first (`roleModel.anotherRole`): one that
-  finds the id in another workspace changes and deletes nothing, also for a
-  plan that was made without a refresh.
+  finds the id in another workspace, or with a role of the server's own,
+  changes and deletes nothing, also for a plan that was made without a
+  refresh. A read that fails sends nothing. The one failure that a Delete
+  goes on after is a refusal of the basic-auth app, which is also what the
+  app answers the delete with: the next rule has what follows. The plan of
+  a destroy that finds such a role warns of nothing that the role holds
+  (`warnOfWhatGoes`): the destroy deletes none of it.
 - **A destroy that the basic-auth app refuses asks the list of the
   workspace** (`roleOrGone`). To everybody but an administrator the app
   answers the read of a role that is gone with the refusal it has for a
@@ -833,11 +849,12 @@ here so that the failure is not a surprise.
   state keeps the workspace that the server named for the role when the
   permission was created, imported or read, in a computed attribute.
   Nothing moves a role, so a role under `role_id` in another workspace is
-  another role: the Read takes the permission out of the state with a
-  warning, as the Read of `mlflow_role` does for the role, and what that
-  role holds is neither read as the permission of the state, changed nor
-  removed. A role that took the id in the same workspace cannot be told
-  apart, as for the role itself.
+  another role, and so is a role of the server's own in whatever workspace:
+  the Read takes the permission out of the state with a warning, as the
+  Read of `mlflow_role` does for the role, and what that role holds is
+  neither read as the permission of the state, changed nor removed. Any
+  other role that took the id in the same workspace cannot be told apart,
+  as for the role itself.
 - **An update and a delete of a permission read the role first, and name
   the id that this read gave.** The two requests name a permission by its
   id and nothing else. The id of the state may be that of another
@@ -865,9 +882,14 @@ here so that the failure is not a surprise.
   as the server gives it out, for a scorer the id of its experiment, a slash
   and its name as a URL has it, for a skill its name or
   `@organization/name`, for a workspace `*` alone, and never an empty one.
-  The error for the name of a scorer that is written as it is says how the
-  server has it (`scorerNameAsStored`): every release stores such a pattern,
-  for nothing. The newest release stores the
+  The name of a scorer has one spelling, the one the server writes
+  (`scorerKey`): what is written is read back to the name, and has to be
+  what `scorerNameAsStored` makes of that name. So a sequence for a
+  character that the server leaves as it is, one with a digit in lower
+  case, and one that is no text in UTF-8 are refused like a name that is
+  written as it is: every release stores such a pattern, for nothing. The
+  error says how the server has the name (`scorerNameHint`), for both
+  readings where its sequences read as a text. The newest release stores the
   id of an experiment as the number it is, which no plan could follow, and
   the older ones store any text and compare it exactly, so a pattern in
   another form gives nothing there.
@@ -1547,6 +1569,14 @@ Workspaces:
   policies, guardrails, jobs; on 3.15.2 and 3.18.1 also MCP servers, and on
   3.18.1 skills. The roles of a workspace are no content, and go with it in every
   mode.
+- The roles that go with a workspace are all of them: those somebody created
+  there, with their permissions and their assignments, and those named
+  `__user_<id>__`, with what single users hold in the workspace. Afterwards
+  the read of such a role, and the list of its holders, are
+  `RESOURCE_DOES_NOT_EXIST`, and the roles of a user are answered without
+  it: seen on 3.14.0 with SQLite, for a delete with `CASCADE` and one with
+  `SET_DEFAULT`, and on 3.18.1 with SQLite and with PostgreSQL, in each of
+  the three modes, for a workspace that held nothing else.
 - Each of those kinds but the jobs has a list under `/api`. The lists of the
   guardrails (`GET gateway/guardrails/list`), of the MCP servers
   (`GET mcp-servers`) and of the skills (`GET skills`) are paged, with

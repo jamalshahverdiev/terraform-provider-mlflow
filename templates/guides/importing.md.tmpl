@@ -81,15 +81,23 @@ On a server that runs with workspaces the id of everything that lives in a
 workspace can have the name of that workspace
 in front: `team-a/12`, `team-a/fraud-detection`,
 `team-a/fraud-detection/champion`, `team-a/s-3f2b8c1e5d474a9b8e069c1d2f7a4b35`. Without it, the object is looked for in the
-workspace of the provider configuration. A workspace and a user are in no
+workspace of the provider configuration. A role is the exception: its id finds
+it in whatever workspace it is, `workspace` in the state is the one the server
+names for it, and a workspace in front is only checked against that one. A
+workspace and a user are in no
 workspace, and their ids take nothing in front: the name of a user may have a
-slash in it, and all of the id is read as the name. The id of a permission of a
-role takes nothing in front either: the permission is in the workspace of its
+slash in it, and all of the id is read as the name. The ids of a permission of a
+role and of an assignment take nothing in front either: both are in the
+workspace of their
 role. After an import with a workspace in
-front, set `workspace` in the resource to the same name: otherwise the next plan
+front, or of a role that is in another workspace than the provider's, set
+`workspace` in the resource to that name: otherwise the next plan
 wants to replace the object with one in the provider's workspace.
 
-On a server without workspaces, leave it out.
+On a server without workspaces, leave it out, with one exception: the ID of an
+[`mlflow_user_permission`](../resources/user_permission.md#import) whose pattern
+has a slash starts with `default` there, because an ID of more than three parts
+always starts with a workspace.
 
 The workspace itself is an [`mlflow_workspace`](../resources/workspace.md),
 imported by its name. The data source

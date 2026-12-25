@@ -267,7 +267,8 @@ func lookedUpWorkspace(origin workspaceOrigin) string {
 	if origin == workspaceOfDataSource {
 		text += " A workspace that this configuration creates is there in time when the attribute refers to the " +
 			"`mlflow_workspace` resource itself, as in `workspace = mlflow_workspace.<name>.name`: the role is then " +
-			"looked up during the apply, after the workspace was created."
+			"looked up during the apply, after the workspace was created. The page of this data source says what that " +
+			"reference costs on later changes of the workspace, and how a `terraform_data` resource in between avoids it."
 	}
 	return text
 }

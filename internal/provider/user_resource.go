@@ -687,19 +687,12 @@ func (r *userResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		resp.Diagnostics.AddError("Cannot read the user", userFailure(err))
 		return
 	}
-	if !state.ID.IsNull() && state.ID.ValueInt64() != int64(user.ID) {
-		// Only an import leaves the id open. A name under another id is an
-		// account that somebody deleted and created again: it has another
-		// password than the one this resource sent, and none of the roles
-		// and permissions of the account the state is about.
-		resp.Diagnostics.AddWarning("The user is another account than the one in the state",
-			fmt.Sprintf("The server has a user named %q with the id %d, and the Terraform state has the id %d for "+
-				"that name: somebody deleted the user and created it again. The account of today has a password that "+
-				"this resource never sent, and none of the roles and permissions of the one before. The resource "+
-				"leaves the state.\n\nThe plan now shows a create, which will find the name taken: the provider does "+
-				"not take over an account it did not create. To manage this one, import it, or delete it on the "+
-				"server:\n\n  %s\n\n%s\n\nWith %s in the configuration, the apply after the import sets that password.",
-				username, int64(user.ID), state.ID.ValueInt64(), userKind.importCommand(shellWord(username)),
+	if state.anotherAccount(user) {
+		resp.Diagnostics.AddWarning(anotherAccountSummary,
+			fmt.Sprintf("%s The resource leaves the state.\n\nThe plan now shows a create, which will find the name "+
+				"taken: the provider does not take over an account it did not create. To manage this one, import it, or "+
+				"delete it on the server:\n\n  %s\n\n%s\n\nWith %s in the configuration, the apply after the import "+
+				"sets that password.", state.anotherAccountText(user), userKind.importCommand(shellWord(username)),
 				importCommandNote, attrPasswordWO))
 		resp.State.RemoveResource(ctx)
 		return
@@ -707,9 +700,43 @@ func (r *userResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	resp.Diagnostics.Append(resp.State.Set(ctx, userState(user, state.PasswordWOVersion))...)
 }
 
+// anotherAccountSummary titles what is said of a user that has the name of
+// the state under another id.
+const anotherAccountSummary = "The user is another account than the one in the state"
+
+// anotherAccount reports whether a user that the server has under the name
+// of the state is not the user of the state: the state has an id, and the
+// server has another one for the name. Such a user is an account that
+// somebody deleted and created again. It has another password than the one
+// this resource sent, and none of the roles and permissions of the account
+// the state is about. Only an import leaves the id of a state open. A user
+// has no time of creation: one that was created again under the same id,
+// which SQLite gives to the next user, cannot be told from the user of the
+// state.
+func (m userModel) anotherAccount(user client.User) bool {
+	return !m.ID.IsNull() && m.ID.ValueInt64() != int64(user.ID)
+}
+
+// anotherAccountText says what the server holds under the name of the
+// state, and how it came to. What the operation does about it follows the
+// text.
+func (m userModel) anotherAccountText(user client.User) string {
+	return fmt.Sprintf("The server has a user named %q with the id %d, and the Terraform state has the id %d for that "+
+		"name: somebody deleted the user and created it again. The account of today has a password that this resource "+
+		"never sent, and none of the roles and permissions of the one before.",
+		user.Username, int64(user.ID), m.ID.ValueInt64())
+}
+
 // Update sends what changed: the administrator rights, and the password
 // when its version changed to another one. A version that leaves the
 // configuration sends nothing.
+//
+// Both requests name the user by its name and nothing else, and a name may
+// belong to another account since the plan was made: one that somebody
+// deleted and created again, which a plan without a refresh, or one that
+// was saved, does not know of. So the user is read first, and an account
+// that is not the one of the state gets neither the rights nor the password
+// of the configuration.
 //
 // The state is written once, after the read that ends the update. When a
 // request fails it stays as it was, the version of the password included,
@@ -752,6 +779,19 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 			resp.Diagnostics.AddError(cannotChange, withoutPassword(userFailure(err), password))
 		}
 	}
+	switch current, err := mlflow.GetUser(ctx, username); {
+	case client.IsNotFound(err):
+		resp.Diagnostics.AddError(cannotChange, sentence(userFailure(err))+gone)
+		return
+	case err != nil:
+		resp.Diagnostics.AddError(cannotChange, fmt.Sprintf("The provider reads a user before it changes it, and that "+
+			"failed: %s\n\nNothing was changed.", sentence(userFailure(err))))
+		return
+	case state.anotherAccount(current):
+		resp.Diagnostics.AddError(anotherAccountSummary, state.anotherAccountText(current)+" Nothing was changed. Plan "+
+			"again: the resource leaves the state, and the plan shows a create, which will find the name taken.")
+		return
+	}
 	if !plan.IsAdmin.Equal(state.IsAdmin) {
 		if err := mlflow.SetUserAdmin(ctx, username, plan.IsAdmin.ValueBool()); err != nil {
 			report(err)
@@ -777,6 +817,11 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 // created. In a configuration that manages those, Terraform has destroyed
 // them before; of what is left the destroy says in a warning what went,
 // asked before the delete, because the server no longer knows afterwards.
+//
+// The user is read before either, for the reason Update reads it: the
+// delete names the user by its name, which may be that of another account
+// by now. That account was not created by this resource, and is not deleted
+// with what it holds.
 func (r *userResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state userModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -794,10 +839,25 @@ func (r *userResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 		return
 	}
 	const summary = "Cannot delete the user"
-	roles, lookErr := mlflow.ListUserRoles(ctx, username)
-	if client.IsNotFound(lookErr) {
+	switch current, err := mlflow.GetUser(ctx, username); {
+	case client.IsNotFound(err):
 		// Somebody deleted the user first, which is what the destroy
 		// wanted, and nothing can be said of what went with it.
+		return
+	case err != nil:
+		resp.Diagnostics.AddError(summary, fmt.Sprintf("The provider reads a user before it deletes it, and that failed: "+
+			"%s\n\nNothing was deleted.", sentence(userFailure(err))))
+		return
+	case state.anotherAccount(current):
+		// The user of the state is gone, as the read says of such a state,
+		// and this one is not deleted.
+		resp.Diagnostics.AddWarning("The user was gone already", state.anotherAccountText(current)+" Nothing was "+
+			"deleted: the account of today was not created by this resource, and it keeps what it holds.")
+		return
+	}
+	roles, lookErr := mlflow.ListUserRoles(ctx, username)
+	if client.IsNotFound(lookErr) {
+		// Deleted since it was read.
 		return
 	}
 	err := mlflow.DeleteUser(ctx, username)

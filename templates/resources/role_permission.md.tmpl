@@ -127,8 +127,11 @@ gets roles with a permission for the workspace. The provider tells the two
 roles apart by `role_workspace`, the workspace the server named for the role of
 this permission, because nothing moves a role to another workspace. Where the
 role under `role_id` is in another one, the permission leaves the state with a
-warning, and neither an update nor a destroy touches what that role holds.
-Where it is in the same workspace, nothing tells the two roles apart:
+warning, and neither an update nor a destroy touches what that role holds. The
+same holds where it is a role `__user_<id>__` of the server's own, in whatever
+workspace: nobody can rename a role into one, and what it holds is what one
+user holds directly. Where it is any other role in the same workspace, nothing
+tells the two roles apart:
 [`mlflow_role`](role.md#a-role-that-was-deleted-and-created-again-on-the-server)
 has what to do then.
 

@@ -1,9 +1,9 @@
 # Terraform provider for MLflow
 
 A Terraform and OpenTofu provider for an MLflow server that you run yourself:
-experiments, registered models and their aliases, webhooks, and the secrets,
-model definitions, endpoints and budget policies of the AI Gateway as code, with
-import for everything it manages.
+experiments, registered models and their aliases, webhooks, the secrets, model
+definitions, endpoints and budget policies of the AI Gateway, and workspaces,
+users, roles and permissions as code, with import for everything it manages.
 
 This is an independent project. It is not affiliated with or endorsed by the
 MLflow project. MLflow™ is a trademark of LF Projects, LLC.

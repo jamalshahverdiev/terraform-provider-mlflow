@@ -118,6 +118,20 @@ func TestUserPermissionValidate(t *testing.T) {
 			wantError: `For the scorer "my scorer" of the experiment 12 that is "12/my%20scorer".`,
 		},
 		{
+			// A name has one spelling, for a single user as for a role.
+			name: "a scorer with a sequence for a character that stays as it is", config: grantConfig(attributes{"resource_type": "scorer", "resource_pattern": "12/%41bc"}),
+			wantError: `For the scorer "Abc" of the experiment 12, which is how those sequences read, the pattern is ` +
+				`"12/Abc"; for a scorer whose name is "%41bc", with each % as a part of it, it is "12/%2541bc".`,
+		},
+		{
+			name: "a scorer with a sequence that is no text", config: grantConfig(attributes{"resource_type": "scorer", "resource_pattern": "12/%FF"}),
+			wantError: `For a scorer whose name is "%FF", with each % as a part of it, the pattern is "12/%25FF".`,
+		},
+		{
+			name:   "a scorer whose name is written as a URL has it",
+			config: grantConfig(attributes{"resource_type": "scorer", "resource_pattern": "12/my%20scorer%2Fv2"}),
+		},
+		{
 			name: "a skill of an organization without the sign", config: grantConfig(attributes{"resource_type": "skill", "resource_pattern": "acme/summarize"}),
 			wantError: `got "acme/summarize"`,
 		},

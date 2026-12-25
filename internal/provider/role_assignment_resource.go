@@ -193,9 +193,9 @@ func roleAssignmentState(username string, role client.Role, userID int64) roleAs
 
 // anotherRole reports whether a role that the server has under the role_id
 // of the state is not the role that was given to the user: see
-// roleOfAnotherWorkspace.
+// notTheRoleKept.
 func (m roleAssignmentModel) anotherRole(role client.Role) bool {
-	return roleOfAnotherWorkspace(m.RoleWorkspace, role)
+	return notTheRoleKept(m.RoleWorkspace, role)
 }
 
 // anotherRoleAssignmentSummary titles what is said of such a role.
@@ -206,10 +206,9 @@ const anotherRoleAssignmentSummary = "The role of the assignment is another one 
 // text.
 func (m roleAssignmentModel) anotherRoleText(role client.Role) string {
 	return fmt.Sprintf("The server has a role with the id %d in the workspace %q, named %q, and the Terraform state "+
-		"has the user %q as a holder of the role with that id in the workspace %q. Nothing moves a role to another "+
-		"workspace: the role of the state was deleted, which took it from its holders, and its id was given to another "+
-		"one, as a server does whose database is SQLite.",
-		role.ID, role.Workspace, role.Name, m.Username.ValueString(), m.RoleWorkspace.ValueString())
+		"has the user %q as a holder of the role with that id in the workspace %q. %s",
+		role.ID, role.Workspace, role.Name, m.Username.ValueString(), m.RoleWorkspace.ValueString(),
+		givenAgain(role, ", which took it from its holders"))
 }
 
 // assignmentGoneSummary titles what a destroy says when it finds that the
@@ -477,9 +476,7 @@ func (r *roleAssignmentResource) Read(ctx context.Context, req resource.ReadRequ
 	case state.anotherRole(role):
 		// Who holds this role is not the assignment of the state, and is not
 		// read as it.
-		resp.Diagnostics.AddWarning(anotherRoleAssignmentSummary, state.anotherRoleText(role)+" The resource leaves the "+
-			"state, and the plan shows a create: for the role of the configuration where role_id takes the id of an "+
-			"mlflow_role, and for the role that has the id now where the configuration has the number written out.")
+		resp.Diagnostics.AddWarning(anotherRoleAssignmentSummary, state.anotherRoleText(role)+createAfterAnotherRole(role))
 		resp.State.RemoveResource(ctx)
 	default:
 		resp.Diagnostics.Append(resp.State.Set(ctx, roleAssignmentState(username, role, state.UserID.ValueInt64()))...)

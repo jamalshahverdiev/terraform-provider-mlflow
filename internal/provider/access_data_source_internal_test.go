@@ -249,6 +249,9 @@ func TestRoleDataSourceRead(t *testing.T) {
 				"The workspace is the one the workspace attribute of this data source names.",
 				// What orders the lookup after a workspace of the same configuration.
 				"when the attribute refers to the `mlflow_workspace` resource itself",
+				"looked up during the apply, after the workspace was created. The page of this data source says what " +
+					"that reference costs on later changes of the workspace, and how a `terraform_data` resource in between " +
+					"avoids it.",
 			},
 			wantAbsent: []string{"No such role", "terraform state rm"}, wantAt: atTheWorkspace,
 		},
@@ -258,7 +261,7 @@ func TestRoleDataSourceRead(t *testing.T) {
 			wantRequests: []string{listOfTeamA, askedForTeamA},
 			wantErrors:   []string{noSuchWorkspaceSummary, "The workspace is the one of the provider configuration"},
 			// The data source did not give the name: no line of it is named.
-			wantAbsent: []string{"when the attribute refers to"}, wantAt: atTheBlock,
+			wantAbsent: []string{"when the attribute refers to", "The page of this data source"}, wantAt: atTheBlock,
 		},
 		{
 			// Before MLflow 3.18.0 a server stores a role for a workspace it
@@ -293,6 +296,9 @@ func TestRoleDataSourceRead(t *testing.T) {
 			wantErrors: []string{
 				noSuchWorkspaceSummary, shownTo, `has no workspace "team-a".`,
 				"The workspace is the one the workspace attribute of this data source names.",
+				// What orders the lookup, as for a list that was answered.
+				"when the attribute refers to the `mlflow_workspace` resource itself",
+				"The page of this data source says what that reference costs on later changes of the workspace",
 			},
 			wantAbsent: []string{"holds no role in it"},
 		},
