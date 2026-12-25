@@ -114,6 +114,64 @@ command that imports it: the provider does not take over a permission it did
 not create. To let the holders do something else with the same objects, change
 `permission`, which is an update in place.
 
+An update to a role that has such a permission already fails too, with nothing
+changed. Its error names the request that removes that permission, after which
+the next apply adds it.
+
+## Another role
+
+`role_id` changes in place, alone or together with `permission`. The provider
+adds the permission to the new role first, with what `permission` says, and
+removes it from the role that had it after that, so the holders of the two
+roles never hold less in between than before or after: an apply that stops
+between the two leaves both roles with the permission. In the new role the
+permission has another `id`.
+
+Before anything is sent, the new role is asked for as a create asks for it, and
+the role that has the permission is read. Where the provider's user cannot read
+that role, as a user who manages the workspace of the new role and not that of
+the old one, the update fails with nothing changed: such a user could add the
+permission, and could not remove the one that the other role has.
+
+Once the new role has the permission, the state has that one. Where the one
+from before cannot be removed after that, the apply fails with an error that
+names the role that still has it and the request that removes it,
+`DELETE /api/3.0/mlflow/roles/permissions/remove`: the next plan is empty, and
+nothing else would say it.
+
+A `role_id` that the plan shows as `(known after apply)` is an update in place
+too, with `id` and `role_workspace` left open. That is the plan for a role that
+a data source looks up during the apply, as in
+[Access management](../guides/access-management.md#the-roles-the-server-made-and-when-they-are-looked-up).
+When the id turns out to be the one of the state, nothing is sent for a
+permission that lets what the configuration says.
+
+An [`mlflow_role`](role.md) that is replaced, as for another `workspace`, is
+destroyed before the new one is created, and the server deletes a role with its
+permissions. A permission that takes its `role_id` from that role is then
+updated in place: it is added to the new role, and there is nothing left to
+remove. The same holds for a role that the server made with an
+[`mlflow_workspace`](workspace.md) that is replaced, as for another `name`, and
+that a data source looks up in the new one. Both also hold where the new role
+has the `id` of the old one, as on a server whose database is SQLite.
+
+With `create_before_destroy` in the `lifecycle` block of the role, the new role
+is created first and the old one destroyed last. The update in between is a
+move like any other: the permission is added to the new role and removed from
+the old one.
+
+None of this holds for a permission that has the number of such a role written
+out as its `role_id`. With nothing else to change, it gets no update in the
+apply that replaces its role: it stays in the state as it was, and leaves it at
+the next plan. With another `permission` in the same apply, both CLIs end the
+apply of the permission with `Provider produced inconsistent final plan`, and
+call it a bug in the provider. Nothing was sent for the permission by then. The
+plan had kept the `id` and the `role_workspace` of a role that the apply went
+on to delete, and the provider cannot plan those for a role that it deleted
+itself. The next plan takes the permission out of the state and shows a create.
+Take `role_id` from the resource of the role, or from a data source whose
+`workspace` refers to the resource of the workspace, and neither happens.
+
 ## When the role is deleted
 
 The server deletes a role with its permissions. A permission whose role is gone

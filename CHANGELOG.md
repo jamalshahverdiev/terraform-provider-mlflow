@@ -5,6 +5,37 @@ its line to "Unreleased"; a release turns that section into its notes.
 
 ## Unreleased
 
+- `role_id` of `mlflow_role_assignment` and of `mlflow_role_permission` changes
+  in place. Another role moves the assignment or the permission: the user is
+  given the new role, or the new role the permission, before the old one is
+  taken away, so nobody holds less in between than before or after. Where the
+  old one cannot be taken away after that, the error names what is left and the
+  request that removes it. Nothing is sent where the role of the state cannot be
+  read, or is there without the user of the state among its holders: the error
+  says to plan again. Before, another `role_id` replaced the resource, and
+  so did a `role_id` that the plan showed as `(known after apply)`: with the
+  role looked up by a data source whose `workspace` refers to an
+  `mlflow_workspace`, every change of that workspace, its description
+  included, took the role from the user and gave it back, and left the user
+  without it when the apply stopped in between. Such a plan now lists an
+  update in place, which sends nothing when the role turns out to be the one
+  it was. The guide to access management prints its configuration with that
+  reference, and keeps the `terraform_data` resource in between for a plan
+  without the line.
+- An `mlflow_role` that is replaced takes its `mlflow_role_permission` and
+  `mlflow_role_assignment` resources along and has them made again by an
+  update in place, where they were replaced before. So does an
+  `mlflow_workspace` that is replaced, for the roles that the server makes
+  with it and a data source looks up. Both also work where the new role gets
+  the `id` of the old one, as on a server whose database is SQLite. The plan
+  of a role that is replaced says what becomes of its permissions and
+  assignments, and no longer says that the new role has another `id`. A
+  permission that has the number of its role written out as `role_id` is not
+  made again. When the apply that replaces its role also changes its
+  `permission`, the CLI ends the apply of the permission with "Provider
+  produced inconsistent final plan" before anything is sent for it, where the
+  update failed with an error of the provider before; the next plan takes the
+  permission out of the state, as it did then.
 - An update of `mlflow_role_permission` or `mlflow_user_permission` fails with
   an error that says to plan again with a refresh, and sends nothing, when the
   permission has another `id` on the server than in the state: somebody removed

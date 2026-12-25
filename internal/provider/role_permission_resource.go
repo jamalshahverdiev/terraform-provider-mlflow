@@ -189,15 +189,16 @@ func (r *rolePermissionResource) Schema(_ context.Context, _ resource.SchemaRequ
 			attrID: schema.Int64Attribute{
 				Computed: true,
 				MarkdownDescription: "Number the server gave the permission. It is not what `terraform import` " +
-					"takes: that is the role, the type and the pattern.",
+					"takes: that is the role, the type and the pattern. In another role the permission has another " +
+					"one.",
 				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 			},
 			attrRoleID: schema.Int64Attribute{
 				Required: true,
-				MarkdownDescription: "Id of the role the permission belongs to: the `id` of an `mlflow_role`. **A " +
-					"change replaces the permission.**",
-				Validators:    []validator.Int64{int64validator.AtLeast(1)},
-				PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplace()},
+				MarkdownDescription: "Id of the role the permission belongs to: the `id` of an `mlflow_role`. It " +
+					"changes in place: the permission is added to the new role before it is removed from the role " +
+					"that had it.",
+				Validators: []validator.Int64{int64validator.AtLeast(1)},
 			},
 			attrRoleWorkspace: schema.StringAttribute{
 				Computed: true,
@@ -208,8 +209,9 @@ func (r *rolePermissionResource) Schema(_ context.Context, _ resource.SchemaRequ
 					"The same holds for a role of the server's own under that id, named `__user_<id>__`, in " +
 					"whatever workspace it is: nobody can rename a role into one, and its permissions are what one " +
 					"user holds directly.",
-				// Terraform plans a replacement, which another role_id is, as a
-				// create of its own, without a state to take a value from.
+				// Terraform plans a replacement as a create of its own, without a
+				// state to take a value from. For another role_id, and for one that
+				// no plan knows, ModifyPlan leaves the value open again.
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			attrResourceType: schema.StringAttribute{
@@ -469,16 +471,26 @@ func (m rolePermissionModel) choices(info capability.ServerInfo) []choice {
 	}
 }
 
-// ModifyPlan says in the plan what the release of the server does not
-// have: a type or a permission that came with a later one. The server
-// would refuse either in the middle of an apply.
+// ModifyPlan leaves open what follows from the role where the plan is for
+// another role than the state has, or for one that it does not know yet:
+// see openWhatFollowsTheRole. And it says in the plan what the release of
+// the server does not have: a type or a permission that came with a later
+// one. The server would refuse either in the middle of an apply.
 func (r *rolePermissionResource) ModifyPlan(
 	ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse,
 ) {
-	if req.Plan.Raw.IsNull() || !r.data.configured() {
-		// A destroy plans nothing. Without a client the provider block waits
-		// for values of this apply, and what only the server can tell stays
-		// open.
+	if req.Plan.Raw.IsNull() {
+		// A destroy plans nothing.
+		return
+	}
+	if !req.State.Raw.IsNull() {
+		// Before anything that needs the server: a plan that is made while
+		// the provider block waits for values of this apply is a plan too.
+		openWhatFollowsTheRole(ctx, req, resp, r.data, attrID)
+	}
+	if !r.data.configured() {
+		// Without a client the provider block waits for values of this apply,
+		// and what only the server can tell stays open.
 		return
 	}
 	var planned rolePermissionModel
@@ -632,9 +644,53 @@ func rolePermissionTarget(resourceType, pattern string) string {
 	}
 }
 
-// Create reads the role before it adds the permission. The server lets a
-// permission be added to a role of its own, in which it keeps what one user
-// holds directly, and the provider does not: see serversOwnRole.
+// adding is the operation that adds a permission to a role, in whose words
+// its refusals are told: a create, or the update that moves a permission to
+// another role. After a create that failed there is no permission and none
+// in the state. After a move that failed before the permission was added
+// the permission of the state is as it was, on the server and in the state.
+type adding struct {
+	// summary titles an error that has no title of its own.
+	summary string
+	// nothing says that the server holds what it held before.
+	nothing string
+	// moved says that the operation is the update.
+	moved bool
+}
+
+var (
+	addingForACreate = adding{summary: "Cannot create the role permission", nothing: "Nothing was created."}
+	addingForAMove   = adding{summary: "Cannot change the role permission", nothing: "Nothing was changed.", moved: true}
+)
+
+// removeRequest writes the request that takes a permission away from a
+// role, for an error that has to leave it to its reader.
+func removeRequest(id int64) string {
+	return fmt.Sprintf(`DELETE /api/3.0/mlflow/roles/permissions/remove with the body {"role_permission_id":%d}`, id)
+}
+
+// roleToAddTo reads the role that a permission is to be added to, before
+// anything is sent. The server lets a permission be added to a role of its
+// own, in which it keeps what one user holds directly, and the provider
+// does not: see serversOwnRole.
+func roleToAddTo(ctx context.Context, mlflow *client.Client, id int64, how adding) (client.Role, diag.Diagnostic) {
+	role, err := mlflow.GetRole(ctx, id)
+	switch {
+	case client.IsNotFound(err):
+		return role, diag.NewAttributeErrorDiagnostic(path.Root(attrRoleID), "The role does not exist",
+			noSuchRole(id, how.nothing))
+	case err != nil:
+		return role, diag.NewErrorDiagnostic(how.summary, fmt.Sprintf("The provider reads the role of a permission "+
+			"before it adds the permission, and that failed: %s\n\n%s",
+			sentence(roleFailure(rolePermissionKind, err, workspaceOfProvider)), how.nothing))
+	case role.Direct():
+		return role, diag.NewAttributeErrorDiagnostic(path.Root(attrRoleID), "The role is one of the server's own",
+			serversOwnRole(role)+" "+how.nothing)
+	}
+	return role, nil
+}
+
+// Create adds the permission to its role, which it reads first: see add.
 func (r *rolePermissionResource) Create(
 	ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse,
 ) {
@@ -649,60 +705,81 @@ func (r *rolePermissionResource) Create(
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	what := rolePermissionKind
-	roleID := plan.RoleID.ValueInt64()
-	const summary = "Cannot create the role permission"
-	role, err := mlflow.GetRole(ctx, roleID)
-	switch {
-	case client.IsNotFound(err):
-		resp.Diagnostics.AddAttributeError(path.Root(attrRoleID), "The role does not exist", noSuchRole(roleID))
-		return
-	case err != nil:
-		resp.Diagnostics.AddError(summary, fmt.Sprintf("The provider reads the role of a permission before it adds "+
-			"the permission, and that failed: %s\n\nNothing was created.",
-			sentence(roleFailure(what, err, workspaceOfProvider))))
-		return
-	case role.Direct():
-		resp.Diagnostics.AddAttributeError(path.Root(attrRoleID), "The role is one of the server's own",
-			serversOwnRole(role)+" Nothing was created.")
+	stored, refusal, readErr := plan.add(ctx, mlflow, info, addingForACreate)
+	if refusal != nil {
+		resp.Diagnostics.Append(refusal)
 		return
 	}
-	created, err := mlflow.AddRolePermission(ctx, roleID, plan.ResourceType.ValueString(),
-		plan.ResourcePattern.ValueString(), plan.Permission.ValueString())
-	if err != nil {
-		resp.Diagnostics.Append(rolePermissionAddFailure(ctx, mlflow, info, plan, err))
-		return
-	}
-	stored := created
-	switch read, err := mlflow.GetRole(ctx, roleID); {
-	case err != nil:
+	resp.Diagnostics.Append(resp.State.Set(ctx, stored)...)
+	if readErr != nil {
 		// The permission exists. Without it in the state the next apply
 		// would be told that the role has one already.
-		resp.Diagnostics.Append(resp.State.Set(ctx, rolePermissionState(created, role))...)
 		resp.Diagnostics.AddError("The role permission was created and could not be read",
 			fmt.Sprintf("The permission for %s was added to the role with the id %d, and reading it back failed: %s\n\n"+
-				"It is in the Terraform state. %s", plan.target(), roleID,
-				roleFailure(what, err, workspaceOfProvider), taintedNote))
+				"It is in the Terraform state. %s", plan.target(), plan.RoleID.ValueInt64(),
+				roleFailure(rolePermissionKind, readErr, workspaceOfProvider), taintedNote))
 		return
-	default:
-		role = read
-		if found, has := rolePermissionState(created, read).permissionOf(read); has {
-			stored = found
-		}
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, rolePermissionState(stored, role))...)
-	if stored.ResourcePattern != plan.ResourcePattern.ValueString() {
-		resp.Diagnostics.AddAttributeError(path.Root(attrResourcePattern), "The server stored another pattern",
-			fmt.Sprintf("The permission was added with the pattern %q, and the server stored it as %q. The Terraform "+
-				"state has what the server holds. Write the pattern as the server stores it. %s",
-				plan.ResourcePattern.ValueString(), stored.ResourcePattern, taintedNote))
-	}
+	resp.Diagnostics.Append(plan.storedAs(stored, taintedNote)...)
 }
 
-// noSuchRole is the error for a role_id the server has no role for.
-func noSuchRole(roleID int64) string {
-	return fmt.Sprintf("The server has no role with the id %d, which is what %s names. Nothing was created.",
-		roleID, attrRoleID)
+// storedAs says that the server stored another pattern than the one it was
+// sent, which is another permission than the plan was for. ending is what
+// follows for the resource, in the words of the operation.
+func (m rolePermissionModel) storedAs(stored rolePermissionModel, ending string) diag.Diagnostics {
+	var diags diag.Diagnostics
+	if sent, kept := m.ResourcePattern.ValueString(), stored.ResourcePattern.ValueString(); sent != kept {
+		diags.AddAttributeError(path.Root(attrResourcePattern), "The server stored another pattern",
+			fmt.Sprintf("The permission was added with the pattern %q, and the server stored it as %q. The Terraform "+
+				"state has what the server holds. Write the pattern as the server stores it. %s", sent, kept, ending))
+	}
+	return diags
+}
+
+// add adds the permission of a plan to its role, for a create, and returns
+// the state for it: see addTo. The role is read first. The server lets a
+// permission be added to a role of its own, in which it keeps what one user
+// holds directly, and the provider does not: see roleToAddTo.
+func (m rolePermissionModel) add(
+	ctx context.Context, mlflow *client.Client, info capability.ServerInfo, how adding,
+) (stored rolePermissionModel, refusal diag.Diagnostic, readErr error) {
+	role, refusal := roleToAddTo(ctx, mlflow, m.RoleID.ValueInt64(), how)
+	if refusal != nil {
+		return stored, refusal, nil
+	}
+	return m.addTo(ctx, mlflow, info, role, how)
+}
+
+// addTo adds the permission of a plan to its role, which the caller read,
+// for a create and for the first half of a move. It returns the state for
+// the permission: the permission as its role lists it afterwards. A refusal
+// says why nothing was added. Where the permission was added and its role
+// could not be read after that, the state is the permission as the answer
+// to the add had it, in the workspace that the role had before, and the
+// error of that read comes with it.
+func (m rolePermissionModel) addTo(
+	ctx context.Context, mlflow *client.Client, info capability.ServerInfo, role client.Role, how adding,
+) (stored rolePermissionModel, refusal diag.Diagnostic, readErr error) {
+	roleID := m.RoleID.ValueInt64()
+	created, err := mlflow.AddRolePermission(ctx, roleID, m.ResourceType.ValueString(),
+		m.ResourcePattern.ValueString(), m.Permission.ValueString())
+	if err != nil {
+		return stored, rolePermissionAddFailure(ctx, mlflow, info, m, err, how), nil
+	}
+	after, err := mlflow.GetRole(ctx, roleID)
+	if err != nil {
+		return rolePermissionState(created, role), nil, err
+	}
+	if found, has := rolePermissionState(created, after).permissionOf(after); has {
+		created = found
+	}
+	return rolePermissionState(created, after), nil, nil
+}
+
+// noSuchRole is the error for a role_id the server has no role for. nothing
+// says, in the words of the operation, that the server holds what it held.
+func noSuchRole(roleID int64, nothing string) string {
+	return fmt.Sprintf("The server has no role with the id %d, which is what %s names. %s", roleID, attrRoleID, nothing)
 }
 
 // rolePermissionAddFailure turns the error of an add into a diagnostic.
@@ -712,63 +789,96 @@ func noSuchRole(roleID int64) string {
 // nothing the server said is repeated where it has the words of a database
 // in it, and nothing is taken over: the provider cannot tell a permission
 // that its own request made from one that was there before.
+//
+// What there is to do about a permission that is there depends on the
+// operation. A create names the command that imports it. A move cannot
+// import: its resource is in the state, with the role it had. So it names
+// the request that removes the permission, after which the next apply adds
+// it.
 func rolePermissionAddFailure(
 	ctx context.Context, mlflow *client.Client, info capability.ServerInfo, plan rolePermissionModel, cause error,
+	how adding,
 ) diag.Diagnostic {
-	const summary = "Cannot create the role permission"
 	what := rolePermissionKind
 	roleID := plan.RoleID.ValueInt64()
 	taken, ambiguous, refused := client.IsAlreadyExists(cause), client.IsAmbiguousWrite(cause), client.IsBadRequest(cause)
 	switch {
 	case client.IsNotFound(cause):
-		return diag.NewAttributeErrorDiagnostic(path.Root(attrRoleID), "The role does not exist", noSuchRole(roleID))
+		return diag.NewAttributeErrorDiagnostic(path.Root(attrRoleID), "The role does not exist",
+			noSuchRole(roleID, how.nothing))
 	case client.IsInvalidParameter(cause):
 		// MLflow's own sentence, which lists what the release takes.
 		detail := what.explain(cause, workspaceOfProvider)
 		if strange := strangeChoices(plan.choices(info)...); strange != "" {
 			detail = sentence(detail) + "\n\n" + strange
 		}
-		return diag.NewErrorDiagnostic(summary, detail)
+		return diag.NewErrorDiagnostic(how.summary, detail)
 	case !taken && !ambiguous && !refused:
-		return diag.NewErrorDiagnostic(summary, roleFailure(what, cause, workspaceOfProvider))
+		return diag.NewErrorDiagnostic(how.summary, roleFailure(what, cause, workspaceOfProvider))
 	}
 	said := sentence(what.explain(cause, workspaceOfProvider))
 	if refused {
 		// Without the words of the database.
 		said = "The database of the MLflow server refused to store the permission."
 	}
+	const kept = "Nothing else was sent, and the Terraform state keeps the role it had."
 	command := what.importCommand(shellWord(plan.importID()))
 	role, err := mlflow.GetRole(ctx, roleID)
 	existing, found := plan.permissionOf(role)
 	switch {
 	case client.IsNotFound(err):
-		return diag.NewAttributeErrorDiagnostic(path.Root(attrRoleID), "The role does not exist", noSuchRole(roleID))
+		return diag.NewAttributeErrorDiagnostic(path.Root(attrRoleID), "The role does not exist",
+			noSuchRole(roleID, how.nothing))
+	case err != nil && taken && how.moved:
+		return diag.NewErrorDiagnostic(how.summary, fmt.Sprintf("The server answered that the role with the id %d already "+
+			"has a permission for %s. The provider then read the role, to say which permission that is, and that "+
+			"failed: %s\n\n%s To have this resource add the permission, remove the one that is there on the server "+
+			"and apply again.", roleID, plan.target(), sentence(roleFailure(what, err, workspaceOfProvider)), kept))
 	case err != nil && taken:
-		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("The server answered that the role with the id %d already "+
+		return diag.NewErrorDiagnostic(how.summary, fmt.Sprintf("The server answered that the role with the id %d already "+
 			"has a permission for %s. The provider then read the role, to say how to import that permission, and "+
 			"that failed: %s", roleID, plan.target(), roleFailure(what, err, workspaceOfProvider)))
+	case err != nil && how.moved:
+		return diag.NewErrorDiagnostic(how.summary, fmt.Sprintf("%s\n\nThe provider then read the role with the id %d, to "+
+			"see whether the request was applied, and that failed too: %s\n\n%s If the role has a permission for %s "+
+			"now, remove it on the server before the next apply, which adds it again.",
+			said, roleID, sentence(roleFailure(what, err, workspaceOfProvider)), kept, plan.target()))
 	case err != nil:
-		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("%s\n\nThe provider then read the role with the id %d, to "+
+		return diag.NewErrorDiagnostic(how.summary, fmt.Sprintf("%s\n\nThe provider then read the role with the id %d, to "+
 			"see whether the request was applied, and that failed too: %s\n\nIf the role has a permission for %s "+
 			"now, import it before the next apply, or remove it on the server:\n\n  %s\n\n%s",
 			said, roleID, sentence(roleFailure(what, err, workspaceOfProvider)), plan.target(), command,
 			importCommandNote))
 	case !found && taken:
-		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("The server answered that the role %q already has a "+
+		return diag.NewErrorDiagnostic(how.summary, fmt.Sprintf("The server answered that the role %q already has a "+
 			"permission for %s, and the role has none when it is read: it may have been removed in between. Apply "+
 			"again.", role.Name, plan.target()))
 	case !found && refused:
-		return diag.NewErrorDiagnostic(summary, said+" A value of the permission is then what the database does not "+
+		return diag.NewErrorDiagnostic(how.summary, said+" A value of the permission is then what the database does not "+
 			"take, for example a pattern that is too long for its column. The role has no such permission.")
 	case !found:
-		return diag.NewErrorDiagnostic(summary, fmt.Sprintf("%s\n\nThe role %q has no permission for %s, so the "+
+		return diag.NewErrorDiagnostic(how.summary, fmt.Sprintf("%s\n\nThe role %q has no permission for %s, so the "+
 			"request was not applied. Apply again.", said, role.Name, plan.target()))
+	case taken && how.moved:
+		return diag.NewErrorDiagnostic("The role permission already exists", fmt.Sprintf("The role %q, with the id "+
+			"%d, already has a permission for %s: %s, with the id %d. A role has one permission for a type and a "+
+			"pattern, whatever it lets. The provider does not take over a permission it did not create. %s To have "+
+			"this resource add the permission, remove the one that is there on the server and apply again:\n\n  %s",
+			role.Name, roleID, plan.target(), existing.Permission, int64(existing.ID), kept,
+			removeRequest(int64(existing.ID))))
 	case taken:
 		return diag.NewErrorDiagnostic("The role permission already exists", fmt.Sprintf("The role %q, with the id "+
 			"%d, already has a permission for %s: %s, with the id %d. A role has one permission for a type and a "+
 			"pattern, whatever it lets. The provider does not take over a permission it did not create. To manage "+
 			"this one, import it:\n\n  %s\n\n%s",
 			role.Name, roleID, plan.target(), existing.Permission, int64(existing.ID), command, importCommandNote))
+	case how.moved:
+		return diag.NewErrorDiagnostic("The change of the role permission was not confirmed", fmt.Sprintf("%s\n\n"+
+			"The role %q, with the id %d, has a permission for %s now: %s, with the id %d. The provider cannot tell "+
+			"whether this request created it or whether it was there before, and takes over nothing on a guess. %s "+
+			"Remove it on the server before the next apply, which adds it again:\n\n  %s",
+			said, role.Name, roleID, plan.target(), existing.Permission, int64(existing.ID), kept,
+			removeRequest(int64(existing.ID))))
 	default:
 		return diag.NewErrorDiagnostic("The creation of the role permission was not confirmed", fmt.Sprintf("%s\n\n"+
 			"The role %q, with the id %d, has a permission for %s now: %s, with the id %d. The provider cannot tell "+
@@ -833,16 +943,25 @@ func (r *rolePermissionResource) Read(ctx context.Context, req resource.ReadRequ
 	resp.Diagnostics.Append(resp.State.Set(ctx, rolePermissionState(permission, role))...)
 }
 
-// Update changes what the permission lets, which is all of a permission
-// that the server changes.
+// Update changes what the permission lets, and the role it belongs to:
+// see move for another role_id.
 //
-// The request names the permission by its id and nothing else, and an id
-// may have gone to another permission since the plan was made: of another
-// role, with the id of the role, on a server whose database gives ids out
-// again. So the role is read first. The update goes to the permission that
-// the role of the state has for the type and the pattern, under the id that
-// this read gave, or nowhere. And it goes nowhere when that id is not the
-// one of the state: see underAnotherID.
+// For the role of the state, the request names the permission by its id and
+// nothing else, and an id may have gone to another permission since the
+// plan was made: of another role, with the id of the role, on a server
+// whose database gives ids out again. So the role is read first. The update
+// goes to the permission that the role of the state has for the type and
+// the pattern, under the id that this read gave, or nowhere. And it goes
+// nowhere when that id is not the one of the state: see underAnotherID.
+//
+// Where the role has the permission as the plan says, nothing is sent. A
+// plan of a role_id that it knows gets there only when somebody made that
+// change on the server behind it. The plan of a role_id that is known after
+// apply does, when the id turns out to be the one from before: that of a
+// role that a data source looks up after a resource of the same plan
+// changed. Both CLIs plan the resource once more by then, and leave out the
+// apply of a plan that is the state, so neither gets here that way. It is
+// what the protocol lets a client ask for.
 func (r *rolePermissionResource) Update(
 	ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse,
 ) {
@@ -858,11 +977,15 @@ func (r *rolePermissionResource) Update(
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if r.data.onAnotherRole(plan.RoleID, state.RoleID, state.RoleWorkspace, plan.RoleWorkspace) {
+		r.move(ctx, mlflow, info, plan, state, resp)
+		return
+	}
 	what := rolePermissionKind
 	const (
 		summary = "Cannot change the role permission"
-		gone    = "\n\nThe permission was removed on the server since the plan was made. Plan again: it will be planned " +
-			"to be created."
+		gone    = "\n\nThe permission was removed on the server since the plan was made. Plan again: it will be planned to " +
+			"be created."
 	)
 	roleID := state.RoleID.ValueInt64()
 	role, err := mlflow.GetRole(ctx, roleID)
@@ -891,6 +1014,10 @@ func (r *rolePermissionResource) Update(
 	if detail, another := underAnotherID(state.ID, int64(current.ID),
 		fmt.Sprintf("the role %q for %s", role.Name, state.target()), "removed and added"); another {
 		resp.Diagnostics.AddError(summary, detail)
+		return
+	}
+	if current.Permission == plan.Permission.ValueString() {
+		resp.Diagnostics.Append(resp.State.Set(ctx, rolePermissionState(current, role))...)
 		return
 	}
 	err = mlflow.SetRolePermission(ctx, int64(current.ID), plan.Permission.ValueString())
@@ -930,11 +1057,176 @@ func (r *rolePermissionResource) Update(
 	resp.Diagnostics.Append(resp.State.Set(ctx, rolePermissionState(permission, role))...)
 }
 
-// Delete reads the role before it removes the permission, for the reason
-// Update does: the request names an id, which may be that of a permission
-// of another role by now. What is removed is the permission that the role
-// of the state has for the type and the pattern, and where that role or
-// that permission is gone, the destroy has nothing left to do.
+// movedPermissionLeftSummary titles the error of a move that added the
+// permission to the role of the plan and did not remove it from the role
+// that had it before.
+const movedPermissionLeftSummary = "The permission was added to the role, and the role that had it before still has it"
+
+// move adds the permission to another role and removes it from the one it
+// belonged to, with what the plan says it lets, which may be something else
+// than before. The new one is added first, so that the holders of the two
+// roles never hold less in between than before or after: an apply that
+// stops between the two leaves both roles with the permission, and never
+// both without it.
+//
+// Before anything is sent, the new role is asked what a create asks of it
+// (roleToAddTo), and the role of the state is read as a destroy reads it
+// (roleOrGone). The second says nothing of the permission yet. It is asked
+// that early for the user who manages the workspace of the new role and not
+// the one of the role of the state: the server lets such a user add the
+// permission and refuses it the role that has the old one, which would then
+// be left where the provider's user cannot remove it. A role that is gone
+// then, or another role than the one of the state, is one that the move has
+// nothing to remove from, and is not asked for again.
+//
+// As soon as the new role has the permission, the state is that permission,
+// also when what follows fails: read under the old role_id, the next plan
+// would add what is there.
+//
+// The old one is removed as a destroy removes it (remove), and its role is
+// read for that once more, after the add: the id under which the permission
+// is removed is the one of that read, and not of the one before the add. A
+// database that gives an id out again, as SQLite does, gives the id of a
+// permission that somebody removed to the next one, which is the one that
+// this update adds: an id that was read before the add could be that of the
+// new permission by the time it is removed. What is left of the old one
+// after a failure is said in an error that names the request which removes
+// it, because the plan after it is empty and nothing else will say it.
+func (r *rolePermissionResource) move(
+	ctx context.Context, mlflow *client.Client, info capability.ServerInfo, plan, state rolePermissionModel,
+	resp *resource.UpdateResponse,
+) {
+	how := addingForAMove
+	from, to := state.RoleID.ValueInt64(), plan.RoleID.ValueInt64()
+	role, refusal := roleToAddTo(ctx, mlflow, to, how)
+	if refusal != nil {
+		resp.Diagnostics.Append(refusal)
+		return
+	}
+	// A role that this provider deleted since it was configured went with
+	// its permissions. Whatever has its id now is another role, and nothing
+	// is asked of it or removed from it.
+	there, another := false, ""
+	if !r.data.deletedRole(state.RoleID, state.RoleWorkspace) {
+		old, gone, err := roleOrGone(ctx, mlflow, from, state.RoleWorkspace)
+		switch {
+		case gone:
+			// The ordinary case of a role that the same apply replaced: both
+			// CLIs destroy the old role first, which takes its permissions
+			// along.
+		case err != nil:
+			resp.Diagnostics.AddError(how.summary, fmt.Sprintf("The provider reads the role that has a permission before "+
+				"it adds the permission to another role, and that failed: %s\n\n%s",
+				sentence(roleFailure(rolePermissionKind, err, workspaceOfState)), how.nothing))
+			return
+		case state.anotherRole(old):
+			another = state.anotherRoleText(old) + " Nothing was removed."
+		default:
+			there = true
+		}
+	}
+	stored, refusal, readErr := plan.addTo(ctx, mlflow, info, role, how)
+	if refusal != nil {
+		resp.Diagnostics.Append(refusal)
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, stored)...)
+	if readErr != nil {
+		resp.Diagnostics.AddError("The role permission was changed and could not be read",
+			fmt.Sprintf("The permission for %s was added to the role with the id %d, and reading it back failed: %s\n\n"+
+				"The Terraform state has the permission as the server confirmed it. Plan again: the read before that "+
+				"plan has what the server holds.", plan.target(), to,
+				sentence(roleFailure(rolePermissionKind, readErr, workspaceOfProvider))))
+	} else {
+		resp.Diagnostics.Append(plan.storedAs(stored, "The next plan shows the difference.")...)
+	}
+	id, left := int64(0), ""
+	if there {
+		// The state of this resource is about the new role from here on, and
+		// a refusal says nothing of how to get rid of it.
+		another, id, left = state.remove(ctx, mlflow, workspaceOfProvider)
+	}
+	switch {
+	case another != "":
+		resp.Diagnostics.AddWarning(rolePermissionGoneSummary, another)
+	case left != "":
+		request := removeRequest(id)
+		if id == 0 {
+			request = fmt.Sprintf("DELETE /api/3.0/mlflow/roles/permissions/remove with the body "+
+				`{"role_permission_id":<id>}, where <id> is the id that the role with the id %d lists for the permission`, from)
+		}
+		resp.Diagnostics.AddError(movedPermissionLeftSummary, fmt.Sprintf("%s\n\nThe permission for %s was added to the "+
+			"role with the id %d, which is the permission that the Terraform state has now. It was to be removed from "+
+			"the role with the id %d after that. The next plan is empty and nothing else will say this, so unless that "+
+			"role is to keep the permission, remove it on the server:\n\n  %s",
+			sentence(left), plan.target(), to, from, request))
+	}
+}
+
+// rolePermissionGoneSummary titles what is said where the permission of a
+// state is not removed because the role under its role_id is another one.
+const rolePermissionGoneSummary = "The role permission was gone already"
+
+// remove takes the permission of a state away from its role, for a destroy
+// and for the second half of a move.
+//
+// The role is read first, for the reason Update reads it: the request names
+// an id, which may be that of a permission of another role by now. What is
+// removed is the permission that the role of the state has for the type and
+// the pattern, under the id that this read gave. Where that role or that
+// permission is gone, there is nothing to do, and where the role under the
+// id is another one, nothing is done and another says so.
+//
+// left is what is wrong where the permission may still be there, and id the
+// one it has, where the role was read. Two answers do not say what became
+// of the permission: a write whose answer was lost, and the refusal of the
+// basic-auth app, which is also its answer for a permission that is gone. A
+// read of the role tells, and without one nothing is said of what the
+// server holds.
+func (m rolePermissionModel) remove(
+	ctx context.Context, mlflow *client.Client, origin workspaceOrigin,
+) (another string, id int64, left string) {
+	what := rolePermissionKind
+	roleID := m.RoleID.ValueInt64()
+	role, gone, err := roleOrGone(ctx, mlflow, roleID, m.RoleWorkspace)
+	switch {
+	case gone:
+		// The server deletes a role with its permissions.
+		return "", 0, ""
+	case err != nil:
+		return "", 0, fmt.Sprintf("The provider reads the role of a permission before it removes the permission, and "+
+			"that failed: %s\n\nNothing was removed.", sentence(roleFailure(what, err, origin)))
+	case m.anotherRole(role):
+		return m.anotherRoleText(role) + " Nothing was removed.", 0, ""
+	}
+	current, found := m.permissionOf(role)
+	if !found {
+		return "", 0, ""
+	}
+	id = int64(current.ID)
+	err = mlflow.RemoveRolePermission(ctx, id)
+	if err == nil || client.IsNotFound(err) {
+		return "", id, ""
+	}
+	detail := roleFailure(what, err, origin)
+	if !client.IsAmbiguousWrite(err) && !client.IsPermissionDenied(err) {
+		return "", id, detail
+	}
+	after, went, readErr := roleOrGone(ctx, mlflow, roleID, m.RoleWorkspace)
+	_, kept := m.permissionOf(after)
+	switch {
+	case went, readErr == nil && (!kept || m.anotherRole(after)):
+		return "", id, ""
+	case readErr != nil:
+		return "", id, fmt.Sprintf("%s\n\nWhether the permission is removed is not known, because reading its role "+
+			"failed too: %s", sentence(detail), roleFailure(what, readErr, origin))
+	default:
+		return "", id, sentence(detail) + "\n\nThe permission is still there."
+	}
+}
+
+// Delete removes the permission from its role, which it reads first: see
+// remove.
 func (r *rolePermissionResource) Delete(
 	ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse,
 ) {
@@ -948,51 +1240,13 @@ func (r *rolePermissionResource) Delete(
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	what := rolePermissionKind
-	const summary = "Cannot delete the role permission"
-	roleID := state.RoleID.ValueInt64()
-	role, gone, err := roleOrGone(ctx, mlflow, roleID, state.RoleWorkspace)
+	another, _, left := state.remove(ctx, mlflow, workspaceOfState)
 	switch {
-	case gone:
-		// The server deletes a role with its permissions.
-		return
-	case err != nil:
-		resp.Diagnostics.AddError(summary, fmt.Sprintf("The provider reads the role of a permission before it removes "+
-			"the permission, and that failed: %s\n\nNothing was removed.",
-			sentence(roleFailure(what, err, workspaceOfState))))
-		return
-	case state.anotherRole(role):
-		resp.Diagnostics.AddWarning("The role permission was gone already", state.anotherRoleText(role)+" Nothing was "+
-			"removed.")
-		return
+	case another != "":
+		resp.Diagnostics.AddWarning(rolePermissionGoneSummary, another)
+	case left != "":
+		resp.Diagnostics.AddError("Cannot delete the role permission", left)
 	}
-	current, found := state.permissionOf(role)
-	if !found {
-		return
-	}
-	err = mlflow.RemoveRolePermission(ctx, int64(current.ID))
-	if err == nil || client.IsNotFound(err) {
-		return
-	}
-	detail := roleFailure(what, err, workspaceOfState)
-	// Two answers do not say what became of the permission: a write whose
-	// answer was lost, and the refusal of the basic-auth app, which is also
-	// its answer for a permission that is gone. A read of the role tells,
-	// and without one nothing is said of what the server holds.
-	if client.IsAmbiguousWrite(err) || client.IsPermissionDenied(err) {
-		after, went, readErr := roleOrGone(ctx, mlflow, roleID, state.RoleWorkspace)
-		_, left := state.permissionOf(after)
-		switch {
-		case went, readErr == nil && (!left || state.anotherRole(after)):
-			return
-		case readErr != nil:
-			detail = fmt.Sprintf("%s\n\nWhether the permission is removed is not known, because reading its role "+
-				"failed too: %s", sentence(detail), roleFailure(what, readErr, workspaceOfState))
-		default:
-			detail = sentence(detail) + "\n\nThe permission is still there."
-		}
-	}
-	resp.Diagnostics.AddError(summary, detail)
 }
 
 // ImportState takes "<role_id>/<resource_type>/<resource_pattern>": what

@@ -10,7 +10,9 @@ first change; the tests named here fail when a step is forgotten.
 main.go                       plugin server
 internal/provider/            provider.go (schema, Configure, the address
                               registry.terraform.io/jamalshahverdiev/mlflow), config.go (provider block +
-                              environment), <name>_data_source.go, <name>_resource.go, their tests;
+                              environment, and what a provider keeps for as long as it is configured: the
+                              client, and the roles and workspaces it deleted), <name>_data_source.go,
+                              <name>_resource.go, their tests;
                               what the resources share: object.go (the kinds of objects and the
                               sentences that are the same for all of them), workspace.go (the
                               workspace of an object, in the plan, the state and an import ID),
@@ -24,6 +26,8 @@ internal/provider/            provider.go (schema, Configure, the address
                               keeps it), role_permission_resource.go (the types and the permissions
                               of a role permission, each with the release it came with, and the
                               forms of a pattern, which a permission of a single user shares),
+                              role_assignment_resource.go (what the plan of a permission and of an
+                              assignment leaves open of their role, and when an update is a move),
                               tags.go, validators.go
 internal/client/              the HTTP client: do.go (the one request path), errors.go, retry.go,
                               paginate.go, server.go (what the server is), one file per API area
@@ -150,9 +154,10 @@ here so that the failure is not a surprise.
 | the provider of models of a test that has a server call an endpoint (`InvokeGatewayEndpoint`) | `modelProviderHosts` in `test/meta/server_test.go`, with the host MLflow calls for that provider when a secret names none, and the same host under `extra_hosts` in `compose.yaml` | `TestOnlyTheReceiverIsCalledAsAModel`, `TestReceiverIsWhereTheServersAndTheTestsLookForIt` |
 | anything a user can see | a line under `## Unreleased` in `CHANGELOG.md` | `TestChangelogHasAnUnreleasedSection` |
 | the version constraint in the README, or its note that nothing is published yet | nothing: `hack/release.sh prepare` writes the one and takes out the other. No other page or example has a constraint | `TestReadmeSaysWhatIsReleased`, `TestNoVersionConstraintIsWrittenByHand` |
+| the path or the body of the call that takes a role from a user or removes a permission of a role (`UnassignRole`, `RemoveRolePermission` in `internal/client/roles.go`) | the request that the error of a move names for what it left on the server (`unassignRequest`, `removeRequest` in `internal/provider`), and the two paths in `templates/resources/role_assignment.md.tmpl` and `role_permission.md.tmpl`, then `make docs` | `TestRequestsThatAMoveNamesAreTheOnesItSends`, which holds the two texts to what the provider sent; nothing holds the pages |
 | a file name or a heading of a page | the links to it. In `docs/` a link goes to another page of `docs/`, relative and with `.md` | `TestLinksLeadSomewhere` |
 | add a page to `docs/` (a guide, a data source, a resource) | a link to it in `templates/index.md.tmpl` and in the README | `TestIndexLinksToEveryPage` |
-| a configuration in the README, on the index page or in the guides to importing, soft delete, secrets, workspaces, the AI Gateway and access management | the test that runs it, when a value changes that the test replaces. The guide to access management also has the values of its variables, a block in `hcl` that the test writes into `terraform.tfvars`; its test plans a later change by replacing texts of the page (the description of the workspace, the entry of one member, the reference of the lookup), and plans the import blocks that the guide to importing has for the resources of access management: a block that is added there, or an id of one, is added to the test | `TestAccDocs_*` in `internal/provider/docs_test.go` |
+| a configuration in the README, on the index page or in the guides to importing, soft delete, secrets, workspaces, the AI Gateway and access management | the test that runs it, when a value changes that the test replaces. The guide to access management also has the values of its variables, a block in `hcl` that the test writes into `terraform.tfvars`; its test makes later changes by replacing texts of the page (the description of the workspace, the entry of one member, and the lookup of the role, in whose place it puts the fragment in `hcl` that the page has with a `terraform_data` resource), holds the lookup of that fragment to the lookup of the configuration, and plans the import blocks that the guide to importing has for the resources of access management: a block that is added there, or an id of one, is added to the test | `TestAccDocs_*` in `internal/provider/docs_test.go` |
 | what the data source of a user asks of a server (`capability.UserRead`), or who the server shows a user, the roles of a workspace or the list of the workspaces | the sentences about it in `internal/capability/guide.go`, in the descriptions of the four data sources of access management and in the table of `templates/guides/access-management.md.tmpl`, then `make docs` | `TestCompatibilityGuideMatchesTheTable`; the sentences of the errors are held by `TestRoleDataSourceRead`, `TestUserDataSourceRead` and `TestWorkspaceDataSourceRead`, and nothing holds the table of the guide |
 | what the issue forms ask | nothing, but both ask for the versions and for how the server is deployed | `TestIssueFormsAskWhatDecidesABug` |
 | add a data source or resource | its name in the README, and an entry in the changelog that starts with ``- Resource `<name>` `` or ``- Data source `<name>` `` | `TestReadmeAndChangelogNameEveryResource` |
@@ -853,8 +858,15 @@ here so that the failure is not a surprise.
   which is a replacement, warns with the same list while there is still a
   choice. It names every permission the role has then, also those that the
   same configuration manages and destroys first: a provider is not told
-  what else a plan does. `mlflow_role` has no `force_destroy`, for the
-  reason `mlflow_user` has none.
+  what else a plan does. Before a replacement nothing is destroyed: the
+  `role_id` of a permission and of an assignment changes in place, so what
+  takes it from the role is made on the new role by an update, and the plan
+  of a replacement says that in the place of the sentence about what is
+  destroyed first. It says so in words that hold for both orders of a
+  replacement, and names neither: a provider is not told of
+  `create_before_destroy`, with which the old role is destroyed after those
+  updates and not before them. `mlflow_role` has no `force_destroy`, for
+  the reason `mlflow_user` has none.
 - **A permission is read off its role** (`permissionOf`). The server has no
   call for one permission, and `GET roles/get` has the role with all of
   them. The permission of the state is the one the role has for its type
@@ -898,7 +910,127 @@ here so that the failure is not a surprise.
   after the change was made. The error says to plan again, and names the
   refresh: the read before that plan has the id, and a plan that is made
   with `-refresh=false` once more ends with the same error. A destroy plans
-  no state, and removes the permission under the id it has.
+  no state, and removes the permission under the id it has. Neither does
+  the plan of another `role_id` have an id: a move adds a permission, whose
+  id is the one the server gives.
+- **`role_id` of a permission and of an assignment changes in place, and
+  the new one is made first** (`move` of each resource). The permission is
+  added to the new role, with what the plan says it lets, or the user is
+  given the new role, and the one of the state is removed or taken away
+  after that: nobody holds less in between than before or after, and an
+  apply that stops between the two leaves both. Before anything is sent the
+  new role is asked what a create asks (`roleToAddTo`, `roleToGive`): it
+  exists and is no role of the server's own. What is there already is not
+  taken over, as in a create, and the error names the request that removes
+  it and no import command: the resource is in the state, with the role it
+  had.
+- **The state of a move is the new one as soon as the server has it**, read
+  from the server, also when what follows fails, as for a rename: read
+  under the old `role_id`, the next plan would add what is there. Where the
+  old one cannot be removed after that, the update fails beside the new
+  state with an error that names what is left and the one request that
+  removes it (`movedPermissionLeftSummary`, `movedAssignmentLeftSummary`,
+  `removeRequest`, `unassignRequest`): the next plan is empty, and nothing
+  else would say it.
+- **The old one of a move is removed as a destroy removes it**, by the code
+  of the Delete (`rolePermissionModel.remove`;
+  `roleAssignmentModel.before` and `takeAway`), with every check a destroy
+  has. Where a destroy would have nothing to do, a move has nothing to take
+  away, and says what the destroy warns of or nothing. The one exception is
+  an assignment whose role is there and has no holder with the `user_id` of
+  the state: a destroy has nothing to do, and a move sends nothing at all,
+  as the rule after the next one says.
+- **The role of the state is read before a move sends anything, and for a
+  permission once more after the add.** The first read is the one of a
+  destroy (`roleOrGone`), and a read that fails ends the move with nothing
+  sent. The server lets a user who manages the workspace of the new role
+  add the permission there, and refuses that user the role of another
+  workspace: read only after the add, the old role would be left with a
+  permission that the provider's user cannot remove. A role that is gone at
+  that read, or is another role, is one that the move removes nothing from,
+  and it is not asked for again. The second read gives the id under which
+  the permission is removed. SQLite gives the id of a permission that
+  somebody removed to the next one, which is the one the move adds: an id
+  that was read before the add could be the id of the new permission by
+  the time it is removed. An assignment is taken away by the name of the
+  user and the id of the role, which no add changes, so its role is read
+  once.
+- **A move of an assignment sends nothing where the role of the state is
+  there and has no holder with the `user_id` of the state.** Such a holder
+  is all that holds the user of the name to the account of the state, and
+  it is what a destroy asks for (`before`). Where that role is there and
+  has no such holder, somebody took the role from the user, or the user of
+  the name is another account,
+  which was given the role again (`assignmentOfAnotherAccount`) or holds
+  nothing (`assignmentNotHeld`). An account that was created again holds
+  nothing until somebody gives it something, so the roles of the user do
+  not tell the last two apart, and neither does a failure to read them. The
+  move sends nothing in each of these cases and says to plan again, where
+  a destroy has nothing to do: the read before that plan takes the
+  assignment out of the state, and the create that the plan shows is one
+  that somebody looked at. A role of the state that is gone, that is
+  another role, or that this provider deleted has no holders to ask for,
+  and the user of the name is given the new role, as by such a create.
+- **What a permission and an assignment compute from their role is open in
+  the plan unless the role is the one of the state**
+  (`openWhatFollowsTheRole`): `role_workspace`, the `id` of a permission
+  and the `user_id` of an assignment are kept from the state while
+  `role_id` is the one of the state, and are unknown for another one and
+  for one that the plan does not know. A value that a plan has is a promise
+  to both CLIs, and no update returns another one for it. The plan is made
+  that way before anything asks for a client: a provider block that waits
+  for values of the apply plans too.
+- **An update with the role of the state sends nothing for an assignment,
+  and for a permission only what it lets, where that differs from what the
+  server holds.** No plan of a `role_id` that it knows gets there for an
+  assignment, and both CLIs leave out the apply of a resource whose
+  `role_id` turned out to be the one of the state: it is what the provider
+  owes to the protocol. The assignment is read as a Read reads it (`look`),
+  and where it is not there any more, or belongs to another account or
+  another role, the update is an error that says to plan again: an update
+  cannot take a resource out of the state.
+- **A role that the provider deleted since it was configured is gone,
+  whatever has its id now** (`providerData.deletedRole`, written down by the
+  Delete of `mlflow_role` for the id of the role, and by the Delete of
+  `mlflow_workspace` for every role of the workspace, which a state names
+  by `role_workspace`). A CLI configures a provider once for an apply.
+  SQLite gives the id of the role that was deleted last to the next one, so
+  a role that an apply replaces comes back under the id it had, two that it
+  replaces can come back under each other's, and the roles that the server
+  makes with a workspace come back under the ids of those of the workspace
+  that the apply replaced. The server deleted the permissions and the
+  assignments of the old role with it, and to both CLIs the `role_id` of
+  what refers to the role is the one of the state again: neither asks the
+  provider to apply anything, and the state would go on saying what the
+  server no longer holds. So the plan leaves open what follows from the
+  role of such a state (`openWhatFollowsTheRole`), which makes it an
+  update, and the update is a move onto the role under the id
+  (`onAnotherRole`) that asks nothing of the role of the state and removes
+  nothing: what the role under that id holds is what this apply gave it. A
+  move away from such an id removes nothing either. A Delete that found
+  another role under the id deleted nothing and writes nothing down: that
+  role is alive, and somebody else's. A permission or an assignment that
+  has the number of the role written out gets no update during such an
+  apply where its plan had nothing to do, so nothing makes it again: its
+  state is corrected by the read before the next plan, which takes it out
+  with the warning about another role, as before.
+- **The plan after such a delete breaks a plan from before it that had
+  something to do, and nothing in the provider can help it.** A permission
+  whose `role_id` the first plan knew, a number written out, and whose
+  `permission` changes has a first plan that kept the `id` and the
+  `role_workspace` of the state. When the same apply deletes that role,
+  the plan during the apply leaves both open, and both CLIs end the apply
+  of the permission with "Provider produced inconsistent final plan",
+  before anything is sent for it. A provider is not handed the first plan
+  when it plans again, and the request is the one of a `role_id` that the
+  first plan did not know, for which the values have to be open: kept
+  there, a permission that takes its `role_id` from the role would get no
+  update, or one that can return no other values. Up to 0.3.0 the same
+  apply ended with the error of the update about a role that is gone or
+  another one. The way on is the same, the next plan, and the page of the
+  resource says to take `role_id` from the role. The alternative, a plan
+  of every update of a permission that keeps neither value, was not taken:
+  every change of `permission` would show `id` as known after apply.
 - **The import ID of a permission is what the server holds unique**:
   `<role_id>/<resource_type>/<resource_pattern>`, the pattern last and
   whole, because it may have a slash in it. It has no workspace in front,
@@ -993,7 +1125,10 @@ here so that the failure is not a surprise.
   that id as well, because its request names the user by its name: it asks
   who holds the role first, and where the role has no holder with the
   `user_id` of the state it sends nothing, and warns when the user of the
-  name holds the role.
+  name holds the role. An update that moves the assignment asks the same
+  before it gives the new role, and sends nothing and says to plan again
+  where the role of the state has no holder with that id, whether the user
+  of the name holds the role or holds nothing.
 - **A permission of a single user knows its account by the role it is in.**
   The server names the role `__user_<id>__` after the id of the user, and
   the roles of a user are asked for by its name, so that name is all an
@@ -2179,10 +2314,13 @@ the same configuration, seen on both CLIs with `mlflow_role`:
   that is not there, and fails.
 - Every later change of that workspace, such as another description, has
   the lookup wait again. The `role_id` that an `mlflow_role_assignment`
-  takes from it is then not known to the plan, which plans the assignment
-  to be replaced, and the apply takes the role from the user and gives it
-  back: a value that is not known is a change to both CLIs, and `role_id`
-  replaces.
+  takes from it is then not known to the plan, and a value that is not
+  known is a change to both CLIs: the plan lists the assignment as an
+  update in place, with `role_id`, `role_workspace` and `user_id` as known
+  after apply, and says "Plan: 0 to add, 2 to change, 0 to destroy." for
+  the workspace and the assignment. While `role_id` replaced, which it did
+  up to 0.3.0, the same plan was a replacement of the assignment, and the
+  apply took the role from the user and gave it back.
 - With a `terraform_data` between the two, whose `input` is the name of the
   workspace and whose `output` the data source takes, the first apply goes
   in the right order, and a change of the workspace that leaves its name
@@ -2190,12 +2328,68 @@ the same configuration, seen on both CLIs with `mlflow_role`:
   made. The first plan then says "will be read during apply (config refers
   to values not yet known)", because the `output` of a resource that is not
   there yet is not known. The guide to access management prints its
-  configuration that way, and `TestAccDocs_accessManagement` plans a new
-  description of the workspace both ways: one update with the resource in
-  between, and a replacement of the assignment with the reference to the
-  workspace itself.
+  configuration with the reference to the workspace itself and has that
+  resource as a fragment, and `TestAccDocs_accessManagement` goes both
+  ways: it applies a new description with the reference, and plans the next
+  one with the resource in between, which is one update of the workspace.
 - The `id` of an import block takes the `id` of the data source, a number,
   as it is: both CLIs convert it.
+
+Terraform and OpenTofu, with a value that the plan did not know, seen on
+both CLIs with the `role_id` of `mlflow_role_assignment` and of
+`mlflow_role_permission`:
+
+- During the apply both plan a resource once more, when they know the
+  values that the plan left open, and apply what that second plan says.
+  Where it is the state, they do not ask the provider to apply at all: for
+  an assignment whose `role_id` turned out to be the one of the state, no
+  request of an apply was logged, the output has no "Modifying..." line for
+  it, and the summary counts it nowhere, "Resources: 0 added, 1 changed, 0
+  destroyed." for a plan of two updates.
+- An attribute that the plan left open may come back from the apply with
+  any value, the one of the state included: a move within one workspace
+  returns the `role_workspace` and the `user_id` from before.
+- A role that is replaced is destroyed before the new one is created, and
+  what refers to it is updated after that: the destroy of the role, its
+  create, and then the updates of its permission and its assignment, in
+  one apply.
+- With `create_before_destroy` on the role the new role is created first,
+  the two updates follow, each a move that adds or assigns for the new
+  role and then removes or unassigns for the old one, and the old role is
+  destroyed last, as a deposed object. The plan after it is empty. Seen on
+  both CLIs.
+- On the test server with SQLite, with no other test beside it, the role
+  that such an apply created had the id of the one it had destroyed. Both
+  CLIs then took the `role_id` of the permission and of the assignment for
+  the one of the state, and sent nothing for either, while the server had
+  deleted both with the old role: `TestAccRoleResources_replace` found no
+  request that adds a permission. With what `providerData.deletedRole` has,
+  the second plan leaves `role_workspace` open, both updates are asked for,
+  and the plan after the apply is empty.
+- The same was seen for a workspace that is replaced, as by another name,
+  and the role `admin` that the server makes with it, looked up by a data
+  source and given to a user: the role of the new workspace had the id of
+  the one of the old workspace, the apply ended with "Resources: 1 added, 0
+  changed, 1 destroyed.", and the next plan created the assignment that the
+  state had kept. With the name of the workspace written down by its
+  destroy, the assignment is updated in the same apply.
+- A resource whose plan had nothing to do gets no update during the apply,
+  whatever the provider would plan for it by then: a permission that has
+  the id of such a role written out, with a postcondition and a
+  `depends_on` on the role, stayed in the state as it was, on both CLIs and
+  without an error, and the read before the next plan took it out.
+- A resource whose plan had something to do is planned once more during
+  the apply, and the second plan is held to the first: a value that the
+  first one had may not be open in the second. The same permission, with
+  the id written out and a `depends_on` on the role, and with another
+  `permission` in the apply that replaced the role, was planned as an
+  update in place with its `id` kept. After the role was destroyed and
+  created again, under the id it had, both CLIs ended the apply with
+  "Provider produced inconsistent final plan", once for `.id` and once for
+  `.role_workspace`, each "was known, but now unknown", and "This is a bug
+  in the provider". No request was sent for the permission, and the plan
+  after it took the permission out of the state, with the warning about
+  another role, and showed a create.
 
 Terraform and OpenTofu, with the objects of the gateway:
 
@@ -2441,6 +2635,42 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
   each through its second question. An assignment whose role is gone is
   refused to the manager as the role and its permission are, in the test
   that shows that for them (`TestAccRoleResources_goneForAManager`).
+- A move to another role is a step of the two tests of a life, in every
+  place of a role, the one of the manager included: the step of
+  `TestAccUserAccess_basic` that changes the permission of the user also
+  gives the assignment the `id` of a second role of the configuration, and
+  the step of `TestAccRoleResources_basic` that changes the role and its
+  permissions also moves one permission to a second role, where it lets
+  something else. Each step is held to three things. The plan is an update.
+  The server says both ways what became of both roles (`s.holdsOnly`, and
+  the permissions of the two roles). And the provider sent the request that
+  makes the new one before the request that removes the old one, each once,
+  which is read off the proxy from the number of requests it had when the
+  step began (`givenBeforeTaken`, `addedBeforeRemoved`): what a user who
+  holds the role can do in between is not asked for.
+- A role that is replaced under a permission and an assignment that take
+  its `role_id` is `TestAccRoleResources_replace`, in one place, and so is
+  a workspace that is replaced under the assignment of the role `admin`
+  that the server made with it and a data source looks up. All three are
+  updates whose `role_id` the plan does not know
+  (`plancheck.ExpectUnknownValue`), and the provider sends the one request
+  that adds and the two that assign, and none that removes or takes away.
+  The test holds for a new role under another id and for one under the id
+  of the old one, which SQLite gives it unless a test beside it created a
+  role in between: nothing in the test depends on which of the two it was.
+  Run alone, it is the second, and the test fails without what the
+  provider writes down of its deletes.
+- Three things about a move are held by the unit tests alone
+  (`TestRoleAssignmentMove`, `TestRolePermissionMove`), and were run by
+  hand with both CLIs on the newest tested release. A user who manages the
+  workspace of the new role and not that of the old one moves a permission:
+  nothing is sent after the refused read of the old role. An assignment
+  whose user was deleted and created again behind the state, moved by an
+  apply with `-refresh=false`: nothing is sent, whether the new account
+  holds the old role or nothing. And a role with `create_before_destroy`
+  that is replaced under a permission and an assignment. Each needs a
+  second user or a state that no step of the framework leaves, and a lane
+  would pay for the steps in every place.
 - A user who manages two workspaces and loses one is a test of its own
   (`TestAccUserAccess_workspaceLost`), with roles that the test made behind
   Terraform's back, because a role of the configuration would stop the plan
@@ -2448,11 +2678,11 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
   the user of the test holds in the workspace that was kept: both reads
   fail, and both resources are in the state when the workspace is managed
   again. The same test has what only a manager is told about an import,
-  and the replacement of an assignment by another role. Its first step also
-  has the create of a permission for a user who was given the role of
-  another user's own permissions, with a permission for the same model in
-  it: the manager's create takes its grant back, which the next step shows
-  by creating the permission.
+  and the move of an assignment to a role whose id is written out. Its
+  first step also has the create of a permission for a user who was given
+  the role of another user's own permissions, with a permission for the
+  same model in it: the manager's create takes its grant back, which the
+  next step shows by creating the permission.
 - A permission that is not the one of the state is put beside it where a
   test can tell: `TestAccUserAccess_taken` gives the role of the user a
   permission for the same model, and on the server with workspaces grants

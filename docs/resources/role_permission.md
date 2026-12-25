@@ -141,6 +141,64 @@ command that imports it: the provider does not take over a permission it did
 not create. To let the holders do something else with the same objects, change
 `permission`, which is an update in place.
 
+An update to a role that has such a permission already fails too, with nothing
+changed. Its error names the request that removes that permission, after which
+the next apply adds it.
+
+## Another role
+
+`role_id` changes in place, alone or together with `permission`. The provider
+adds the permission to the new role first, with what `permission` says, and
+removes it from the role that had it after that, so the holders of the two
+roles never hold less in between than before or after: an apply that stops
+between the two leaves both roles with the permission. In the new role the
+permission has another `id`.
+
+Before anything is sent, the new role is asked for as a create asks for it, and
+the role that has the permission is read. Where the provider's user cannot read
+that role, as a user who manages the workspace of the new role and not that of
+the old one, the update fails with nothing changed: such a user could add the
+permission, and could not remove the one that the other role has.
+
+Once the new role has the permission, the state has that one. Where the one
+from before cannot be removed after that, the apply fails with an error that
+names the role that still has it and the request that removes it,
+`DELETE /api/3.0/mlflow/roles/permissions/remove`: the next plan is empty, and
+nothing else would say it.
+
+A `role_id` that the plan shows as `(known after apply)` is an update in place
+too, with `id` and `role_workspace` left open. That is the plan for a role that
+a data source looks up during the apply, as in
+[Access management](../guides/access-management.md#the-roles-the-server-made-and-when-they-are-looked-up).
+When the id turns out to be the one of the state, nothing is sent for a
+permission that lets what the configuration says.
+
+An [`mlflow_role`](role.md) that is replaced, as for another `workspace`, is
+destroyed before the new one is created, and the server deletes a role with its
+permissions. A permission that takes its `role_id` from that role is then
+updated in place: it is added to the new role, and there is nothing left to
+remove. The same holds for a role that the server made with an
+[`mlflow_workspace`](workspace.md) that is replaced, as for another `name`, and
+that a data source looks up in the new one. Both also hold where the new role
+has the `id` of the old one, as on a server whose database is SQLite.
+
+With `create_before_destroy` in the `lifecycle` block of the role, the new role
+is created first and the old one destroyed last. The update in between is a
+move like any other: the permission is added to the new role and removed from
+the old one.
+
+None of this holds for a permission that has the number of such a role written
+out as its `role_id`. With nothing else to change, it gets no update in the
+apply that replaces its role: it stays in the state as it was, and leaves it at
+the next plan. With another `permission` in the same apply, both CLIs end the
+apply of the permission with `Provider produced inconsistent final plan`, and
+call it a bug in the provider. Nothing was sent for the permission by then. The
+plan had kept the `id` and the `role_workspace` of a role that the apply went
+on to delete, and the provider cannot plan those for a role that it deleted
+itself. The next plan takes the permission out of the state and shows a create.
+Take `role_id` from the resource of the role, or from a data source whose
+`workspace` refers to the resource of the workspace, and neither happens.
+
 ## When the role is deleted
 
 The server deletes a role with its permissions. A permission whose role is gone
@@ -193,11 +251,11 @@ rest, and what a refusal means for a resource that is in the state.
 - `permission` (String) What the holders of the role may do, in upper case as the server spells it. The tested MLflow releases have `READ`, `USE`, `EDIT`, `MANAGE`, `DENY`; a newer server may have more. Of these, `DENY` needs MLflow 3.17.0 or newer. A `workspace` takes `USE` and `MANAGE` and no other. It changes in place.
 - `resource_pattern` (String) Which objects of the type: `*` for every one of them, in the workspace of the role, or the id or the name of one, 1 to 255 characters, which is what a server on PostgreSQL stores. The server compares it exactly: a `*` beside other characters stands for itself. For an `experiment` it is the id as the server gives it out, a number without leading zeros; for a `scorer` the id of its experiment, a `/` and its name, percent-encoded as in a URL where it has other characters than letters, digits, `-`, `.`, `_` and `~`; for a `skill` its name, or `@organization/name`; for a `workspace` it is `*` and nothing else. **A change replaces the permission.**
 - `resource_type` (String) Type of the objects the permission is for, in lower case as the server spells it. The tested MLflow releases have `assessment`, `experiment`, `gateway_endpoint`, `gateway_model_definition`, `gateway_secret`, `logged_model`, `mcp_server`, `mcp_server_version`, `prompt`, `prompt_version`, `registered_model`, `registered_model_version`, `review_queue`, `run`, `scorer`, `scorer_version`, `skill`, `trace`, `workspace`; a newer server may have more. Of these, `mcp_server` needs MLflow 3.15.0 or newer; `assessment`, `logged_model`, `mcp_server_version`, `prompt_version`, `registered_model_version`, `review_queue`, `run`, `scorer_version`, `trace` need MLflow 3.17.0 or newer; `skill` needs MLflow 3.18.0 or newer. `workspace` is the workspace of the role itself. **A change replaces the permission.**
-- `role_id` (Number) Id of the role the permission belongs to: the `id` of an `mlflow_role`. **A change replaces the permission.**
+- `role_id` (Number) Id of the role the permission belongs to: the `id` of an `mlflow_role`. It changes in place: the permission is added to the new role before it is removed from the role that had it.
 
 ### Read-Only
 
-- `id` (Number) Number the server gave the permission. It is not what `terraform import` takes: that is the role, the type and the pattern.
+- `id` (Number) Number the server gave the permission. It is not what `terraform import` takes: that is the role, the type and the pattern. In another role the permission has another one.
 - `role_workspace` (String) Workspace of the role, as the server names it: the workspace the permission is in. The provider uses it to recognise the role. Nothing moves a role to another workspace, so a role that has the id of `role_id` in another one is a role that got the id after the role of this permission was deleted, and its permissions are neither taken over, changed nor removed. The same holds for a role of the server's own under that id, named `__user_<id>__`, in whatever workspace it is: nobody can rename a role into one, and its permissions are what one user holds directly.
 
 ## Import

@@ -2,6 +2,7 @@ package provider_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -324,6 +325,50 @@ func (s site) madeRole(t *testing.T, name string) client.Role {
 	role, err := s.admin.CreateRole(t.Context(), client.RoleSettings{Name: name, Workspace: s.workspace})
 	do(t, "create a role behind Terraform's back", err)
 	return role
+}
+
+// permissionFor is the permission a role has for a type.
+func permissionFor(t *testing.T, role client.Role, resourceType string) client.RolePermission {
+	t.Helper()
+	index := slices.IndexFunc(role.Permissions, func(permission client.RolePermission) bool {
+		return permission.ResourceType == resourceType
+	})
+	if index < 0 {
+		t.Fatalf("the role %q has no permission for the type %s: %+v", role.Name, resourceType, role.Permissions)
+	}
+	return role.Permissions[index]
+}
+
+// addedBeforeRemoved reads off the requests of the provider that a move
+// added a permission to its new role before it removed the one that the old
+// role had, each with one request: nobody holds less in between than before
+// or after. Other permissions may be added and removed beside it.
+func addedBeforeRemoved(requests []acctest.Request, to int64, removed client.RolePermission) error {
+	var order []string
+	for _, request := range requests {
+		_, route, isRole := strings.Cut(request.Path, "/api/3.0/mlflow/roles/permissions/")
+		if !isRole {
+			continue
+		}
+		var body struct {
+			ID           int64  `json:"role_permission_id"`
+			RoleID       int64  `json:"role_id"`
+			ResourceType string `json:"resource_type"`
+		}
+		if err := json.Unmarshal([]byte(request.Body), &body); err != nil {
+			return fmt.Errorf("the body %q of a request to %s: %w", request.Body, request.Path, err)
+		}
+		switch {
+		case route == "add" && body.RoleID == to && body.ResourceType == removed.ResourceType:
+			order = append(order, "added")
+		case route == "remove" && body.ID == int64(removed.ID):
+			order = append(order, "removed")
+		}
+	}
+	if want := []string{"added", "removed"}; !slices.Equal(order, want) {
+		return fmt.Errorf("for the move of the permission the provider %q, want %q", order, want)
+	}
+	return nil
 }
 
 // rolePermissionsSent returns the bodies of the requests that add a

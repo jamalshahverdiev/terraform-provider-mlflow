@@ -470,6 +470,44 @@ func TestProviderDataServer(t *testing.T) {
 	}
 }
 
+// A provider knows the roles and the workspaces it deleted from the moment
+// each was written down, and no other provider does: each is configured for
+// one run of a CLI. A role is known by its id, and every role of a
+// workspace that was deleted by the name of that workspace. Resources ask
+// before the provider is configured, too.
+func TestProviderDataKnowsWhatItDeleted(t *testing.T) {
+	t.Parallel()
+	data, other := &providerData{}, &providerData{}
+	role, elsewhere := types.Int64Value(3), types.Int64Value(4)
+	in, kept := types.StringValue("team-a"), types.StringValue("team-b")
+	if data.deletedRole(role, in) {
+		t.Error("a provider that deleted nothing deleted the role 3 of the workspace team-a")
+	}
+	data.roleDeleted(3)
+	if !data.deletedRole(role, in) || !data.deletedRole(role, types.StringNull()) || data.deletedRole(elsewhere, in) {
+		t.Error("after the role 3 was written down, it is not the one role that the provider deleted")
+	}
+	data.workspaceDeleted("team-b")
+	if !data.deletedRole(elsewhere, kept) || data.deletedRole(elsewhere, in) || data.deletedRole(elsewhere, types.StringNull()) {
+		t.Error("after the workspace team-b was written down, its roles are not the ones that went with it")
+	}
+	// A state that names no workspace for its role names none that was
+	// deleted, also when a workspace without a name was written down.
+	data.workspaceDeleted("")
+	if data.deletedRole(elsewhere, types.StringNull()) || data.deletedRole(elsewhere, types.StringUnknown()) {
+		t.Error("a role whose workspace the state does not name went with a workspace")
+	}
+	if other.deletedRole(role, in) || other.deletedRole(elsewhere, kept) {
+		t.Error("another provider deleted what this one wrote down")
+	}
+	var none *providerData
+	none.roleDeleted(3)
+	none.workspaceDeleted("team-b")
+	if none.deletedRole(role, kept) {
+		t.Error("a provider that is not configured deleted a role")
+	}
+}
+
 func TestProviderDataFrom(t *testing.T) {
 	t.Parallel()
 	data := &providerData{}

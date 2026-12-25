@@ -382,8 +382,22 @@ func TestRolePermissionPlan(t *testing.T) {
 			config: typed("registered_model"), wantReplaces: []string{`AttributeName("resource_type")`},
 		},
 		{
-			name: "another role replaces the permission", version: newest, state: permissionProbe(nil),
-			config: permissionConfig(attributes{"role_id": int64(4)}), wantReplaces: []string{`AttributeName("role_id")`},
+			// The id of the permission and the workspace of its role follow
+			// from the role, and are what the server gives for the new one.
+			name: "another role is an update in place, and what follows from the role is open", version: newest,
+			state: permissionProbe(nil), config: permissionConfig(attributes{"role_id": int64(4)}),
+			want: planned(attributes{"role_id": int64(4)}),
+		},
+		{
+			// The id of a role that a data source looks up during the apply.
+			name: "a role that is not known yet is an update in place too", version: newest,
+			state: permissionProbe(nil), config: permissionConfig(attributes{"role_id": unknown{}}),
+			want: planned(attributes{"role_id": unknown{}}),
+		},
+		{
+			name: "another role and another permission are one update", version: newest, state: permissionProbe(nil),
+			config: permissionConfig(attributes{"role_id": int64(4), "permission": "MANAGE"}),
+			want:   planned(attributes{"role_id": int64(4), "permission": "MANAGE"}),
 		},
 		{
 			// What an update is refused is said by its plan too.
@@ -939,6 +953,13 @@ func TestRolePermissionUpdate(t *testing.T) {
 			wantRequests: []string{roleRead, permissionUpdate, roleRead},
 		},
 		{
+			// Somebody changed the permission on the server to what the
+			// configuration asks for, behind a plan that no read preceded.
+			name: "the role has the permission as the plan says already: nothing is sent", config: manage,
+			script:    func(t *testing.T, server *scripted) { server.on(roleGetRoute, managed(t)) },
+			wantState: permissionProbe(attributes{"permission": "MANAGE"}), wantRequests: []string{roleRead},
+		},
+		{
 			// The role of the state was deleted, and its id went to a role of
 			// another workspace, which has a permission of its own for the
 			// type and the pattern, here under the id of the state too.
@@ -1112,6 +1133,518 @@ func TestRolePermissionUpdate(t *testing.T) {
 			}
 			wantState(t, state, tc.wantState)
 			wantRequests(t, server, tc.wantRequests...)
+		})
+	}
+}
+
+// What an apply is asked for when the role_id of a permission was not known
+// to the plan and turned out to be the one of the state: the id of a role
+// that a data source looked up after a resource of the same plan had
+// changed. Both CLIs plan the permission once more when they know the id,
+// and ask for an apply only where something else changes, with a plan that
+// has the id of the state again. This is what the provider owes to the
+// protocol: the role is read, nothing is sent for a permission that is as
+// the plan says, and the state is what the server holds.
+func TestRolePermissionUpdateWithTheSameRole(t *testing.T) {
+	managed := func(t *testing.T) answer { return roleWith(t, `"permission":"READ"`, `"permission":"MANAGE"`) }
+	tests := []struct {
+		name         string
+		state        attributes
+		config       attributes
+		script       func(t *testing.T, server *scripted)
+		wantState    attributes
+		wantRequests []string
+		wantErrors   []string
+	}{
+		{
+			name: "the role has the permission as the plan says: the role is read, and nothing is sent", config: permissionConfig(nil),
+			script:    func(t *testing.T, server *scripted) { server.on(roleGetRoute, roleFound(t)) },
+			wantState: permissionProbe(nil), wantRequests: []string{roleRead},
+		},
+		{
+			name:   "another permission for the same role: the update that it always was",
+			config: permissionConfig(attributes{"permission": "MANAGE"}),
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, roleFound(t), managed(t)).
+					on(permissionUpdateRoute, ok(recorded(t, "role-permission-update.json")))
+			},
+			wantState:    permissionProbe(attributes{"permission": "MANAGE"}),
+			wantRequests: []string{roleRead, permissionUpdate, roleRead},
+		},
+		{
+			name: "the role no longer has the permission: an error, and still in the state", config: permissionConfig(nil),
+			script:    func(t *testing.T, server *scripted) { server.on(roleGetRoute, plainRole(t)) },
+			wantState: permissionProbe(nil), wantRequests: []string{roleRead},
+			wantErrors: []string{
+				"Cannot change the role permission", `The role "probe-role" has no permission for every experiment any more.`,
+				"The permission was removed on the server since the plan was made. Plan again: it will be planned to be created.",
+			},
+		},
+		{
+			name: "the role is gone: an error, and still in the state", config: permissionConfig(nil),
+			script:    func(t *testing.T, server *scripted) { server.on(roleGetRoute, roleGone(t)) },
+			wantState: permissionProbe(nil), wantRequests: []string{roleRead},
+			wantErrors: []string{
+				"Cannot change the role permission", "The role was deleted on the server since the plan was made, and its " +
+					"permissions with it. Plan again: the permission will be planned to be created.",
+			},
+		},
+		{
+			name: "the role under the id is another one: an error, and still in the state", config: permissionConfig(nil),
+			script:    func(t *testing.T, server *scripted) { server.on(roleGetRoute, newcomerRole(t)) },
+			wantState: permissionProbe(nil), wantRequests: []string{roleRead},
+			wantErrors: []string{anotherRole, anotherRoleSaid, "Nothing was changed. Plan again: the resource leaves the state."},
+		},
+		{
+			name: "the permission has another id by now: an error, and still in the state", config: permissionConfig(nil),
+			state:     permissionProbe(attributes{"id": int64(4)}),
+			script:    func(t *testing.T, server *scripted) { server.on(roleGetRoute, roleFound(t)) },
+			wantState: permissionProbe(attributes{"id": int64(4)}), wantRequests: []string{roleRead},
+			wantErrors: []string{
+				"Cannot change the role permission", "it was removed and added again since the state was read. Nothing was " +
+					"changed. Plan again, with the refresh that a plan has unless it is given `-refresh=false`",
+			},
+		},
+		{
+			name: "the role cannot be read: an error, and still in the state", config: permissionConfig(nil),
+			script:    func(t *testing.T, server *scripted) { server.on(roleGetRoute, badGateway) },
+			wantState: permissionProbe(nil), wantRequests: []string{roleRead},
+			wantErrors: []string{"Cannot change the role permission", "HTTP 502", "Nothing was changed."},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			server := &scripted{t: t, auth: true, workspaces: true}
+			tc.script(t, server)
+			prior := tc.state
+			if prior == nil {
+				prior = permissionProbe(nil)
+			}
+			// The plan had left open what follows from a role it did not know.
+			planned := merged(prior, merged(tc.config, attributes{"id": unknown{}, "role_workspace": unknown{}}))
+			state, diagnostics := server.configured(nil).applyPlanned(rolePermissionType, prior, planned, tc.config)
+			if len(tc.wantErrors) == 0 {
+				wantDiagnostics(t, diagnostics)
+			} else {
+				if !hasError(diagnostics) {
+					t.Fatalf("the update succeeded, want an error with %q", tc.wantErrors)
+				}
+				wantDiagnostics(t, diagnostics, tc.wantErrors...)
+			}
+			wantState(t, state, tc.wantState)
+			wantRequests(t, server, tc.wantRequests...)
+		})
+	}
+}
+
+// Another role_id moves the permission: it is added to the role of the plan
+// first, with what the plan says it lets, and removed from the role of the
+// state after that, so that nobody holds less in between than before or
+// after. Before anything is sent, the new role is asked for as a create
+// asks, and the role of the state is read: a user who cannot read it could
+// not remove what it has. Once the new role has the permission, the state
+// is the new permission, whatever becomes of the rest, and the old one is
+// removed as a destroy removes it: under the id that a second read of its
+// role gives, which comes after the add.
+func TestRolePermissionMove(t *testing.T) {
+	const (
+		newRead = "3.0:roles/get?role_id=4"
+		newAdd  = `POST 3.0:roles/permissions/add {"role_id":4,"resource_type":"experiment","resource_pattern":"*",` +
+			`"permission":"READ"}`
+		removeOld = `DELETE /api/3.0/mlflow/roles/permissions/remove with the body {"role_permission_id":3}`
+		keeps     = "Nothing else was sent, and the Terraform state keeps the role it had."
+		cannot    = "Cannot change the role permission"
+		left      = "The permission was added to the role, and the role that had it before still has it"
+		leftSaid  = "The permission for every experiment was added to the role with the id 4, which is the permission that " +
+			"the Terraform state has now. It was to be removed from the role with the id 3 after that. The next plan is " +
+			"empty and nothing else will say this, so unless that role is to keep the permission, remove it on the server:"
+	)
+	// The role that the permission moves to, as role-get-minimal.json has
+	// it: with the id 4, in the workspace of the role of the state, and
+	// without a permission.
+	target := func(t *testing.T, pairs ...string) answer {
+		t.Helper()
+		return ok(strings.NewReplacer(pairs...).Replace(recorded(t, "role-get-minimal.json")))
+	}
+	// The permission as that role has it once it was added, under the id 9.
+	const added = `{"id":9,"permission":"READ","resource_pattern":"*","resource_type":"experiment","role_id":4}`
+	answered := func(pairs ...string) answer {
+		return ok(strings.NewReplacer(pairs...).Replace(`{"role_permission":` + added + `}`))
+	}
+	holding := func(t *testing.T, pairs ...string) answer {
+		t.Helper()
+		with := strings.Replace(recorded(t, "role-get-minimal.json"), `"permissions":[]`, `"permissions":[`+added+`]`, 1)
+		return ok(strings.NewReplacer(pairs...).Replace(with))
+	}
+	taken := func(t *testing.T) answer {
+		return refusedWith(t, http.StatusBadRequest, "role-permission-already-exists.json")
+	}
+	moved := permissionProbe(attributes{"id": int64(9), "role_id": int64(4)})
+	another := permissionConfig(attributes{"role_id": int64(4)})
+	tests := []struct {
+		name     string
+		nonAdmin bool
+		// state is the state before the update; that of the probe when nil.
+		state attributes
+		// config is the configuration; the permission of the probe for the
+		// role with the id 4 when nil.
+		config       attributes
+		script       func(t *testing.T, server *scripted)
+		wantState    attributes
+		wantRequests []string
+		wantErrors   []string
+		wantWarnings []string
+		wantAbsent   []string
+	}{
+		{
+			name: "moved: added to the new role before it is removed from the old one",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), holding(t), roleFound(t)).on(permissionAddRoute, answered()).
+					on(permissionRemoveRoute, emptyObject(t))
+			},
+			wantState: moved, wantRequests: []string{newRead, roleRead, newAdd, newRead, roleRead, permissionRemove},
+		},
+		{
+			name:   "moved together with another permission: the new one is added with what the plan says",
+			config: permissionConfig(attributes{"role_id": int64(4), "permission": "MANAGE"}),
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), holding(t, `"permission":"READ"`, `"permission":"MANAGE"`), roleFound(t)).
+					on(permissionAddRoute, answered(`"permission":"READ"`, `"permission":"MANAGE"`)).
+					on(permissionRemoveRoute, emptyObject(t))
+			},
+			wantState: permissionProbe(attributes{"id": int64(9), "role_id": int64(4), "permission": "MANAGE"}),
+			wantRequests: []string{
+				newRead, roleRead, `POST 3.0:roles/permissions/add {"role_id":4,"resource_type":"experiment",` +
+					`"resource_pattern":"*","permission":"MANAGE"}`, newRead, roleRead, permissionRemove,
+			},
+		},
+		{
+			// The id is the one under which the role lists the permission,
+			// and the workspace the one that the server names for the role.
+			name: "every attribute of the state is the server's",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), holding(t, `"id":9`, `"id":12`, probeWorkspace, "probe-read"),
+					roleFound(t)).
+					on(permissionAddRoute, answered()).on(permissionRemoveRoute, emptyObject(t))
+			},
+			wantState: permissionProbe(attributes{"id": int64(12), "role_id": int64(4), "role_workspace": "probe-read"}),
+		},
+		{
+			name:      "the new role does not exist: nothing is sent",
+			script:    func(t *testing.T, server *scripted) { server.on(roleGetRoute, roleGone(t)) },
+			wantState: permissionProbe(nil), wantRequests: []string{newRead},
+			wantErrors: []string{
+				"The role does not exist", "The server has no role with the id 4, which is what role_id names. Nothing was changed.",
+			},
+		},
+		{
+			name: "the new role is one of the server's own: nothing is sent",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t, "probe-plain", "__user_2__"))
+			},
+			wantState: permissionProbe(nil), wantRequests: []string{newRead},
+			wantErrors: []string{
+				"The role is one of the server's own", `The role "__user_2__" with the id 4 is one of the server's own`,
+				"Nothing was changed.",
+			},
+		},
+		{
+			name: "the new role cannot be read: nothing is sent", nonAdmin: true,
+			script:    func(t *testing.T, server *scripted) { server.on(roleGetRoute, refusedToUser(t)) },
+			wantState: permissionProbe(nil), wantRequests: []string{newRead},
+			wantErrors: []string{
+				cannot, "The provider reads the role of a permission before it adds the permission, and that failed",
+				"Permission denied", managersOnly, "Nothing was changed.",
+			},
+			wantAbsent: []string{"state rm"},
+		},
+		{
+			name: "the new role has such a permission already: nothing is taken over, and nothing is removed",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), holding(t, `"permission":"READ"`, `"permission":"EDIT"`)).
+					on(permissionAddRoute, taken(t))
+			},
+			wantState: permissionProbe(nil), wantRequests: []string{newRead, roleRead, newAdd, newRead},
+			wantErrors: []string{
+				"The role permission already exists",
+				`The role "probe-plain", with the id 4, already has a permission for every experiment: EDIT, with the id 9.`,
+				"The provider does not take over a permission it did not create.", keeps,
+				"To have this resource add the permission, remove the one that is there on the server and apply again",
+				`DELETE /api/3.0/mlflow/roles/permissions/remove with the body {"role_permission_id":9}`,
+			},
+			wantAbsent: []string{"terraform import"},
+		},
+		{
+			name: "the new role is said to have such a permission, and cannot be read",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), badGateway).on(permissionAddRoute, taken(t))
+			},
+			wantState: permissionProbe(nil), wantRequests: []string{newRead, roleRead, newAdd, newRead},
+			wantErrors: []string{
+				cannot, "The provider then read the role, to say which permission that is, and that failed", "HTTP 502", keeps,
+				"To have this resource add the permission, remove the one that is there on the server and apply again.",
+			},
+			wantAbsent: []string{"import"},
+		},
+		{
+			name: "the answer to the add is lost and the new role has the permission: nothing is taken over on a guess",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), holding(t)).on(permissionAddRoute, badGateway)
+			},
+			wantState: permissionProbe(nil), wantRequests: []string{newRead, roleRead, newAdd, newRead},
+			wantErrors: []string{
+				"The change of the role permission was not confirmed",
+				`The role "probe-plain", with the id 4, has a permission for every experiment now: READ, with the id 9.`,
+				"takes over nothing on a guess", keeps, "Remove it on the server before the next apply, which adds it again",
+				`DELETE /api/3.0/mlflow/roles/permissions/remove with the body {"role_permission_id":9}`,
+			},
+			wantAbsent: []string{"terraform import"},
+		},
+		{
+			name: "the answer to the add is lost and the new role has no such permission",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), target(t)).on(permissionAddRoute, badGateway)
+			},
+			wantState: permissionProbe(nil), wantRequests: []string{newRead, roleRead, newAdd, newRead},
+			wantErrors: []string{
+				cannot, `The role "probe-plain" has no permission for every experiment, so the request was not applied. ` +
+					"Apply again.",
+			},
+		},
+		{
+			name: "the answer to the add is lost and the new role cannot be read",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), badGateway).on(permissionAddRoute, badGateway)
+			},
+			wantState: permissionProbe(nil), wantRequests: []string{newRead, roleRead, newAdd, newRead},
+			wantErrors: []string{
+				cannot, "to see whether the request was applied, and that failed too", keeps,
+				"If the role has a permission for every experiment now, remove it on the server before the next apply, which " +
+					"adds it again.",
+			},
+			wantAbsent: []string{"terraform import"},
+		},
+		{
+			name: "the add is refused", nonAdmin: true,
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t)).on(permissionAddRoute, refusedToUser(t))
+			},
+			wantState: permissionProbe(nil), wantRequests: []string{newRead, roleRead, newAdd},
+			wantErrors: []string{cannot, "Permission denied", managersOnly},
+			wantAbsent: []string{"state rm"},
+		},
+		{
+			// The new role has the permission, so the state is that
+			// permission as the server confirmed it, and the old one goes.
+			name: "added and not read back: the state is the new permission, and the old one is removed",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), badGateway, roleFound(t)).on(permissionAddRoute, answered()).
+					on(permissionRemoveRoute, emptyObject(t))
+			},
+			wantState: moved, wantRequests: []string{newRead, roleRead, newAdd, newRead, roleRead, permissionRemove},
+			wantErrors: []string{
+				"The role permission was changed and could not be read", "The permission for every experiment was added to " +
+					"the role with the id 4, and reading it back failed", "The Terraform state has the permission as the " +
+					"server confirmed it. Plan again: the read before that plan has what the server holds.",
+			},
+			wantAbsent: []string{"tainted"},
+		},
+		{
+			// What both CLIs make of an mlflow_role that is replaced: the old
+			// role is destroyed first, which takes its permissions along.
+			name: "the role of the state is gone: nothing is left to remove, and it is not asked for again",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleGone(t), holding(t)).on(permissionAddRoute, answered())
+			},
+			wantState: moved, wantRequests: []string{newRead, roleRead, newAdd, newRead},
+		},
+		{
+			name: "the role of the state is deleted while the permission is added: nothing is left to remove",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), holding(t), roleGone(t)).on(permissionAddRoute, answered())
+			},
+			wantState: moved, wantRequests: []string{newRead, roleRead, newAdd, newRead, roleRead},
+		},
+		{
+			// To a user who manages the workspace a role that is gone is
+			// refused, and the list of its workspace tells.
+			name: "the read of the role of the state is refused, and the list of its workspace does not have it", nonAdmin: true,
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), refusedToUser(t), holding(t)).on(permissionAddRoute, answered()).
+					on(roleListRoute, rolesWith(t, "another"))
+			},
+			wantState: moved, wantRequests: []string{newRead, roleRead, roleListed, newAdd, newRead},
+		},
+		{
+			// A user who manages the workspace of the new role and not the one
+			// of the role of the state could add the permission, and could not
+			// remove the one that the other role has.
+			name: "the read of the role of the state is refused, and so is the list of its workspace: nothing is sent", nonAdmin: true,
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), refusedToUser(t)).on(roleListRoute, refusedToUser(t))
+			},
+			wantState: permissionProbe(nil), wantRequests: []string{newRead, roleRead, roleListed},
+			wantErrors: []string{
+				cannot, "The provider reads the role that has a permission before it adds the permission to another role, and " +
+					"that failed", "Permission denied", managersOnly, "Nothing was changed.",
+			},
+			wantAbsent: []string{left},
+		},
+		{
+			name: "the role of the state cannot be read: nothing is sent",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), badGateway)
+			},
+			wantState: permissionProbe(nil), wantRequests: []string{newRead, roleRead},
+			wantErrors: []string{
+				cannot, "The provider reads the role that has a permission before it adds the permission to another role, and " +
+					"that failed", "HTTP 502", "Nothing was changed.",
+			},
+		},
+		{
+			name: "the role of the state has no such permission any more: nothing is left to remove",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), plainRole(t), holding(t), plainRole(t)).on(permissionAddRoute, answered())
+			},
+			wantState: moved, wantRequests: []string{newRead, roleRead, newAdd, newRead, roleRead},
+		},
+		{
+			// What that role has for the type and the pattern is a permission
+			// of somebody else, and the role is not asked for again.
+			name: "the role under the id of the state is another one: its permission is left alone",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), newcomerRole(t), holding(t)).on(permissionAddRoute, answered())
+			},
+			wantState: moved, wantRequests: []string{newRead, roleRead, newAdd, newRead},
+			wantWarnings: []string{"The role permission was gone already", anotherRoleSaid, "Nothing was removed."},
+		},
+		{
+			// The id of the state is that of another permission of the role by
+			// now, which is not the one to remove.
+			name:  "the permission of the old role has another id by now: the remove names the one the role has",
+			state: permissionProbe(attributes{"id": int64(4)}),
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), holding(t), roleFound(t)).on(permissionAddRoute, answered()).
+					on(permissionRemoveRoute, emptyObject(t))
+			},
+			wantState: moved, wantRequests: []string{newRead, roleRead, newAdd, newRead, roleRead, permissionRemove},
+		},
+		{
+			name: "the old permission is gone between the read and the remove: done",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), holding(t), roleFound(t)).on(permissionAddRoute, answered()).
+					on(permissionRemoveRoute, refusedWith(t, http.StatusNotFound, "role-permission-not-found.json"))
+			},
+			wantState: moved, wantRequests: []string{newRead, roleRead, newAdd, newRead, roleRead, permissionRemove},
+		},
+		{
+			name: "the answer to the remove is lost, and the old role no longer has the permission: done",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), holding(t), roleFound(t), plainRole(t)).
+					on(permissionAddRoute, answered()).on(permissionRemoveRoute, badGateway)
+			},
+			wantState: moved, wantRequests: []string{newRead, roleRead, newAdd, newRead, roleRead, permissionRemove, roleRead},
+		},
+		{
+			// The next plan is empty, so this error is all that says what is
+			// left, and how to remove it.
+			name: "the role of the state cannot be read after the add: the state is the new permission, and the error names what is left",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), holding(t), badGateway).on(permissionAddRoute, answered())
+			},
+			wantState: moved, wantRequests: []string{newRead, roleRead, newAdd, newRead, roleRead},
+			wantErrors: []string{
+				left, "The provider reads the role of a permission before it removes the permission, and that failed",
+				"HTTP 502", "Nothing was removed.", leftSaid,
+				`DELETE /api/3.0/mlflow/roles/permissions/remove with the body {"role_permission_id":<id>}, where <id> is the ` +
+					"id that the role with the id 3 lists for the permission",
+			},
+			wantAbsent: []string{"Cannot delete"},
+		},
+		{
+			name: "the remove is refused, and the old role still has the permission: the error names what is left", nonAdmin: true,
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), holding(t), roleFound(t)).on(permissionAddRoute, answered()).
+					on(permissionRemoveRoute, refusedToUser(t))
+			},
+			wantState: moved, wantRequests: []string{newRead, roleRead, newAdd, newRead, roleRead, permissionRemove, roleRead},
+			wantErrors: []string{left, "Permission denied", managersOnly, "The permission is still there.", leftSaid, removeOld},
+			wantAbsent: []string{"state rm", "Cannot delete"},
+		},
+		{
+			name: "the answer to the remove is lost, and the old role cannot be read: the error names what may be left",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), holding(t), roleFound(t), badGateway).
+					on(permissionAddRoute, answered()).on(permissionRemoveRoute, badGateway)
+			},
+			wantState: moved, wantRequests: []string{newRead, roleRead, newAdd, newRead, roleRead, permissionRemove, roleRead},
+			wantErrors: []string{
+				left, "Whether the permission is removed is not known, because reading its role failed too", leftSaid, removeOld,
+			},
+		},
+		{
+			// No tested server answers a remove like this. Whatever the
+			// answer, the old permission is left and the error says so.
+			name: "the remove fails for another reason: the error names what is left",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), holding(t), roleFound(t)).on(permissionAddRoute, answered()).
+					on(permissionRemoveRoute, refusedWith(t, http.StatusBadRequest, "role-permission-invalid-type.json"))
+			},
+			wantState: moved, wantRequests: []string{newRead, roleRead, newAdd, newRead, roleRead, permissionRemove},
+			wantErrors: []string{left, leftSaid, removeOld},
+			wantAbsent: []string{"The permission is still there."},
+		},
+		{
+			// A pattern that the server rewrites is another permission than
+			// the plan was for. The state says what the server holds, the
+			// error says so, and the old permission goes all the same.
+			name: "the server stored another pattern: an error, and the state is what the server holds",
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, target(t), roleFound(t), holding(t, `"resource_pattern":"*"`, `"resource_pattern":"all"`),
+					roleFound(t)).
+					on(permissionAddRoute, answered(`"resource_pattern":"*"`, `"resource_pattern":"all"`)).
+					on(permissionRemoveRoute, emptyObject(t))
+			},
+			wantState:    permissionProbe(attributes{"id": int64(9), "role_id": int64(4), "resource_pattern": "all"}),
+			wantRequests: []string{newRead, roleRead, newAdd, newRead, roleRead, permissionRemove},
+			wantErrors: []string{
+				"The server stored another pattern", `The permission was added with the pattern "*", and the server stored it ` +
+					`as "all".`, "The next plan shows the difference.",
+			},
+			wantAbsent: []string{"tainted"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			server := &scripted{t: t, auth: true, workspaces: true, nonAdmin: tc.nonAdmin}
+			tc.script(t, server)
+			prior, config := tc.state, tc.config
+			if prior == nil {
+				prior = permissionProbe(nil)
+			}
+			if config == nil {
+				config = another
+			}
+			state, diagnostics := server.configured(nil).apply(rolePermissionType, prior, config)
+			switch {
+			case len(tc.wantErrors) > 0:
+				if !hasError(diagnostics) {
+					t.Fatalf("the update succeeded, want an error with %q", tc.wantErrors)
+				}
+				wantDiagnostics(t, diagnostics, tc.wantErrors...)
+			case len(tc.wantWarnings) > 0:
+				if hasError(diagnostics) {
+					t.Fatalf("the update failed: %s", texts(diagnostics))
+				}
+				wantDiagnostics(t, diagnostics, tc.wantWarnings...)
+			default:
+				wantDiagnostics(t, diagnostics)
+			}
+			wantAbsent(t, diagnostics, tc.wantAbsent...)
+			wantState(t, state, tc.wantState)
+			if tc.wantRequests != nil {
+				wantRequests(t, server, tc.wantRequests...)
+			}
 		})
 	}
 }

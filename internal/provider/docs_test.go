@@ -53,6 +53,46 @@ func blockWith(t *testing.T, page, language, text string) string {
 	return blocks[0]
 }
 
+// blockOf returns the block of a configuration that starts with a line,
+// from that line to the brace that closes it, as the page has it.
+func blockOf(t *testing.T, configuration, start string) string {
+	t.Helper()
+	_, rest, found := strings.Cut(configuration, start+" {\n")
+	body, _, closed := strings.Cut(rest, "\n}\n")
+	if !found || !closed {
+		t.Fatalf("there is no block %q in\n%s", start, configuration)
+	}
+	return start + " {\n" + body + "\n}"
+}
+
+// lacks fails the test when the output of a command holds one of the texts.
+func lacks(t *testing.T, output, what string, unwanted ...string) {
+	t.Helper()
+	for _, text := range unwanted {
+		if strings.Contains(output, text) {
+			t.Errorf("%s says %q:\n%s", what, text, output)
+		}
+	}
+}
+
+// withTheResourceInBetween returns a configuration of the guide to access
+// management with the lookup of the role as the fragment of the page has
+// it: through a terraform_data resource. The lookup of the fragment has to
+// be the lookup of the configuration with another reference and nothing
+// else, or the page would show one thing and the test would run another.
+func withTheResourceInBetween(t *testing.T, page, configuration string) string {
+	t.Helper()
+	const lookedUp = `data "mlflow_role" "manager"`
+	between := blockWith(t, page, "hcl", `resource "terraform_data" "planning"`)
+	lookup := blockOf(t, configuration, lookedUp)
+	if want := blockOf(t, between, lookedUp); strings.ReplaceAll(want, "terraform_data.planning.output",
+		"mlflow_workspace.planning.name") != lookup {
+		t.Fatalf("the lookup of the fragment of %s is not the lookup of its configuration with another reference:\n%s\n%s",
+			page, want, lookup)
+	}
+	return replaced(t, configuration, map[string]string{lookup: strings.TrimSpace(between)})
+}
+
 // replaced puts what is true in this test where a page has an example. A
 // value that the page does not have fails the test: it would run something
 // else than the page says.
@@ -687,7 +727,10 @@ func TestAccDocs_accessManagement(t *testing.T) {
 			t.Fatalf("the values of %s have no %q:\n%s", page, named, values)
 		}
 	}
-	cli := acctest.NewCLI(t, configuration).With(append(environmentOf(target), fmt.Sprintf(
+	// The provider of the guide goes through a proxy that writes down what
+	// it sends: what an apply did not send, no answer of the server tells.
+	proxied, sent := target.Sent(t)
+	cli := acctest.NewCLI(t, configuration).With(append(environmentOf(proxied), fmt.Sprintf(
 		"TF_VAR_passwords={%q:%q,%q:%q,%q:%q}", lead, passwords[lead], editor, passwords[editor], member, passwords[member]))...)
 	members := func(values string) {
 		t.Helper()
@@ -700,9 +743,20 @@ func TestAccDocs_accessManagement(t *testing.T) {
 	// The workspace is not there when the plan is made: the role that the
 	// server makes with it is looked up during the apply.
 	prints(t, cli.Run(t, "apply", "-no-color", "-auto-approve"),
-		"data.mlflow_role.manager will be read during apply", "(config refers to values not yet known)",
-		"Resources: 14 added, 0 changed, 0 destroyed.")
+		"data.mlflow_role.manager will be read during apply", "(depends on a resource or a module with changes pending)",
+		"Resources: 13 added, 0 changed, 0 destroyed.")
 	plansNothing(t, cli)
+	// given is how often the provider gave or took a role so far. Each
+	// member was given the role of the team, and the lead that of the
+	// managers: the search that is to find nothing later finds these.
+	given := func() int {
+		requests := sent()
+		return len(sentToRoles(requests, "assign")) + len(sentToRoles(requests, "unassign"))
+	}
+	created := given()
+	if created != 4 {
+		t.Fatalf("the apply of the guide gave and took roles with %d requests, want the 4 that give them", created)
+	}
 
 	// What the server holds.
 	if got := s.theWorkspace(t, workspace).Description; got != "Forecasts of the demand planning team." {
@@ -776,29 +830,50 @@ func TestAccDocs_accessManagement(t *testing.T) {
 	}
 
 	// A later change, as the guide has it. Another description of the
-	// workspace is no change of what the lookup takes the name from, and the
-	// version of one member is the version of that member alone: two updates,
-	// and the lead keeps its role.
+	// workspace has the lookup of the role wait for the apply once more, so
+	// the plan does not know the role_id of the assignment of the lead, and
+	// lists the assignment as an update in place. The role is the one it was:
+	// the apply changes the workspace alone, sends nothing that gives or
+	// takes a role, and the lead holds what it held.
 	const description = `"Forecasts of the demand planning team."`
 	changed := replaced(t, configuration, map[string]string{description: `"Forecasts and their baselines."`})
 	cli.Write(t, changed)
-	members(replaced(t, values, map[string]string{member + "   = {}": member + "   = { password_version = 2 }"}))
-	later := cli.Run(t, "plan", "-no-color")
-	prints(t, later, "mlflow_workspace.planning will be updated in-place",
-		fmt.Sprintf("mlflow_user.member[%q] will be updated in-place", member), "Plan: 0 to add, 2 to change, 0 to destroy.")
-	for _, unwanted := range []string{"must be replaced", "will be read during apply"} {
-		if strings.Contains(later, unwanted) {
-			t.Errorf("the plan of another description and of one new password says %q:\n%s", unwanted, later)
-		}
+	later := cli.Run(t, "apply", "-no-color", "-auto-approve")
+	prints(t, later, "data.mlflow_role.manager will be read during apply",
+		"mlflow_workspace.planning will be updated in-place",
+		fmt.Sprintf("mlflow_role_assignment.lead[%q] will be updated in-place", lead),
+		"Plan: 0 to add, 2 to change, 0 to destroy.", "Resources: 0 added, 1 changed, 0 destroyed.")
+	lacks(t, later, "the plan of another description", "must be replaced")
+	if now := given(); now != created {
+		t.Errorf("the apply of another description gave or took roles with %d requests, want none", now-created)
 	}
-	// What the resource in between is for: with the reference to the
-	// workspace itself, the same description has the lookup wait and the
-	// assignment of the lead replaced.
+	if got, want := holds(lead), []string{ofTheManagers, ofTheTeam}; !slices.Equal(got, want) {
+		t.Errorf("after another description the user %q holds %v, want %v", lead, got, want)
+	}
+	if got := s.theWorkspace(t, workspace).Description; got != "Forecasts and their baselines." {
+		t.Errorf("the workspace of the guide has the description %q after the change", got)
+	}
+
+	// The resource in between, as the guide has it for a plan without that
+	// line. It is new to the state, so this apply looks the role up once
+	// more, after it. From then on another description of the workspace is
+	// no change of what the lookup takes the name from, and the version of
+	// one member is the version of that member alone: two updates, and
+	// nothing about the role or its assignment.
+	indirect := withTheResourceInBetween(t, page, changed)
+	cli.Write(t, indirect)
+	prints(t, cli.Run(t, "apply", "-no-color", "-auto-approve"), "terraform_data.planning will be created",
+		"data.mlflow_role.manager will be read during apply", "(config refers to values not yet known)",
+		"Resources: 1 added, 0 changed, 0 destroyed.")
+	cli.Write(t, replaced(t, indirect, map[string]string{`"Forecasts and their baselines."`: `"Forecasts, baselines and reviews."`}))
+	members(replaced(t, values, map[string]string{member + "   = {}": member + "   = { password_version = 2 }"}))
+	planned := cli.Run(t, "plan", "-no-color")
+	prints(t, planned, "mlflow_workspace.planning will be updated in-place",
+		fmt.Sprintf("mlflow_user.member[%q] will be updated in-place", member), "Plan: 0 to add, 2 to change, 0 to destroy.")
+	lacks(t, planned, "the plan of another description and of one new password",
+		"must be replaced", "will be read during apply", "# mlflow_role_assignment")
 	members(values)
-	cli.Write(t, replaced(t, changed, map[string]string{"terraform_data.planning.output": "mlflow_workspace.planning.name"}))
-	prints(t, cli.Run(t, "plan", "-no-color"), "data.mlflow_role.manager will be read during apply",
-		fmt.Sprintf("mlflow_role_assignment.lead[%q] must be replaced", lead), "Plan: 1 to add, 1 to change, 1 to destroy.")
-	cli.Write(t, configuration)
+	cli.Write(t, indirect)
 	plansNothing(t, cli)
 
 	// The import blocks of the guide to importing, for what is there now.
@@ -821,6 +896,7 @@ func TestAccDocs_accessManagement(t *testing.T) {
 	prints(t, importer.Run(t, "plan", "-no-color", "-generate-config-out=generated.tf"),
 		"7 to import, 0 to add, 0 to change, 0 to destroy.")
 
+	// The 13 resources of the guide, and the one in between.
 	prints(t, cli.Run(t, "destroy", "-no-color", "-auto-approve"), "Resources: 14 destroyed.")
 	// Nothing is left but the experiment, which MLflow keeps deleted: the
 	// destroy of the workspace had it moved to the default one.

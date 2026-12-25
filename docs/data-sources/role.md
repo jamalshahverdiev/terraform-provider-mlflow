@@ -55,12 +55,18 @@ data "mlflow_role" "manager" {
 
 With the name written out, the role is looked for in a workspace that is not
 there yet, and the plan fails with an error that says so.
+
+Every later change of that workspace, such as another description, has the
+lookup wait for the apply again, and the plan does not know the `id` of the
+role then. The `role_id` of an
+[`mlflow_role_assignment`](../resources/role_assignment.md#another-role) and of
+an [`mlflow_role_permission`](../resources/role_permission.md#another-role)
+changes in place, so the plan lists each of them that takes the `id` as an
+update in place, with its `role_id` as `(known after apply)`. The apply looks
+the role up, finds the one it was, and has nothing to do for them.
 [Access management](../guides/access-management.md#the-roles-the-server-made-and-when-they-are-looked-up)
-has a whole configuration and what the first plan shows. Its lookup takes the
-name of the workspace through a `terraform_data` resource, and the guide says
-why: with the reference above, every later change of the workspace has the
-lookup wait again, and what takes the `id` of the role from it is then planned
-to be replaced.
+has a whole configuration, what its plans show, and a `terraform_data` resource
+between the workspace and the lookup for a plan without those lines.
 
 ## Who is shown the roles of a workspace
 

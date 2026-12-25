@@ -163,14 +163,24 @@ func (r *roleResource) warnOfWhatGoes(
 	}
 	// What the same configuration manages of this, Terraform destroys
 	// before the role. The provider is not told what else is in a plan.
-	const managedFirst = "What of this the same configuration manages, Terraform destroys before the role, each as a " +
+	managed := "What of this the same configuration manages, Terraform destroys before the role, each as a " +
 		"resource of its own. Whatever is left then goes with the role, and the server does not say so."
 	start := "This plan deletes " + roleText(state, info)
 	end := ""
 	if !replacedIn.IsNull() {
-		start = fmt.Sprintf("Another workspace replaces %s, which deletes it first", roleText(state, info))
-		end = fmt.Sprintf(" The role that is created in the workspace %q has none of it, and another id.",
-			replacedIn.ValueString())
+		start = fmt.Sprintf("Another workspace replaces %s, which deletes it", roleText(state, info))
+		end = fmt.Sprintf(" The role that is created in the workspace %q has none of it.", replacedIn.ValueString())
+		// A replacement destroys nothing before the role: the role_id of a
+		// permission and of an assignment changes in place, so what refers
+		// to this role is made on the new one by an update. The sentences
+		// hold for both orders of a replacement. A CLI destroys the old role
+		// first, and what refers to it went with it by the time of the
+		// update. With create_before_destroy on the role it destroys the old
+		// role last, after the updates moved what refers to it. The provider
+		// is not told which of the two a plan is.
+		managed = "A permission and an assignment of the same configuration that take their role_id from this " +
+			"resource are updated in place to the new role: the permission is added to it, and the user is given " +
+			"it. Whatever else the old role has goes with it, and the server does not say so."
 	}
 	held, err := lookAtRole(ctx, r.data.client, state.ID.ValueInt64())
 	switch {
@@ -179,11 +189,11 @@ func (r *roleResource) warnOfWhatGoes(
 	case err != nil:
 		diags.AddWarning(roleGoesSummary, fmt.Sprintf("%s, and with it its permissions and the assignments of the "+
 			"users who hold it.%s What those are is not known, because the provider could not ask: %s\n\n%s",
-			start, end, sentence(roleKind.explain(err, workspaceOfProvider)), managedFirst))
+			start, end, sentence(roleKind.explain(err, workspaceOfProvider)), managed))
 	case state.anotherRole(held.role):
 	case held.anything():
 		diags.AddWarning(roleGoesSummary, fmt.Sprintf("%s, and with it %s.%s\n\n%s", start, held.text("holds", "hold"),
-			end, managedFirst))
+			end, managed))
 	}
 }
 
@@ -765,6 +775,7 @@ func (r *roleResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 	case client.IsNotFound(lookErr):
 		// Somebody deleted the role first, which is what the destroy wanted,
 		// and nothing can be said of what went with it.
+		r.data.roleDeleted(id)
 		return
 	case lookErr != nil && !client.IsPermissionDenied(lookErr):
 		resp.Diagnostics.AddError(summary, fmt.Sprintf("The provider reads a role before it deletes it, and that failed: "+
@@ -803,6 +814,9 @@ func (r *roleResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 		resp.Diagnostics.AddError(summary, roleFailure(roleKind, err, workspaceOfState))
 		return
 	}
+	// What a state from before says of the role under this id is about a
+	// role that is gone, whatever gets the id next: see deletedRole.
+	r.data.roleDeleted(id)
 	const goneSummary = "The permissions of the role were deleted with it, and its holders lost it"
 	switch {
 	case lookErr != nil:

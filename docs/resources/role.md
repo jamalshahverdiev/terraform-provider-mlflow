@@ -109,9 +109,14 @@ else the configuration destroys, so it names every permission the role has and
 counts every user who holds it.
 
 A replacement by another `workspace` is a destroy too. The plan says the same,
-and the role that is created in the other workspace has none of it, and another
-`id`: every `mlflow_role_permission` and every `mlflow_role_assignment` that
-takes its `role_id` from this resource is replaced with it.
+and the role that is created in the other workspace has none of it. No other
+resource is destroyed for it: every `mlflow_role_permission` and every
+`mlflow_role_assignment` that takes its `role_id` from this resource is updated
+in place once the new role is there, which adds the permission to the new role
+and gives that role to the user. The old role is destroyed before that, and
+what it had went with it. With `create_before_destroy` in the `lifecycle` block
+of the role it is destroyed after the updates, which have removed the
+permission from it and taken it from the user by then.
 
 Permissions and assignments hold no data and can be given again, so there is no
 switch that a destroy waits for.

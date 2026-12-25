@@ -191,7 +191,7 @@ in the new.
 | [`mlflow_gateway_model_definition`](../resources/gateway_model_definition.md) | The new workspace needs the secret. Refused while an endpoint uses the old model definition. |
 | [`mlflow_gateway_endpoint`](../resources/gateway_endpoint.md) | The new workspace needs the model definitions. Budget policies that stay behind are left for an endpoint that is gone. |
 | [`mlflow_gateway_budget_policy`](../resources/gateway_budget_policy.md) | A policy for an endpoint needs the endpoint in the new workspace. |
-| [`mlflow_role`](../resources/role.md) | The old role is deleted with its permissions, and taken from the users who hold it. The new one has another `id`: what takes its `role_id` from the resource is replaced with it. |
+| [`mlflow_role`](../resources/role.md) | The old role is deleted with its permissions, and taken from the users who hold it. What takes its `role_id` from the resource is updated in place after that: the permission is added to the new role, and the user is given it. |
 | [`mlflow_user_permission`](../resources/user_permission.md) | The permission is revoked in the old workspace and granted in the new one, where it gives something only for an object of that workspace. |
 
 To keep an object where it is, name its workspace in the resource.

@@ -29,22 +29,26 @@ import (
 // a reference.
 //
 // The permission changes in place, and what shows it is that it keeps its
-// id. Nothing of an assignment does: the step that changes the permission
-// plans nothing for it. Another user replaces both.
+// id. The assignment changes in place too: another role moves it. The user
+// is given the new role before the old one is taken from it, which is read
+// off the requests of the provider, and the server is asked both ways what
+// became of both roles. Another user replaces both resources.
 //
 // A user who manages the workspace and is no administrator goes through the
 // same steps but one: the import of an assignment needs an administrator,
 // and such a user is told so.
 func TestAccUserAccess_basic(t *testing.T) {
 	t.Parallel()
-	inPlaces(t, withRoles(), func(t *testing.T, s site) {
-		name, model := s.roleName(t), acctest.RandomName("model")
+	inPlaces(t, withRoles(), func(t *testing.T, direct site) {
+		s, sent := direct.through(t)
+		name, other, model := s.roleName(t), s.roleName(t), acctest.RandomName("model")
 		first, _ := s.madeUser(t)
 		second, _ := s.madeUser(t)
 		registered := s.modelBlock(t, model)
-		configuration := func(username, may string) string {
-			return s.provider + s.roleBlock(name) + registered +
-				assignmentBlock(username, roleAddress+".id") +
+		const otherRole = "mlflow_role.other"
+		configuration := func(username, role, may string) string {
+			return s.provider + s.roleBlock(name) + block(roleType, "other", s.lines(other)...) + registered +
+				assignmentBlock(username, role+".id") +
 				s.grantBlock(username, "registered_model", modelByReference, may)
 		}
 		held := func(username, may string) []statecheck.StateCheck {
@@ -53,6 +57,9 @@ func TestAccUserAccess_basic(t *testing.T) {
 				s.grantIs(heldGrant{username, "registered_model", model, may}),
 			}
 		}
+		// before is how many requests the provider had sent when the step
+		// that moves the assignment began.
+		var before int
 		sameGrant := statecheck.CompareValue(compare.ValuesSame())
 		id := tfjsonpath.New("id")
 		grantID := func(attributes map[string]string) string {
@@ -64,7 +71,7 @@ func TestAccUserAccess_basic(t *testing.T) {
 
 		steps := []resource.TestStep{
 			{
-				Config: configuration(first, "READ"),
+				Config: configuration(first, roleAddress, "READ"),
 				ConfigPlanChecks: preApply([]plancheck.PlanCheck{
 					plancheck.ExpectResourceAction(roleAssignmentAddress, plancheck.ResourceActionCreate),
 					plancheck.ExpectResourceAction(userPermissionAddress, plancheck.ResourceActionCreate),
@@ -126,15 +133,22 @@ func TestAccUserAccess_basic(t *testing.T) {
 		}
 		steps = append(steps,
 			resource.TestStep{
-				Config: configuration(first, "EDIT"),
+				// Another permission for the user, and another role: both are
+				// updates in place.
+				PreConfig: func() { before = len(sent()) },
+				Config:    configuration(first, otherRole, "EDIT"),
 				ConfigPlanChecks: preApply([]plancheck.PlanCheck{
 					plancheck.ExpectResourceAction(userPermissionAddress, plancheck.ResourceActionUpdate),
-					plancheck.ExpectResourceAction(roleAssignmentAddress, plancheck.ResourceActionNoop),
+					plancheck.ExpectResourceAction(roleAssignmentAddress, plancheck.ResourceActionUpdate),
 				}),
 				ConfigStateChecks: append(held(first, "EDIT"), sameGrant.AddStateValue(userPermissionAddress, id)),
+				Check: func(*terraform.State) error {
+					from, to := s.theRole(t, name), s.theRole(t, other)
+					return all(s.holdsOnly(first, to, from), givenBeforeTaken(sent()[before:], first, to.ID, from.ID))(nil)
+				},
 			},
 			resource.TestStep{
-				Config: configuration(second, "EDIT"),
+				Config: configuration(second, otherRole, "EDIT"),
 				ConfigPlanChecks: preApply([]plancheck.PlanCheck{
 					plancheck.ExpectResourceAction(roleAssignmentAddress, plancheck.ResourceActionDestroyBeforeCreate),
 					plancheck.ExpectResourceAction(userPermissionAddress, plancheck.ResourceActionDestroyBeforeCreate),
@@ -144,13 +158,13 @@ func TestAccUserAccess_basic(t *testing.T) {
 				Check: s.holdsNothing(first),
 			},
 			resource.TestStep{
-				Config:  configuration(second, "EDIT"),
+				Config:  configuration(second, otherRole, "EDIT"),
 				Destroy: true,
-				Check:   all(s.holdsNothing(first, second), s.rolesGone(&name)),
+				Check:   all(s.holdsNothing(first, second), s.rolesGone(&name, &other)),
 			},
 			resource.TestStep{
 				// The user can be given both again.
-				Config: configuration(second, "EDIT"),
+				Config: configuration(second, otherRole, "EDIT"),
 				ConfigPlanChecks: preApply([]plancheck.PlanCheck{
 					plancheck.ExpectResourceAction(roleAssignmentAddress, plancheck.ResourceActionCreate),
 					plancheck.ExpectResourceAction(userPermissionAddress, plancheck.ResourceActionCreate),
@@ -160,7 +174,7 @@ func TestAccUserAccess_basic(t *testing.T) {
 
 		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: acctest.ProviderFactories(),
-			CheckDestroy:             all(s.holdsNothing(first, second), s.rolesGone(&name)),
+			CheckDestroy:             all(s.holdsNothing(first, second), s.rolesGone(&name, &other)),
 			Steps:                    steps,
 		})
 	})
@@ -665,7 +679,8 @@ func TestAccUserAccess_notAManager(t *testing.T) {
 // The same user shows what nobody but a manager is told, and what the test
 // of the life of an assignment leaves to a unit test: a create over an
 // assignment that is there names an import that such a user cannot run, and
-// says so; and another role replaces an assignment. And a permission for a
+// says so; and an assignment moves to a role whose id is written out, where
+// that test takes it from a resource. And a permission for a
 // user who was given the role of another user's own permissions, with one
 // for the same model in it, is taken back: the server tells such a user
 // nothing that says which of the two it granted.
@@ -762,16 +777,17 @@ func TestAccUserAccess_workspaceLost(t *testing.T) {
 				ConfigStateChecks: want,
 			},
 			{
+				// Another role, with its id written out: the assignment moves.
 				Config: configuration(second),
 				ConfigPlanChecks: preApply([]plancheck.PlanCheck{
-					plancheck.ExpectResourceAction(roleAssignmentAddress, plancheck.ResourceActionDestroyBeforeCreate),
+					plancheck.ExpectResourceAction(roleAssignmentAddress, plancheck.ResourceActionUpdate),
 					plancheck.ExpectResourceAction(userPermissionAddress, plancheck.ResourceActionNoop),
 				}),
 				ConfigStateChecks: want,
 				Check: func(*terraform.State) error {
 					holders, err := s.admin.ListRoleAssignments(t.Context(), first.ID)
 					if err != nil || len(holders) != 0 {
-						return fmt.Errorf("the role of before is held by %+v after the replacement, %s; want nobody", holders, said(err))
+						return fmt.Errorf("the role of before is held by %+v after the move, %s; want nobody", holders, said(err))
 					}
 					return nil
 				},
