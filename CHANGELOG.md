@@ -5,6 +5,8 @@ its line to "Unreleased"; a release turns that section into its notes.
 
 ## Unreleased
 
+## v0.3.0
+
 - A destroy of `mlflow_webhook` disables the webhook and gives it the name
   `deleted-<id>` before it deletes it. MLflow keeps a deleted webhook for good,
   shows it nowhere, and refuses to move a workspace to the workspace `default`
