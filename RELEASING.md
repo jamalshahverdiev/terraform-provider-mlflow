@@ -192,6 +192,14 @@ the registry wants at least one. That, and the OpenTofu registry, are part of
      the variants that the lanes of the tested releases apply, so it still
      names what all of them leave out, and a lane of the newest tested release
      has to apply everything on its own;
+   - a resource that only an import leaves without the attributes a
+     configuration may leave out, as a user without a password is, is made by
+     the test behind Terraform's back and brought in by an `import` block of
+     the configuration: no plan creates one;
+   - a resource that a place of the test cannot have is left out of that place:
+     `on` in the same file gives the users, the roles and the workspaces to the
+     place whose server runs the basic-auth app with workspaces, and the test
+     is given the configurations of every place;
    - take out of `upgraded`, in the same file, the entries for the schema
      versions that this release has. The test names each of them;
    - run `make server-up testacc server-down`, once more with `TF_CLI=tofu`. The

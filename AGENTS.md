@@ -98,7 +98,7 @@ here so that the failure is not a surprise.
 | add a data source or resource | `examples/data-sources/<name>/data-source.tf`, or `examples/resources/<name>/resource.tf` and `import.sh`, which has two commands: an id the resource takes, and the same id behind `team-a/`; then `make docs`. The code lives in `internal/provider/<name>_data_source.go` or `<name>_resource.go`, and every operation starts with `data.server(ctx, capability.<Feature>)`. A resource gets its `kind` in `object.go`, and what it shares with the others (`workspaceAttribute`, `planWorkspace`, `importWorkspace`, `tagsAttribute`, `writeTags`) it takes from there and does not copy | `TestEveryResourceHasExamplesAndImport`, `TestImportExamplesAreIDsTheResourcesTake`, `TestEverySchema`, `TestEveryOperationAsksWhatTheServerIs` |
 | add a resource whose objects are in no workspace, as `mlflow_workspace` and `mlflow_user` are, or one that names none because its object is in the workspace of another one that it names by an id, as `mlflow_role_permission` and `mlflow_role_assignment` are | `notInAWorkspace` in `internal/provider/provider_test.go`; its `import.sh` has one command, the id alone, and its `ImportState` refuses a workspace in front. It has no `workspace` attribute and its calls are `bare`. Where the id is a name that may hold any character, a slash included, as the name of a user, nothing can be refused: the resource goes into `importedWhole` there as well, with the attribute the id goes to, and its `ImportState` takes all of such a text as the name | `TestImportExamplesAreIDsTheResourcesTake` |
 | the shortest password or the longest name of a user (`minPasswordLength`, `maxUsernameLength` in `internal/provider/user_resource.go`) | the cases at the limits in the three unit tests, and the lengths in `TestAccUserResource_limits`; the descriptions and the errors read the constants; then `make docs` | `TestUserValidate`, `TestUserApplyRefusesWhatNoPlanKnew` and `TestUserImport`, which hold the provider to the constants. `TestAccUserResource_limits` holds the server on PostgreSQL to the same numbers, asked directly: it does not fail for a constant that lets more through |
-| a call of the client that writes to a user or to what a user holds (a role that is given or taken, a permission that is granted or revoked), or a helper of the acceptance tests that puts a user into a configuration | `writesToAUser` in `test/meta/users_test.go`: a function of the acceptance tests that calls one of them, or that has a block of `mlflow_user`, of `mlflow_role_assignment` or of `mlflow_user_permission` (`userResourceTypes`, for a resource that is new to them), names the administrator of the test servers nowhere but in a read or a login (`namesAUserFreely`, and a call that is handed `AdminPassword`). A new call that only reads or logs in goes into that list, as `userDataBlock` is, which renders the data source of a user: a lookup of the administrator changes nothing | `TestNoTestChangesTheAdministratorOfATestServer`, and `TestAdministratorIsSeenInAFunctionThatWritesToAUser`, which holds it to the detours it sees: a variable, a text that is put together, a block written by hand |
+| a call of the client that writes to a user or to what a user holds (a role that is given or taken, a permission that is granted or revoked), or a helper of the acceptance tests that puts a user into a configuration | `writesToAUser` in `test/meta/users_test.go`: a function of the acceptance tests that calls one of them, or that has a block of `mlflow_user`, of `mlflow_role_assignment` or of `mlflow_user_permission` (`userResourceTypes`, for a resource that is new to them), names the administrator of the test servers nowhere but in a read or a login (`namesAUserFreely`, and a call that is handed `AdminPassword`). A new call that only reads or logs in goes into that list, as `userDataBlock` is, which renders the data source of a user: a lookup of the administrator changes nothing. A configuration that is a constant or a variable of the package is read as a function is, and the helper that gives it its users is in `writesToAUser`, as `withNames` of the test of the released state is: the function that applies such a configuration has no user in its own text | `TestNoTestChangesTheAdministratorOfATestServer`, and `TestAdministratorIsSeenInAFunctionThatWritesToAUser`, which holds it to the detours it sees: a variable, a text that is put together, a block written by hand, a configuration of the package |
 | a group of objects of the basic-auth app gets its first resource | the label of its row of the capability table, which names what has a resource and nothing else: `capability.Auth` for what an administrator alone manages, `capability.Roles` for what a user who may manage a workspace manages too; and the sentences of `internal/capability/guide.go`, of `templates/index.md.tmpl` and of the pages of `mlflow_user` and `mlflow_role` that say what is not managed; then `make docs` | `TestCompatibilityGuideMatchesTheTable` |
 | the types or the permissions of a role permission (`roleResourceTypes`, `rolePermissions` in `internal/provider/role_permission_resource.go`), or the row of the capability table that says from which release on a server has one | the lists in `TestAccRolePermission_choices` and in `TestReleasedOn`, the table of patterns in `templates/resources/role_permission.md.tmpl` for a type whose pattern has a form of its own, then `make docs`: the descriptions of `resource_type` and of `permission` are written from the two lists, for `mlflow_role_permission` and for `mlflow_user_permission`, which has the same types without `workspace` (`userResourceTypes`) | the acceptance test, which holds its lists to the docs and to what the server of the lane lists itself; `TestReleasedOn`; `TestUserResourceTypes` |
 | the longest name or description of a role, or the longest pattern of a permission (`maxRoleNameLength`, `maxRoleDescriptionLength`, `maxResourcePatternLength`) | the cases at the limits in `TestRoleValidate` and `TestRolePermissionValidate`, and the lengths in `TestAccRoleResources_limits`; the descriptions and the errors read the constants; then `make docs` | `TestRoleValidate` and `TestRolePermissionValidate`, which hold the provider to the constants. `TestAccRoleResources_limits` holds the server on PostgreSQL to the same numbers, asked directly with one character more: it does not fail for a constant that lets more through |
@@ -120,7 +120,7 @@ here so that the failure is not a surprise.
 | the acceptance matrix | every lane is one row under `include` with `mlflow`, `cli` and `cli-version`; the job passes all three on | `TestLanesRunWhatTheyDeclare`, `TestEveryTestedReleaseHasALane`, `TestCLIFloorsAgree` |
 | a Makefile target or a script under `hack/` | the workflows that call it; the recipes of `test`, `testacc`, `server-up` and `server-down` are spelt out in a test | `TestWorkflowsCallMakeTargetsThatExist`, `TestScriptsExistAndAreExecutable`, `TestMakefileRunsTheWholeSuite` |
 | add or remove an acceptance test or subtest | `ACCEPTANCE_TESTS` in `hack/testacc.sh`; a full run prints the number | the run itself: `make testacc` fails on another number |
-| a release of the provider is published | in the first pull request after it: `LastRelease` in `internal/acctest/released.go`, and the resources and data sources of that release in `releasedConfiguration` of `internal/provider/released_state_test.go`, each with every attribute a configuration can set, and each resource a second time without them; the entries of `upgraded` there go, for the schema versions that the release has. Not in the pull request that prepares the release: no registry has the version then | `TestReleasedStateTestFollowsTheLastRelease`, which fails when the release after it is prepared, a pre-release of it included; `TestAccReleasedState`, which holds the configuration to the schema that the installed release gives and names each entry of `upgraded` that is left over |
+| a release of the provider is published | in the first pull request after it: `LastRelease` in `internal/acctest/released.go`, and the resources and data sources of that release in `releasedConfiguration` of `internal/provider/released_state_test.go`, each with every attribute a configuration can set, and each resource a second time without them; a resource that only an import leaves without them gets an `import` block and is made by the test, a resource that a place of the test cannot have goes into the part of the configuration that `released.on` gives to the places that can, and a data source that reads an object of the configuration refers to its resource; the entries of `upgraded` there go, for the schema versions that the release has. Not in the pull request that prepares the release: no registry has the version then | `TestReleasedStateTestFollowsTheLastRelease`, which fails when the release after it is prepared, a pre-release of it included; `TestAccReleasedState`, which holds the configuration to the schema that the installed release gives and names each entry of `upgraded` that is left over |
 | add a state upgrader and a schema version | its entry in `upgraded` of `internal/provider/released_state_test.go`: the resource, the attribute as the last release wrote it, the name it has now (none when it is gone), how its value is written now, and the schema version | `TestAccReleasedState`, which otherwise reports the attribute as lost or changed |
 | `upstream.yml`, `hack/mlflow-upstream.sh`, `hack/mlflow-routes.sh` or `hack/mlflow-routes.py` | the workflow runs `make upstream-routes` and names no release and no variable; the script names the test of the client it runs (`ROUTES_TEST`), which is the one test that reads the list the script writes, and waits for the line in which that test says what it compared (the release, and the number of routes that the script wrote); a list starts with the release that the MLflow of the image says it is; a release from outside is three numbers before it is used | `TestUpstreamWorkflowLooksAtTheNewestRelease`, `TestUpstreamRoutesCannotPassWithoutComparing`, `TestUpstreamFindsTheNewestFullReleaseWithAnImage`, `TestRoutesScriptAsksTheReleaseForItsRoutes`, `TestMakefileRunsTheWholeSuite` |
 | which servers the acceptance tests run | nothing: CI always runs all four | `TestLanesDeclareAllServers`, `TestWorkflowsCannotPassWithoutChecking` |
@@ -2612,7 +2612,54 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
   that a configuration may leave out. What a release has and `covers` does
   not read, it names as well: a block inside a schema, and a kind of object
   that is neither a resource nor a data source. And every block of the
-  configuration is in the state that is compared (`blocksIn`).
+  configuration is in the state that is compared (`blocksIn`). The
+  comparison of the two states (`unchanged`, `lostOrChanged`) is the one
+  check that finds an attribute that was renamed without an upgrader where
+  no helper of its resource reads the attribute: the framework reads a state
+  without what the schema no longer has, and the plan is empty.
+- A resource of the release that a place of that test cannot have is in the
+  configuration of the places that can, and in no other. Users, roles, what
+  users hold and workspaces need the basic-auth app and a server with
+  workspaces, so the place on `plain` applies none of them and the place on
+  `authws` all (`released.on`). `covers` is given the configurations of
+  every place, and what a lane of the newest tested release applied in its
+  places is held to the release on its own: a place that applied the
+  configuration of another one would otherwise take all of them out of
+  every state without a word.
+- A resource that only an import leaves without the attributes a
+  configuration may leave out is in that configuration with an `import`
+  block: a user without a password, which no plan creates. The test makes
+  the user behind Terraform's back, and the release imports it in its
+  apply. The steps of the framework take a configuration with an `import`
+  block as any other, and both CLIs take the block for a resource that is
+  in the state as nothing to do: the working tree plans nothing with the
+  same configuration, and destroys the user at the end.
+- A data source of that configuration that reads an object of it refers to
+  the resource of the object, and names in a `depends_on` what else decides
+  its answer: the permissions of a role, and for the list of the workspaces
+  the workspaces of the configuration. One that does neither is read while
+  the release plans, before anything is created, and is in the state of the
+  release with less than the refresh of the working tree finds, or fails the
+  plan for an object that is not there yet. Two read what no resource of the
+  configuration is: the server, and the secret that the test made. What a
+  list has in the order of the server is added in an order that a
+  `depends_on` gives, and in the one that the data source does not promise:
+  the two permissions of the role, which the CLI would otherwise add side by
+  side, in the order of the data source in one run and not in the next. The
+  list of the workspaces has every workspace of the server for the
+  administrator, so it is held to what it has to contain: a workspace that
+  a run left behind is in both states. Nothing else changes the list
+  between the two steps, because the tests that run side by side wait for
+  this one, and no other package of the tests makes a workspace.
+- What the server removes with another object, the provider of the working
+  tree has to have removed itself (`removedByTheTree`): a permission goes
+  with its role or its user, an assignment with either, and a role with its
+  workspace, so after the destroy the server has none of them whatever the
+  provider sent. A provider that reads the state of the last release in
+  another way may send nothing for one, because it holds each of them to
+  what the state says before it removes it. The requests are counted at the
+  proxy, against the blocks of the configuration. When the step of the
+  release fails, the release is what destroys, and the check says nothing.
 - An attribute of the release that not every tested MLflow release takes is
   in the configuration of the lanes whose release takes it, and in no other:
   the target of a budget policy, which the oldest tested release has no
@@ -2836,8 +2883,8 @@ Dropping the oldest release is the same in reverse: the first entry of
   resource and data source of that release, each once with everything set
   and once with nothing but what is required, and the provider of the working
   tree then has to plan nothing, keep every value of that state, send nothing
-  but reads, and destroy what the release created. A change that fails it is
-  not released as it is.
+  but reads, and destroy what the release created and the user that it
+  imported. A change that fails it is not released as it is.
 - **A state upgrader says in the test what it does.** To the comparison of
   the two states, an attribute that an upgrader renamed is one that is gone.
   So the change that brings the upgrader adds an entry to `upgraded` in
