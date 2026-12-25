@@ -9,6 +9,12 @@
 # Without a mirror the provider comes from the registry of the CLI, and its
 # signature has to be one the CLI could check. Nothing of the machine's own
 # configuration of the CLI is used. Needs jq.
+#
+# The exit status is for a caller that waits for a registry. It is 3 when
+# `init` did not install the version, and for nothing else: that is what a
+# registry answers for a while with a version that is on its way. It is 2 for
+# a wrong usage, and any other status but 0 for what no wait changes: whatever
+# is wrong before the `init`, or after one that worked.
 set -euo pipefail
 
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
@@ -57,9 +63,13 @@ run() {
     env -i PATH="${PATH}" HOME="${work}/home" TF_CLI_CONFIG_FILE="${work}/cli.tfrc" CHECKPOINT_DISABLE=1 "${cli}" "$@")
 }
 
+# Before the `init`: a CLI that is not there is no version that is on its way.
+command -v "${cli}" > /dev/null || die "${cli} is not on the PATH"
+
 run init -no-color -input=false > "${work}/init.log" 2>&1 || {
   cat "${work}/init.log" >&2
-  die "${cli} init did not install ${source} ${version}"
+  echo "install: ${cli} init did not install ${source} ${version}" >&2
+  exit 3
 }
 if [ -z "${mirror}" ]; then
   installed="$(grep --fixed-strings "Installed ${source} v${version}" "${work}/init.log" || true)"
