@@ -73,6 +73,7 @@ provider found.
 | Creating, changing and deleting workspaces | every supported release | workspaces switched on; an administrator as the provider's user where the basic-auth app runs |
 | Workspace names with two hyphens in a row | 3.16.0 or newer | workspaces switched on; an administrator as the provider's user where the basic-auth app runs |
 | Users | every supported release | the basic-auth app, with an administrator as the provider's user |
+| Reading a user | every supported release | the basic-auth app |
 | Roles, their permissions and assignments, and the permissions of single users | every supported release | the basic-auth app |
 | Permissions for runs, traces and the other parts of an object | 3.17.0 or newer | the basic-auth app |
 | The permission DENY | 3.17.0 or newer | the basic-auth app |
@@ -83,13 +84,19 @@ the secret of a webhook, the plan replaces the
 cannot remove the `auth_config` of a gateway secret, the
 [`mlflow_gateway_secret`](../resources/gateway_secret.md) resource.
 
+The row about reading a user is for the
+[`mlflow_user`](../data-sources/user.md) data source, which asks for no
+administrator: the server shows every user itself.
+
 The row about `DENY` is for one value of the `permission` of a
 [`mlflow_role_permission`](../resources/role_permission.md) and of a
 [`mlflow_user_permission`](../resources/user_permission.md): an older
 server does not know the word, and the plan says so.
 
 The rows about workspaces are for the
-[`mlflow_workspace`](../resources/workspace.md) resource. Every other resource
+[`mlflow_workspace`](../resources/workspace.md) resource, and the first of
+them for the data sources [`mlflow_workspace`](../data-sources/workspace.md)
+and [`mlflow_workspaces`](../data-sources/workspaces.md) too. Every other resource
 takes a `workspace` on a server that runs with workspaces, and needs nothing
 more for it: the [guide to workspaces](workspaces.md) has the rules. Three
 resources take none. A [`mlflow_user`](../resources/user.md) is in no
@@ -124,12 +131,17 @@ The provider holds every release to that. From MLflow 3.16.0 on the server does
 too; before, it lets every user read, change and delete every workspace. Who
 reads one has changed twice: from MLflow 3.16.0 on the server refuses the read
 of a workspace to every user but an administrator, and from MLflow 3.18.0 on it
-lets a user read a workspace that it has a role in.
+lets a user read a workspace that it has a role in. The list of the workspaces
+has not changed: on every supported release it shows a user who is not an
+administrator the workspaces in which it was given a role, and the two data
+sources of workspaces read that list.
 
 A user is managed by an administrator alone as well. The server lets every
 other user read itself and no other user, and lets whoever may manage a
 workspace create a user that it can then neither read nor delete, so the
-provider asks for an administrator before it sends anything.
+provider asks for an administrator before it sends anything. The data source
+[`mlflow_user`](../data-sources/user.md) asks for none: with it a user who
+is not an administrator reads itself.
 
 The roles of a workspace are another matter. Besides an administrator, the
 server lets a user manage them who holds `MANAGE` on the workspace through a
@@ -137,10 +149,11 @@ role, such as the role `admin` that the server makes for each workspace it
 creates: that user creates, changes and deletes the roles of its workspace and
 their permissions, gives them to users and takes them away, and does none of
 it in another workspace. Every other user with a role in a workspace reads the
-roles there. A server without workspaces keeps its roles in `default`, with
-the same rule. So the provider asks for no administrator, and the server says
-what it refuses. One thing of an assignment needs an administrator: its
-import, as the page of
+roles there, which is what the data source
+[`mlflow_role`](../data-sources/role.md) needs. A server without workspaces
+keeps its roles in `default`, with the same rule. So the provider asks for no
+administrator, and the server says what it refuses. One thing of an assignment
+needs an administrator: its import, as the page of
 [`mlflow_role_assignment`](../resources/role_assignment.md#import) says.
 
 A permission for a single user is granted by an administrator, and by a user
@@ -173,12 +186,11 @@ the object. Four things follow from the table:
 A user gets a role of a workspace through an
 [`mlflow_role_assignment`](../resources/role_assignment.md), which takes the
 `id` of the role. For a role of the configuration that is the `id` of its
-[`mlflow_role`](../resources/role.md). The server lists the roles it made
-itself, with their ids:
-
-```shell
-curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/roles/list?workspace=team-a"
-```
+[`mlflow_role`](../resources/role.md). For a role that the server made
+itself, such as `user`, the data source
+[`mlflow_role`](../data-sources/role.md) finds the `id` by the name of
+the role. [Access management](access-management.md) has a configuration that
+brings a team into a workspace, and says who can apply what of it.
 
 An alias belongs to its registered model: whoever may change the model may set
 its aliases.

@@ -645,3 +645,197 @@ func TestAccDocs_workspaces(t *testing.T) {
 	}
 	s.removeForGood(t, fraud.ID, usage.ID)
 }
+
+// TestAccDocs_accessManagement: the one configuration of the guide to access
+// management, applied as it is printed, with the values of the page: a
+// workspace, the role of the team with its permissions, three users, the
+// role of the team for each, the role that the server made for the managers
+// of the workspace for the lead, an experiment, and for one user a
+// permission of its own on it. The first plan says what the guide says of
+// the lookup of that role. What the server then holds is asked through the
+// second client, and what it lets is tried as three of the users. Two plans
+// hold what the guide says of a later change: another description of the
+// workspace and a new password for one member are two updates and no
+// replacement, and with the lookup that refers to the workspace itself the
+// same description replaces the assignment of the lead. The import
+// blocks that the guide to importing has for these resources plan nothing
+// but imports. One destroy removes all of it; the experiment is then deleted
+// in the default workspace, where the test removes it with `mlflow gc`,
+// which is why it runs beside no other test.
+func TestAccDocs_accessManagement(t *testing.T) {
+	target := acctest.Use(t, acctest.AuthWS)
+	s := place{server: acctest.AuthWS}.open(t, target)
+	const page = "docs/guides/access-management.md"
+	const workspace, teamRole, baseline = "demand-planning", "planners", "demand-baseline"
+	const lead, editor, member = "amara", "jonas", "mei"
+	s.workspace = workspace
+	cleanup := context.WithoutCancel(t.Context())
+	t.Cleanup(func() {
+		if err := acctest.RemoveWorkspace(cleanup, s.admin, workspace); err != nil {
+			t.Errorf("delete the workspace %q: %v", workspace, err)
+		}
+	})
+	passwords := map[string]string{}
+	for _, username := range []string{lead, editor, member} {
+		s.deletedAfterwards(t, username)
+		passwords[username] = acctest.RandomName("password")
+	}
+	configuration := blockWith(t, page, "terraform", `resource "mlflow_workspace" "planning"`)
+	values := blockWith(t, page, "hcl", "baseline_editor")
+	for _, named := range []string{lead + " = { lead = true }", editor + " = {}", member + "   = {}", fmt.Sprintf("baseline_editor = %q", editor)} {
+		if !strings.Contains(values, named) {
+			t.Fatalf("the values of %s have no %q:\n%s", page, named, values)
+		}
+	}
+	cli := acctest.NewCLI(t, configuration).With(append(environmentOf(target), fmt.Sprintf(
+		"TF_VAR_passwords={%q:%q,%q:%q,%q:%q}", lead, passwords[lead], editor, passwords[editor], member, passwords[member]))...)
+	members := func(values string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(cli.Dir, "terraform.tfvars"), []byte(values), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	members(values)
+
+	// The workspace is not there when the plan is made: the role that the
+	// server makes with it is looked up during the apply.
+	prints(t, cli.Run(t, "apply", "-no-color", "-auto-approve"),
+		"data.mlflow_role.manager will be read during apply", "(config refers to values not yet known)",
+		"Resources: 14 added, 0 changed, 0 destroyed.")
+	plansNothing(t, cli)
+
+	// What the server holds.
+	if got := s.theWorkspace(t, workspace).Description; got != "Forecasts of the demand planning team." {
+		t.Errorf("the workspace of the guide has the description %q", got)
+	}
+	team, manager := s.theRole(t, teamRole), s.theRole(t, client.ManagerRole)
+	lets := func(role client.Role) []string {
+		permissions := make([]string, 0, len(role.Permissions))
+		for _, permission := range role.Permissions {
+			permissions = append(permissions, permissionText(permission.Permission, permission.ResourceType, permission.ResourcePattern))
+		}
+		slices.Sort(permissions)
+		return permissions
+	}
+	if got, want := lets(team), []string{"READ on experiment *", "USE on workspace *"}; !slices.Equal(got, want) {
+		t.Errorf("the role of the team lets %v, want %v", got, want)
+	}
+	inside := s.admin.InWorkspace(workspace)
+	experiment, err := inside.GetExperimentByName(t.Context(), baseline)
+	do(t, "read the experiment of the guide", err)
+	// Who holds what: the roles of each user, with what a role of the
+	// server's own keeps for the user alone.
+	holds := func(username string) []string {
+		t.Helper()
+		roles, err := s.admin.ListUserRoles(t.Context(), username)
+		do(t, "list the roles of the user "+username, err)
+		var held []string
+		for _, role := range roles {
+			switch {
+			case role.Workspace != workspace:
+				held = append(held, "a role in the workspace "+role.Workspace)
+			case role.Direct():
+				held = append(held, lets(role)...)
+			default:
+				held = append(held, fmt.Sprintf("the role %s (%d)", role.Name, role.ID))
+			}
+		}
+		slices.Sort(held)
+		return held
+	}
+	ofTheTeam, ofTheManagers := fmt.Sprintf("the role %s (%d)", teamRole, team.ID), fmt.Sprintf("the role %s (%d)", client.ManagerRole, manager.ID)
+	for username, want := range map[string][]string{
+		lead:   {ofTheManagers, ofTheTeam},
+		editor: {"EDIT on experiment " + experiment.ID, ofTheTeam},
+		member: {ofTheTeam},
+	} {
+		if got := holds(username); !slices.Equal(got, want) {
+			t.Errorf("the user %q holds %v, want %v", username, got, want)
+		}
+	}
+
+	// What it lets. A member reads the experiment through the role of the
+	// team and changes nothing of it; the one user with a permission of its
+	// own does; and the lead alone is told who holds the role of the team.
+	as := func(username string) *client.Client {
+		return s.as(t, username, passwords[username]).InWorkspace(workspace)
+	}
+	if read, err := as(member).GetExperiment(t.Context(), experiment.ID); err != nil || read.Name != baseline {
+		t.Errorf("the member %q reads the experiment of the team as %+v, %s", member, read, said(err))
+	}
+	if err := as(member).SetExperimentTag(t.Context(), experiment.ID, "stage", "tuned"); !client.IsPermissionDenied(err) {
+		t.Errorf("the member %q tags the experiment of the team: %s, want a refusal", member, said(err))
+	}
+	do(t, "tag the experiment as the user with a permission of its own", as(editor).SetExperimentTag(t.Context(), experiment.ID, "stage", "tuned"))
+	do(t, "take the tag away again", as(editor).DeleteExperimentTag(t.Context(), experiment.ID, "stage"))
+	if holders, err := as(lead).ListRoleAssignments(t.Context(), team.ID); err != nil || len(holders) != 3 {
+		t.Errorf("the lead %q is told that %d users hold the role of the team, %s; want 3", lead, len(holders), said(err))
+	}
+	if _, err := as(member).ListRoleAssignments(t.Context(), team.ID); !client.IsPermissionDenied(err) {
+		t.Errorf("the member %q asks who holds the role of the team: %s, want a refusal", member, said(err))
+	}
+
+	// A later change, as the guide has it. Another description of the
+	// workspace is no change of what the lookup takes the name from, and the
+	// version of one member is the version of that member alone: two updates,
+	// and the lead keeps its role.
+	const description = `"Forecasts of the demand planning team."`
+	changed := replaced(t, configuration, map[string]string{description: `"Forecasts and their baselines."`})
+	cli.Write(t, changed)
+	members(replaced(t, values, map[string]string{member + "   = {}": member + "   = { password_version = 2 }"}))
+	later := cli.Run(t, "plan", "-no-color")
+	prints(t, later, "mlflow_workspace.planning will be updated in-place",
+		fmt.Sprintf("mlflow_user.member[%q] will be updated in-place", member), "Plan: 0 to add, 2 to change, 0 to destroy.")
+	for _, unwanted := range []string{"must be replaced", "will be read during apply"} {
+		if strings.Contains(later, unwanted) {
+			t.Errorf("the plan of another description and of one new password says %q:\n%s", unwanted, later)
+		}
+	}
+	// What the resource in between is for: with the reference to the
+	// workspace itself, the same description has the lookup wait and the
+	// assignment of the lead replaced.
+	members(values)
+	cli.Write(t, replaced(t, changed, map[string]string{"terraform_data.planning.output": "mlflow_workspace.planning.name"}))
+	prints(t, cli.Run(t, "plan", "-no-color"), "data.mlflow_role.manager will be read during apply",
+		fmt.Sprintf("mlflow_role_assignment.lead[%q] must be replaced", lead), "Plan: 1 to add, 1 to change, 1 to destroy.")
+	cli.Write(t, configuration)
+	plansNothing(t, cli)
+
+	// The import blocks of the guide to importing, for what is there now.
+	id := fmt.Sprint(team.ID)
+	blocks := []string{
+		replaced(t, blockWith(t, importingGuide, "terraform", "to = mlflow_workspace.team_a"), map[string]string{`"team-a"`: fmt.Sprintf("%q", workspace)}),
+		replaced(t, blockWith(t, importingGuide, "terraform", "to = mlflow_user.alice"), map[string]string{
+			`id = "alice"`: fmt.Sprintf("id = %q", editor), `username = "alice"`: fmt.Sprintf("username = %q", editor),
+		}),
+		replaced(t, blockWith(t, importingGuide, "terraform", "to = mlflow_role_permission.read_experiments"), map[string]string{
+			`"5"`: fmt.Sprintf("%q", id), `"5/experiment/*"`: fmt.Sprintf("%q", id+"/experiment/*"),
+		}),
+		replaced(t, blockWith(t, importingGuide, "terraform", "data.mlflow_role.member.id"), map[string]string{`"team-a"`: fmt.Sprintf("%q", workspace)}),
+		replaced(t, blockWith(t, importingGuide, "terraform", "to = mlflow_role_assignment.alice_analyst"), map[string]string{
+			`"5/alice"`:                    fmt.Sprintf("%q", id+"/"+editor),
+			`"team-a/alice/experiment/12"`: fmt.Sprintf("%q", workspace+"/"+editor+"/experiment/"+experiment.ID),
+		}),
+	}
+	importer := acctest.NewCLI(t, strings.Join(blocks, "\n")).With(environmentOf(target)...)
+	prints(t, importer.Run(t, "plan", "-no-color", "-generate-config-out=generated.tf"),
+		"7 to import, 0 to add, 0 to change, 0 to destroy.")
+
+	prints(t, cli.Run(t, "destroy", "-no-color", "-auto-approve"), "Resources: 14 destroyed.")
+	// Nothing is left but the experiment, which MLflow keeps deleted: the
+	// destroy of the workspace had it moved to the default one.
+	if _, err := s.admin.GetWorkspace(t.Context(), workspace); !client.IsNotFound(err) {
+		t.Errorf("the workspace of the guide after the destroy: %s, want it gone", said(err))
+	}
+	for _, username := range []string{lead, editor, member} {
+		if _, err := s.admin.GetUser(t.Context(), username); !client.IsNotFound(err) {
+			t.Errorf("the user %q after the destroy: %s, want it gone", username, said(err))
+		}
+	}
+	for _, role := range []client.Role{team, manager} {
+		if _, err := s.admin.GetRole(t.Context(), role.ID); !client.IsNotFound(err) {
+			t.Errorf("the role %q after the destroy: %s, want it gone with its workspace", role.Name, said(err))
+		}
+	}
+	s.removeForGood(t, experiment.ID)
+}

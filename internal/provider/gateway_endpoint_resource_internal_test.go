@@ -834,6 +834,7 @@ func TestGatewayEndpointUpdate(t *testing.T) {
 					on(endpointListRoute, endpointsListed(t))
 			},
 			wantRequests: []string{
+				defaultWorkspaceAsked,
 				`POST 3.0:gateway/endpoints/update {"endpoint_id":"` + probeMinimalEndpoint + `","name":"probe-endpoint"} [in team-a]`,
 				endpointList + " [in team-a]",
 			},

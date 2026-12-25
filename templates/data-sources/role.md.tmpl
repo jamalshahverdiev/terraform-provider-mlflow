@@ -1,0 +1,63 @@
+---
+page_title: "{{.Name}} {{.Type}} - {{.RenderedProviderName}}"
+subcategory: ""
+description: |-
+{{ .Description | plainmarkdown | trimspace | prefixlines "  " }}
+---
+
+# {{.Name}} ({{.Type}})
+
+{{ .Description | trimspace }}
+
+A role that the configuration manages itself is an
+[`mlflow_role`](../resources/role.md), and needs no lookup: its `id` is an
+attribute of the resource.
+
+## Example Usage
+
+{{ tffile "examples/data-sources/mlflow_role/data-source.tf" }}
+
+## A role of a workspace that the same configuration creates
+
+Terraform and OpenTofu read a data source while they make the plan, before
+anything is created. They wait with it until the apply when one of its arguments
+refers to a resource that the plan changes. So for the roles of a workspace of
+the same configuration, `workspace` has to refer to the
+[`mlflow_workspace`](../resources/workspace.md) resource itself:
+
+```hcl
+data "mlflow_role" "manager" {
+  name      = "admin"
+  workspace = mlflow_workspace.planning.name
+}
+```
+
+With the name written out, the role is looked for in a workspace that is not
+there yet, and the plan fails with an error that says so.
+[Access management](../guides/access-management.md#the-roles-the-server-made-and-when-they-are-looked-up)
+has a whole configuration and what the first plan shows. Its lookup takes the
+name of the workspace through a `terraform_data` resource, and the guide says
+why: with the reference above, every later change of the workspace has the
+lookup wait again, and what takes the `id` of the role from it is then planned
+to be replaced.
+
+## Who is shown the roles of a workspace
+
+An administrator, and every user who holds a role in the workspace: the server
+shows such a user every role of the workspace with its permissions, whatever
+its own role lets. It refuses everybody else, in the same words for a workspace
+that it does not have. The provider then asks the server whether it has the
+workspace, with a request that every user may send, and the error says which of
+the two it is: a workspace to correct, or a role that the provider's user needs.
+
+On a server without workspaces every role is in the workspace `default`.
+
+## The roles of the server's own
+
+The list of a workspace also has roles named `__user_<id>__`, in which the
+server keeps the permissions that a single user holds directly. They are not
+looked up as roles: a name that starts with `__user_` is an error. What such a
+role holds is an [`mlflow_user_permission`](../resources/user_permission.md) for
+each of its permissions.
+
+{{ .SchemaMarkdown | trimspace }}

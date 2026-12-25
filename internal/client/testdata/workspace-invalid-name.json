@@ -1,0 +1,1 @@
+{"error_code":"INVALID_PARAMETER_VALUE","message":"Workspace name 'UPPER' must match the pattern ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ (lowercase alphanumeric with optional internal hyphens).","sqlstate":"KAM00","error_class":"INVALID_PARAMETER_VALUE"}

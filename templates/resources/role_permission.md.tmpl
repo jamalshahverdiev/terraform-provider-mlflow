@@ -158,7 +158,9 @@ included. Nothing goes in front: a permission is in the workspace of its role.
 
 {{ codefile "shell" "examples/resources/mlflow_role_permission/import.sh" }}
 
-The server lists the roles of a workspace with their ids and their permissions:
+The data source [`mlflow_role`](../data-sources/role.md) has the `id` and the
+`permissions` of one role, by its name. The server lists the roles of a
+workspace with their ids and their permissions:
 
 ```shell
 curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/roles/list?workspace=team-a"

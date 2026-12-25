@@ -33,16 +33,29 @@ there. For every workspace that the server is asked to create it makes two
 roles: `user`, whose holders come into the workspace and create experiments
 and registered models there, and `admin`, whose holders manage the workspace.
 They are roles like any other, and an assignment gives them by their `id`,
-which the server lists:
+which the data source [`mlflow_role`](../data-sources/role.md) finds by the name
+of the role:
 
-```shell
-curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/roles/list?workspace=team-a"
+```hcl
+data "mlflow_role" "member" {
+  name      = "user"
+  workspace = "forecasting"
+}
+
+resource "mlflow_role_assignment" "ines_member" {
+  username = mlflow_user.ines.username
+  role_id  = data.mlflow_role.member.id
+}
 ```
 
-A role `__user_<id>__` in that list is one of the server's own, in which it
-keeps the permissions that a single user holds directly. The server would give
-such a role to another user, and the provider does not: the create and the
-import fail with a sentence that says so.
+For a workspace that the same configuration creates,
+[Access management](../guides/access-management.md#the-roles-the-server-made-and-when-they-are-looked-up)
+has what orders the lookup after the workspace.
+
+A role named `__user_<id>__` is one of the server's own, in which it keeps the
+permissions that a single user holds directly. The server would give such a role
+to another user, and the provider does not: the create and the import fail with
+a sentence that says so.
 
 Nothing of an assignment changes in place: another `username` and another
 `role_id` each replace it.

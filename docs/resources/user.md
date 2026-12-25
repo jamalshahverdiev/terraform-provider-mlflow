@@ -10,7 +10,11 @@ description: |-
 A user of MLflow's basic-auth app: an account that logs in to the server with a name and a password, and that is an administrator or not. Only an administrator can manage users. The roles a user holds are `mlflow_role_assignment` resources, and the permissions it holds directly `mlflow_user_permission` resources.
 
 A server has users when it was started with `--app-name basic-auth`. On any
-other server the plan fails with one sentence that says so.
+other server the plan fails with one sentence that says so. The guide
+[Access management](../guides/access-management.md) has users together with
+their roles and what they may do, in one configuration. A user that somebody
+else manages is looked up with the data source
+[`mlflow_user`](../data-sources/user.md).
 
 ## Example Usage
 

@@ -27,6 +27,10 @@ const (
 	tracesRoute    = "POST /api/3.0/mlflow/traces/search"
 	modelsRoute    = "POST /api/2.0/mlflow/logged-models/search"
 	versionRoute   = "GET /version"
+	// The question whether the server has the workspace of a provider that
+	// names none: the request carries no header, as the questions about what
+	// the server is, and comes after them.
+	defaultWorkspaceAsked = "/version"
 )
 
 // tofuNote is what follows the import command in every error that prints
@@ -1468,6 +1472,9 @@ func TestExperimentPlan(t *testing.T) {
 			config:       attributes{"name": probeName},
 			want:         attributes{"workspace": "default"},
 			wantReplaces: []string{`AttributeName("workspace")`},
+			// The replacement follows from the provider's workspace alone, so
+			// the plan asks whether the server has that one.
+			wantRequests: []string{defaultWorkspaceAsked},
 		},
 		{
 			name: "the resource names the workspace of the state: the provider's does not matter", workspaces: true,

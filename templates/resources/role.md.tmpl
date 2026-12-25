@@ -81,7 +81,9 @@ it makes two roles: `admin`, whose one permission is `MANAGE` on the workspace,
 and `user`, whose one permission is `USE` on it. The workspace `default` has
 none. To the server they are roles like any other, and so they are to this
 resource: either can be imported, renamed, described and destroyed, and its
-permissions can be managed.
+permissions can be managed. A configuration that only gives one of them to a
+user needs its `id` and nothing else, which the data source
+[`mlflow_role`](../data-sources/role.md) finds by the name of the role.
 
 What counts is the permission, not the name. A user is let into a workspace by
 a role with `USE` on it and manages it with `MANAGE`, whatever the role is
@@ -140,7 +142,11 @@ server.
 {{ codefile "shell" "examples/resources/mlflow_role/import.sh" }}
 
 A role cannot be imported by its name: a name may be any text, digits alone
-included. The server lists the roles of a workspace with their ids:
+included. The data source [`mlflow_role`](../data-sources/role.md) finds the
+`id` of a role by its name, and
+[Importing existing objects](../guides/importing.md#roles-and-their-permissions)
+has an import block that takes it from there. The server lists the roles of a
+workspace with their ids:
 
 ```shell
 curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/roles/list?workspace=team-a"

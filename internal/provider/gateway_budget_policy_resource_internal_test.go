@@ -417,6 +417,7 @@ func TestGatewayBudgetPolicyUpdate(t *testing.T) {
 			},
 			wantState: budgetProbe(attributes{"workspace": "team-a"}),
 			wantRequests: []string{
+				defaultWorkspaceAsked,
 				budgetUpdateLine(probeBudgetPolicy, `"budget_amount":1`) + " [in team-a]", budgetRead + " [in team-a]",
 			},
 		},

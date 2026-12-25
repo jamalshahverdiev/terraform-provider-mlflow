@@ -10,7 +10,11 @@ description: |-
 {{ .Description | trimspace }}
 
 A server has users when it was started with `--app-name basic-auth`. On any
-other server the plan fails with one sentence that says so.
+other server the plan fails with one sentence that says so. The guide
+[Access management](../guides/access-management.md) has users together with
+their roles and what they may do, in one configuration. A user that somebody
+else manages is looked up with the data source
+[`mlflow_user`](../data-sources/user.md).
 
 ## Example Usage
 

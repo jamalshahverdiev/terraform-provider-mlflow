@@ -513,6 +513,26 @@ func TestRoleCreate(t *testing.T) {
 			},
 		},
 		{
+			// One release refuses the question about a workspace it has to
+			// everybody but an administrator. That is no answer about the
+			// workspace, and the server holds the create to what the user may
+			// do there.
+			name: "the question about the workspace is refused: the create is sent", nonAdmin: true, config: roleConfig(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(versionRoute, refusedToUser(t)).on(roleCreateRoute, created(t)).on(roleGetRoute, roleFound(t))
+			},
+			wantState: roleProbe(nil), wantRequests: []string{workspaceAsked, roleCreate, roleRead},
+		},
+		{
+			name: "the question about the workspace is refused, and so is the create", nonAdmin: true, config: roleConfig(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(versionRoute, refusedToUser(t)).on(roleCreateRoute, refusedToUser(t))
+			},
+			wantRequests: []string{workspaceAsked, roleCreate},
+			wantErrors:   []string{"Cannot create the role", "Permission denied", managersOnly},
+			wantAbsent:   []string{"The provider asks the server for the workspace"},
+		},
+		{
 			name: "the name is taken: the import command of the holder, and nothing taken over", config: roleConfig(nil),
 			script: func(t *testing.T, server *scripted) {
 				server.on(roleCreateRoute, refusedWith(t, http.StatusBadRequest, "role-already-exists.json")).
@@ -1272,6 +1292,7 @@ func TestRoleImport(t *testing.T) {
 			wantErrors: []string{
 				"Invalid import ID", `Expected the id of the role, a number such as 5, or on a server with workspaces ` +
 					`<workspace>/<id>; got "readers".`, "A role cannot be imported by its name",
+				"The data source mlflow_role finds the id of a role by its workspace and its name",
 				"/api/3.0/mlflow/roles/list?workspace=<workspace>",
 			},
 		},

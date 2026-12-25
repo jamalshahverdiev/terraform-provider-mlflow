@@ -17,7 +17,7 @@ func workspaceCalls(t *testing.T) []apiCall {
 	}
 	found := testdata(t, "workspace-get.json")
 	description, root := "", "s3://probe-bucket/team-a"
-	calls := make([]apiCall, 0, 4+len(modes))
+	calls := make([]apiCall, 0, 6+len(modes))
 	calls = append(calls,
 		apiCall{
 			name: "CreateWorkspace", route: "POST /api/3.0/mlflow/workspaces",
@@ -47,6 +47,14 @@ func workspaceCalls(t *testing.T) []apiCall {
 				return err
 			},
 			success: found, repeated: true, bare: true,
+		},
+		apiCall{
+			name: "ListWorkspaces", route: "GET /api/3.0/mlflow/workspaces",
+			invoke: func(ctx context.Context, c *Client) error {
+				_, err := c.ListWorkspaces(ctx)
+				return err
+			},
+			success: testdata(t, "workspaces-list.json"), repeated: true, bare: true,
 		},
 		apiCall{
 			// Only what changes, and an empty text for what goes: a field
@@ -113,6 +121,10 @@ func TestWorkspaceAnswers(t *testing.T) {
 	remove := func(ctx context.Context, c *Client) error {
 		return c.DeleteWorkspace(ctx, "probe-ws", WorkspaceRestrict)
 	}
+	list := func(ctx context.Context, c *Client) error {
+		_, err := c.ListWorkspaces(ctx)
+		return err
+	}
 	tests := []struct {
 		name      string
 		route     string
@@ -133,6 +145,14 @@ func TestWorkspaceAnswers(t *testing.T) {
 			answer: reply{status: 503, body: testdata(t, "workspaces-disabled.txt")},
 			invoke: create, is: IsFeatureDisabled,
 			wantError: "POST /api/3.0/mlflow/workspaces: HTTP 503, and the body is not an MLflow error: Endpoint: " +
+				"/api/3.0/mlflow/workspaces disabled because the server is running without workspaces support. To " +
+				"enable workspace, run `mlflow server` with `--enable-workspaces`",
+		},
+		{
+			name: "the list on a server without workspaces", route: "GET /api/3.0/mlflow/workspaces",
+			answer: reply{status: 503, body: testdata(t, "workspaces-disabled.txt")},
+			invoke: list, is: IsFeatureDisabled,
+			wantError: "GET /api/3.0/mlflow/workspaces: HTTP 503, and the body is not an MLflow error: Endpoint: " +
 				"/api/3.0/mlflow/workspaces disabled because the server is running without workspaces support. To " +
 				"enable workspace, run `mlflow server` with `--enable-workspaces`",
 		},
@@ -239,6 +259,65 @@ func TestWorkspaceAnswers(t *testing.T) {
 			}
 			if err.Error() != tc.wantError {
 				t.Errorf("error =\n  %s\nwant\n  %s", err, tc.wantError)
+			}
+		})
+	}
+}
+
+// The list is what the server shows the user who asks, with all it has of
+// each workspace. A user who was given no role is shown none, which is an
+// answer without the list.
+func TestListWorkspaces(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		answer  string
+		want    []Workspace
+		wantErr string
+	}{
+		{
+			name: "every workspace of a server", answer: testdata(t, "workspaces-list.json"),
+			want: []Workspace{
+				{Name: "default", Description: "Default workspace for legacy resources"},
+				{Name: "probe-bare"},
+				// A description that was given as an empty text, or taken away.
+				{Name: "probe-cleared"},
+				{
+					Name: "probe-ws", Description: "Team A", DefaultArtifactRoot: "s3://probe-bucket/team-a",
+					TraceArchival: &TraceArchivalConfig{Location: "s3://probe-bucket/traces", Retention: "30d"},
+				},
+			},
+		},
+		{name: "a user who is shown none", answer: testdata(t, "empty.json")},
+		{
+			// JSON that is not what MLflow answers is no list of workspaces.
+			name: "a workspace without a name", answer: `{"workspaces":[{"description":"nameless"}]}`,
+			wantErr: "GET /api/3.0/mlflow/workspaces: the answer has a workspace without a name",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			routes := authServer(t)
+			routes["GET /api/3.0/mlflow/server-info"] = reply{
+				status: http.StatusOK, body: `{"store_type":"SqlStore","workspaces_enabled":true}`,
+			}
+			routes["GET /api/3.0/mlflow/workspaces"] = reply{status: http.StatusOK, body: tc.answer}
+			c, _ := newTestClient(t, newFake(t, routes).URL)
+
+			got, err := c.ListWorkspaces(t.Context())
+			if tc.wantErr != "" {
+				if err == nil || err.Error() != tc.wantErr {
+					t.Fatalf("ListWorkspaces() = %+v, %v; want the error %q", got, err, tc.wantErr)
+				}
+				return
+			}
+			same := func(a, b Workspace) bool {
+				return a.WorkspaceSettings == b.WorkspaceSettings && (a.TraceArchival == nil) == (b.TraceArchival == nil) &&
+					(a.TraceArchival == nil || *a.TraceArchival == *b.TraceArchival)
+			}
+			if err != nil || !slices.EqualFunc(got, tc.want, same) {
+				t.Fatalf("ListWorkspaces() = %+v, %v; want %+v", got, err, tc.want)
 			}
 		})
 	}

@@ -111,8 +111,12 @@ const (
 	// users. Roles is what it also lets a user manage who may manage a
 	// workspace: the roles of that workspace, their permissions and who
 	// holds them, and the permissions that a single user holds directly.
-	Auth  Feature = "auth"
-	Roles Feature = "roles"
+	Auth Feature = "auth"
+	// UserRead is reading one user by its name, which the app lets every
+	// user do for itself and an administrator for everybody. It is what a
+	// data source needs, which changes nothing: managing a user is Auth.
+	UserRead Feature = "user_read"
+	Roles    Feature = "roles"
 	// RolePermissionParts is a permission, of a role or of a single user,
 	// for the parts of an object, each as a type of its own: the runs,
 	// traces, assessments, logged models and review queues of an
@@ -192,6 +196,9 @@ var table = []Requirement{
 	{Feature: Skills, Label: "Skills", Since: Version{Major: 3, Minor: 18}, SQLStore: true, NotManaged: true},
 	// The users of the basic-auth app, which only an administrator manages.
 	{Feature: Auth, Label: "Users", Since: Version{Major: 3, Minor: 13}, AuthApp: true, Admin: true},
+	// No administrator is asked for: every user reads itself, and the
+	// server says what it refuses.
+	{Feature: UserRead, Label: "Reading a user", Since: Version{Major: 3, Minor: 13}, AuthApp: true},
 	// No administrator is asked for: the app lets a user who may manage a
 	// workspace manage its roles, give them to users and grant a single user
 	// a permission there, and the server says what it refuses.
@@ -237,6 +244,19 @@ func WorkspaceAccessChecked() Version {
 // everybody read. Like the other one it is no row of the table.
 func WorkspaceReadWithARole() Version {
 	return Version{Major: 3, Minor: 18}
+}
+
+// WorkspaceQuestionRefused reports whether the basic-auth app of a release
+// refuses a user who is not an administrator the question whether the server
+// has a workspace, for a workspace that it has. MLflow 3.16.0 does, and no
+// other release: it answers every question about its version to such a user
+// with a refusal, seen there and neither on 3.15.2 nor on 3.16.1. A
+// workspace that the server does not have is answered as missing by all of
+// them, to every user. It is no row of the table, because the provider
+// decides nothing from it: it asks, and says what an answer leaves open. It
+// is what the tests expect of a lane of that release.
+func WorkspaceQuestionRefused(release Version) bool {
+	return release == Version{Major: 3, Minor: 16}
 }
 
 // Table returns every row, in the order the guide prints those it has.

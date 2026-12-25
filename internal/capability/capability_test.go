@@ -294,6 +294,14 @@ func TestCheck(t *testing.T) {
 			want: "Users: MLflow 3.13.0 or newer is needed; this server reports 3.12.0",
 		},
 
+		// A user reads itself, so the read of a user asks for the app and for
+		// no administrator.
+		{name: "reading a user as a non-admin", info: nonAdmin, feature: UserRead},
+		{
+			name: "reading a user without the auth app", info: noAuth, feature: UserRead,
+			want: "Reading a user: the server must run the basic-auth app; this server reports no auth app",
+		},
+
 		// Roles are for whoever the server lets, so no administrator is
 		// asked for.
 		{name: "roles as a non-admin", info: nonAdmin, feature: Roles},
@@ -351,7 +359,7 @@ func TestTableRows(t *testing.T) {
 	want := []Feature{
 		Tracking, Registry, Webhooks, WebhookClearing, Gateway, GatewaySecretClearing, GatewayBudgets,
 		GatewayBudgetEndpointScope, GatewayBudgetUserScope, Workspaces, WorkspaceWrites, WorkspaceDoubleHyphen,
-		MCPServers, Skills, Auth, Roles, RolePermissionParts, RolePermissionDeny,
+		MCPServers, Skills, Auth, UserRead, Roles, RolePermissionParts, RolePermissionDeny,
 	}
 	rows := Table()
 	if len(rows) != len(want) {
@@ -406,6 +414,9 @@ func TestGuide(t *testing.T) {
 			"an administrator as the provider's user where the basic-auth app runs |",
 		"| Workspace names with two hyphens in a row | 3.16.0 or newer | workspaces switched on; " +
 			"an administrator as the provider's user where the basic-auth app runs |",
+		"| Users | every supported release | the basic-auth app, with an administrator as the provider's user |",
+		"| Reading a user | every supported release | the basic-auth app |",
+		"The row about reading a user is for the\n[`mlflow_user`](../data-sources/user.md) data source",
 		"Webhooks and budget policies need an administrator on both",
 		"A workspace itself is created, changed and deleted by an administrator alone.",
 		"unless the server was started with\n`MLFLOW_ENABLE_AI_GATEWAY=false`.",
@@ -428,5 +439,29 @@ func TestGuide(t *testing.T) {
 	}
 	if strings.Contains(guide, "{{") {
 		t.Error("the guide goes through the docs generator's templates and must not contain {{")
+	}
+}
+
+// One release refuses the question about a workspace to a user who is not an
+// administrator. No tested release does: a lane of one of them expects the
+// answer.
+func TestWorkspaceQuestionRefused(t *testing.T) {
+	for _, tc := range []struct {
+		release Version
+		want    bool
+	}{
+		{release: Version{Major: 3, Minor: 15, Patch: 2}},
+		{release: Version{Major: 3, Minor: 16}, want: true},
+		{release: Version{Major: 3, Minor: 16, Patch: 1}},
+		{release: Version{Major: 3, Minor: 17}},
+	} {
+		if got := WorkspaceQuestionRefused(tc.release); got != tc.want {
+			t.Errorf("WorkspaceQuestionRefused(%s) = %t, want %t", tc.release, got, tc.want)
+		}
+	}
+	for _, release := range Tested() {
+		if WorkspaceQuestionRefused(release) {
+			t.Errorf("the tested release %s refuses the question about a workspace", release)
+		}
 	}
 }

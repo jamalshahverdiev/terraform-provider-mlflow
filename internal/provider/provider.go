@@ -234,7 +234,11 @@ func (p *mlflowProvider) DataSources(context.Context) []func() datasource.DataSo
 		newGatewayModelDefinitionDataSource,
 		newGatewaySecretDataSource,
 		newRegisteredModelDataSource,
+		newRoleDataSource,
 		newServerDataSource,
+		newUserDataSource,
+		newWorkspaceDataSource,
+		newWorkspacesDataSource,
 	}
 }
 

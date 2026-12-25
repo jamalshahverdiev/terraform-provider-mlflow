@@ -13,6 +13,7 @@ sends and not against what its source suggests.
 | `invalid-state.json` | `DELETE workspaces/<name>` of a workspace that holds an experiment | 500 | 3.18.1 |
 | `feature-disabled.json` | any API call with a workspace header, server without workspaces | 500 | 3.18.1 |
 | `workspace-not-found.json` | any request with the header of a workspace that does not exist, `GET /version` included, from any user | 404 | 3.18.1 |
+| `workspace-invalid-name.json` | `GET /version` with the header `X-MLFLOW-WORKSPACE: UPPER`, which is no name of a workspace; the list of the roles of that workspace is empty for the administrator | 400 | 3.18.1 |
 | `temporarily-unavailable.json` | `POST experiments/create` under the auth app while its user database was locked; the experiment existed afterwards | 503 | 3.18.1 |
 | `workspaces-disabled.txt` | `GET workspaces`, server without workspaces | 503 | 3.18.1 |
 | `missing-route.html` | `GET` of a path the server does not have | 404 | 3.18.1 |
@@ -54,6 +55,7 @@ sends and not against what its source suggests.
 | `workspace-get.json` | `GET /api/3.0/mlflow/workspaces/probe-ws` of a workspace with a description, an artifact root and a trace archival configuration; `POST workspaces` and `PATCH workspaces/<name>` answer with the workspace in the same form | 200 | 3.18.1 |
 | `workspace-get-cleared.json` | `PATCH /api/3.0/mlflow/workspaces/probe-ws` with an empty description and an empty artifact root, for that workspace: the root is gone, the description stays as an empty text, and the trace archival configuration is as it was | 200 | 3.18.1 |
 | `workspace-get-not-found.json` | `GET /api/3.0/mlflow/workspaces/probe-none`; `PATCH` and `DELETE` of a workspace that does not exist answer in the same words | 404 | 3.18.1 |
+| `workspaces-list.json` | `GET /api/3.0/mlflow/workspaces` as an administrator, on a server with the workspace `default` and three more: one with nothing, one with an empty description, and one with a description, an artifact root and a trace archival configuration. A user who is not an administrator gets the workspaces in which it was given a role, in the same form, and `empty.json` when there is none | 200 | 3.18.1 |
 | `workspace-artifact-root-refused.json` | `PATCH /api/3.0/mlflow/workspaces/probe-ws` with the artifact root `relative/path`; 3.14.0 and 3.15.2 store such a root | 400 | 3.18.1 |
 | `workspace-artifact-root-params.json` | `PATCH /api/3.0/mlflow/workspaces/probe-ws` with the artifact root `/mnt/artifacts;v=1`: a path with params, which the server refuses in the words it has for a root with a fragment | 400 | 3.18.1 |
 | `workspace-set-default-conflict.json` | `DELETE /api/3.0/mlflow/workspaces/probe-ws?mode=SET_DEFAULT` of a workspace with a registered model and a gateway secret whose names are taken in the default workspace | 500 | 3.18.1 |
@@ -237,7 +239,14 @@ every `PATCH` and `DELETE`, and for the `GET` of a workspace without a role in
 it, whether the workspace exists or not. On 3.16.0, 3.16.1 and 3.17.0 a holder
 of a role in the workspace gets it for that `GET` too, and from 3.18.0 on the
 workspace. Creating one is `forbidden.txt` for such
-a user on every release. A workspace that is not empty is refused with
+a user on every release. The list of the workspaces is refused to nobody: sent
+to 3.14.0, 3.15.2, 3.16.0, 3.17.0, 3.18.0 and 3.18.1, it has every workspace for
+an administrator, sorted by name, and for every other user the workspaces in
+which somebody gave it a role, each with its description and its artifact root
+as `workspaces-list.json` has them, also on the releases that refuse such a user
+the `GET` of one of them. A user who holds nothing in a workspace but
+permissions of its own, in a role `__user_<id>__`, is not shown that workspace.
+A workspace that is not empty is refused with
 `invalid-state.json`, which names the first table that has a row: registered
 models, then experiments, evaluation datasets, webhooks, the tables of the AI
 Gateway, and what else the release keeps in a workspace. The three searches
