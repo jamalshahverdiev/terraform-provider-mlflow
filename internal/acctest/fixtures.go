@@ -74,7 +74,7 @@ func (target Target) holder(t *testing.T, workspace, roleName string) (username,
 		}
 		// Gone with the user, or with the workspace, whichever the test
 		// removes first.
-		if err := admin.AssignRole(t.Context(), username, role.ID); err != nil {
+		if _, err := admin.AssignRole(t.Context(), username, role.ID); err != nil {
 			t.Fatalf("give the user %q the role %q of the workspace %q: %v", username, role.Name, workspace, err)
 		}
 		return username, password

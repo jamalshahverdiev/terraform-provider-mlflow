@@ -175,11 +175,14 @@ Under MLflow's basic-auth app only an administrator creates, changes or deletes
 a workspace. The provider says so in the plan, before anything is sent, on every
 supported release.
 
-A user who is not an administrator can read a workspace, so a configuration
-that leaves its workspace as it is can be planned and applied by such a user.
-From MLflow 3.16.0 on that needs a role in the workspace: without one the
-server refuses the read, in the same words as for a workspace that does not
-exist. [Compatibility](../guides/compatibility.md#without-administrator-rights) has
+A user who is not an administrator can read a workspace on most releases, so a
+configuration that leaves its workspace as it is can be planned and applied by
+such a user. Before MLflow 3.16.0 the server lets every user read every
+workspace. From MLflow 3.18.0 on that needs a role in the workspace: without
+one the server refuses the read, in the same words as for a workspace that
+does not exist. In between, from MLflow 3.16.0 on, the server refuses the read
+to every user but an administrator, a holder of a role included.
+[Compatibility](../guides/compatibility.md#without-administrator-rights) has
 more.
 
 {{ .SchemaMarkdown | trimspace }}

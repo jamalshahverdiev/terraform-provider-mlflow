@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -17,9 +18,12 @@ import (
 // writesToAUser are the functions through which an acceptance test changes
 // a user of a test server: the calls of the second client that write, and
 // the helpers that put a user into a configuration or have one deleted
-// when the test is over.
+// when the test is over. What a user holds is a part of it: a role that is
+// given or taken, and a permission that is granted or revoked, by a call of
+// the client or by a block of a configuration.
 var writesToAUser = []string{
 	"CreateUser", "SetUserPassword", "SetUserAdmin", "DeleteUser", "userBlock", "oneUser", "deletedAfterwards",
+	"AssignRole", "UnassignRole", "GrantUserPermission", "RevokeUserPermission", "madeUser", "assignmentBlock", "grantBlock",
 }
 
 // namesAUserFreely are the calls that may name the administrator in a
@@ -27,13 +31,15 @@ var writesToAUser = []string{
 // the second client, and the two that log in.
 var namesAUserFreely = []string{"GetUser", "ListUserRoles", "ProviderConfigAs", "SetBasicAuth"}
 
-// userResourceType is the type of the resource that manages a user, as a
-// configuration written by hand names it, and the constant the acceptance
-// tests have for it.
-const (
-	userResourceType     = "mlflow_user"
-	userResourceConstant = "userType"
-)
+// userResourceTypes are the types of the resources that write to a user or
+// to what a user holds, as a configuration written by hand names them, each
+// with the constant the acceptance tests have for it. A text that has the
+// permission of a single user has the first one in it.
+var userResourceTypes = map[string]string{
+	"mlflow_user":            "userType",
+	"mlflow_user_permission": "userPermissionType",
+	"mlflow_role_assignment": "roleAssignmentType",
+}
 
 // TestNoTestChangesTheAdministratorOfATestServer: every acceptance test of
 // a lane logs in as the administrator that the test servers are started
@@ -108,9 +114,10 @@ func namedInWritingFunctions(files *token.FileSet, parsed *ast.File) (found []st
 }
 
 // firstWriteToAUser returns what makes a function one that writes to a
-// user: a call of writesToAUser, a resource block of a user that the general
-// helper renders, or a configuration written by hand that has one. It
-// returns nothing for a function that does none of it.
+// user: a call of writesToAUser, a resource block of a user, of an
+// assignment or of a permission of a single user that the general helper
+// renders, or a configuration written by hand that has one. It returns
+// nothing for a function that does none of it.
 func firstWriteToAUser(body *ast.BlockStmt) (write string) {
 	ast.Inspect(body, func(node ast.Node) bool {
 		if write != "" {
@@ -122,12 +129,19 @@ func firstWriteToAUser(body *ast.BlockStmt) (write string) {
 			switch {
 			case slices.Contains(writesToAUser, name):
 				write = name
-			case name == "block" && len(typed.Args) > 0 && isIdentifier(typed.Args[0], userResourceConstant):
-				write = "block(" + userResourceConstant + ")"
+			case name == "block" && len(typed.Args) > 0:
+				for _, constant := range userResourceTypes {
+					if isIdentifier(typed.Args[0], constant) {
+						write = "block(" + constant + ")"
+					}
+				}
 			}
 		case *ast.BasicLit:
-			if value, isText := textOf(typed); isText && strings.Contains(value, userResourceType) {
-				write = "a text with " + userResourceType
+			value, isText := textOf(typed)
+			for _, resourceType := range slices.Sorted(maps.Keys(userResourceTypes)) {
+				if isText && write == "" && strings.Contains(value, resourceType) {
+					write = "a text with " + resourceType
+				}
 			}
 		}
 		return true
@@ -306,6 +320,27 @@ func TestAdministratorIsSeenInAFunctionThatWritesToAUser(t *testing.T) {
 			name: "a block of the general helper, with the name written out",
 			body: "_ = block(userType, `x`, `username = \"admin\"`, `is_admin = false`)",
 			want: 1, wantWriting: true,
+		},
+		{
+			name: "an assignment of the general helper, with the name put into a text",
+			body: `_ = block(roleAssignmentType, "x", fmt.Sprintf("username = %q", acctest.AdminUsername), "role_id = 1")`,
+			want: 1, wantWriting: true,
+		},
+		{
+			name: "a permission of the general helper, with the name written out",
+			body: "_ = block(userPermissionType, `x`, `username = \"admin\"`, `resource_type = \"experiment\"`, " +
+				"`resource_pattern = \"*\"`, `permission = \"DENY\"`)",
+			want: 1, wantWriting: true,
+		},
+		{
+			name: "an assignment that is written out",
+			body: "_ = `resource \"mlflow_role_assignment\" \"x\" {\n  username = \"admin\"\n  role_id  = 1\n}`",
+			want: 1, wantWriting: true,
+		},
+		{
+			name: "an assignment of the general helper for a user of the test",
+			body: "_ = block(roleAssignmentType, `x`, fmt.Sprintf(`username = %q`, name), `role_id = 1`)\n_ = `name = \"admin\"`",
+			want: 0, wantWriting: true,
 		},
 		{
 			name: "an import block that is put together",

@@ -50,6 +50,32 @@ func (r Role) Direct() bool {
 	return strings.HasPrefix(r.Name, DirectPermissionsPrefix)
 }
 
+// directPermissionsSuffix ends the name of such a role, behind the id of
+// its user.
+const directPermissionsSuffix = "__"
+
+// DirectUser returns the id of the user whose permissions the role keeps,
+// which the server writes into the name of the role and nowhere else: the
+// roles of a user are asked for by its name, and this is all their answer
+// tells of the account. It reports false for a role that is none of the
+// server's own, and for a name that has no id as the server gives one out
+// in that place.
+func (r Role) DirectUser() (int64, bool) {
+	digits, found := strings.CutPrefix(r.Name, DirectPermissionsPrefix)
+	if !found {
+		return 0, false
+	}
+	digits, found = strings.CutSuffix(digits, directPermissionsSuffix)
+	if !found || digits == "" || strings.TrimLeft(digits, "0123456789") != "" || digits[0] == '0' {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return id, true
+}
+
 // RolePermission is one permission of a role: what its holders may do with
 // the objects of a type that a pattern selects, which is "*" for all of
 // them, or the id or the name of one. The server compares a pattern
@@ -288,18 +314,60 @@ func (c *Client) ListUserRoles(ctx context.Context, username string) ([]Role, er
 	return out.roles(), nil
 }
 
-// AssignRole gives a user a role. The provider has no resource for it yet:
-// its tests give a user who is not an administrator a role with it. A user
-// who holds the role already is answered with an error that
-// IsAlreadyExists recognises, a user or a role that does not exist with
-// one that IsNotFound recognises. Deleting the user, the role or the
-// workspace of the role takes the assignment away.
-func (c *Client) AssignRole(ctx context.Context, username string, roleID int64) error {
+// AssignRole gives a user a role, which is in force with the next request
+// of that user. A user who holds the role already is answered with an error
+// that IsAlreadyExists recognises, and a user or a role that does not exist
+// with one that IsNotFound recognises: the answer does not say which of the
+// two it is in a form to rely on, so a caller that has to know asks for the
+// role. To a user who is not an administrator a role that does not exist is
+// refused with an error that IsPermissionDenied recognises. Deleting the
+// user, the role or the workspace of the role takes the assignment away.
+//
+// The server lets every role be given, those of its own included, in which
+// it keeps the permissions that one user holds directly: a caller that must
+// not hand out those reads the role first.
+//
+// The answer names the user by its id, which is all the server has of the
+// user in the list of the holders of a role.
+//
+// The request is never sent twice. After an error that IsAmbiguousWrite
+// recognises the user may hold the role: ask for its roles before
+// reporting.
+func (c *Client) AssignRole(ctx context.Context, username string, roleID int64) (RoleAssignment, error) {
 	body := struct {
 		Username string `json:"username"`
 		RoleID   int64  `json:"role_id"`
 	}{Username: username, RoleID: roleID}
-	return c.call(ctx, request{method: http.MethodPost, path: rolesPath + "assign", body: body, bare: true}, nil)
+	r := request{method: http.MethodPost, path: rolesPath + "assign", body: body, bare: true}
+	var out struct {
+		Assignment *RoleAssignment `json:"assignment"`
+	}
+	if err := c.call(ctx, r, &out); err != nil {
+		return RoleAssignment{}, err
+	}
+	// A body that is JSON and is not this does not say that the user holds
+	// the role.
+	if out.Assignment == nil || int64(out.Assignment.RoleID) != roleID || out.Assignment.UserID == 0 {
+		return RoleAssignment{}, unexpected(r, errors.New(`the answer has no "assignment" of the role to a user`))
+	}
+	return *out.Assignment, nil
+}
+
+// UnassignRole takes a role away from a user. A user who does not hold the
+// role is answered with an error that IsNotFound recognises, and so is a
+// user that does not exist; the server does not look for the role at all.
+func (c *Client) UnassignRole(ctx context.Context, username string, roleID int64) error {
+	body := struct {
+		Username string `json:"username"`
+		RoleID   int64  `json:"role_id"`
+	}{Username: username, RoleID: roleID}
+	return c.call(ctx, request{
+		method:     http.MethodDelete,
+		path:       rolesPath + "unassign",
+		body:       body,
+		bare:       true,
+		idempotent: true,
+	}, nil)
 }
 
 // rolePermissionAnswer is the body of the calls that return one permission

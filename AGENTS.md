@@ -22,8 +22,9 @@ internal/provider/            provider.go (schema, Configure, the address
                               its resource and its data source), choice.go (a value out of a list
                               that a newer server may have made longer, and a number as the server
                               keeps it), role_permission_resource.go (the types and the permissions
-                              of a role permission, each with the release it came with), tags.go,
-                              validators.go
+                              of a role permission, each with the release it came with, and the
+                              forms of a pattern, which a permission of a single user shares),
+                              tags.go, validators.go
 internal/client/              the HTTP client: do.go (the one request path), errors.go, retry.go,
                               paginate.go, server.go (what the server is), one file per API area
 internal/client/testdata/     answers of real MLflow servers, byte for byte, replayed by the unit tests,
@@ -94,14 +95,16 @@ here so that the failure is not a surprise.
 | the capability table | run `make docs` | `TestCompatibilityGuideMatchesTheTable` |
 | a provider attribute or its environment variable | its `MarkdownDescription` (name the variable), `EnvironmentVariables` in `config.go`, then `make docs` | `TestProviderDocsNameEveryAttributeAndEnvVar`, `TestEnvironmentVariables` |
 | add a data source or resource | `examples/data-sources/<name>/data-source.tf`, or `examples/resources/<name>/resource.tf` and `import.sh`, which has two commands: an id the resource takes, and the same id behind `team-a/`; then `make docs`. The code lives in `internal/provider/<name>_data_source.go` or `<name>_resource.go`, and every operation starts with `data.server(ctx, capability.<Feature>)`. A resource gets its `kind` in `object.go`, and what it shares with the others (`workspaceAttribute`, `planWorkspace`, `importWorkspace`, `tagsAttribute`, `writeTags`) it takes from there and does not copy | `TestEveryResourceHasExamplesAndImport`, `TestImportExamplesAreIDsTheResourcesTake`, `TestEverySchema`, `TestEveryOperationAsksWhatTheServerIs` |
-| add a resource whose objects are in no workspace, as `mlflow_workspace` and `mlflow_user` are, or one that names none because its object is in the workspace of another one that it names by an id, as `mlflow_role_permission` is | `notInAWorkspace` in `internal/provider/provider_test.go`; its `import.sh` has one command, the id alone, and its `ImportState` refuses a workspace in front. It has no `workspace` attribute and its calls are `bare`. Where the id is a name that may hold any character, a slash included, as the name of a user, nothing can be refused: the resource goes into `importedWhole` there as well, with the attribute the id goes to, and its `ImportState` takes all of such a text as the name | `TestImportExamplesAreIDsTheResourcesTake` |
+| add a resource whose objects are in no workspace, as `mlflow_workspace` and `mlflow_user` are, or one that names none because its object is in the workspace of another one that it names by an id, as `mlflow_role_permission` and `mlflow_role_assignment` are | `notInAWorkspace` in `internal/provider/provider_test.go`; its `import.sh` has one command, the id alone, and its `ImportState` refuses a workspace in front. It has no `workspace` attribute and its calls are `bare`. Where the id is a name that may hold any character, a slash included, as the name of a user, nothing can be refused: the resource goes into `importedWhole` there as well, with the attribute the id goes to, and its `ImportState` takes all of such a text as the name | `TestImportExamplesAreIDsTheResourcesTake` |
 | the shortest password or the longest name of a user (`minPasswordLength`, `maxUsernameLength` in `internal/provider/user_resource.go`) | the cases at the limits in the three unit tests, and the lengths in `TestAccUserResource_limits`; the descriptions and the errors read the constants; then `make docs` | `TestUserValidate`, `TestUserApplyRefusesWhatNoPlanKnew` and `TestUserImport`, which hold the provider to the constants. `TestAccUserResource_limits` holds the server on PostgreSQL to the same numbers, asked directly: it does not fail for a constant that lets more through |
-| a call of the client that writes to a user, or a helper of the acceptance tests that puts a user into a configuration | `writesToAUser` in `test/meta/users_test.go`: a function of the acceptance tests that calls one of them, or that has a block of `mlflow_user`, names the administrator of the test servers nowhere but in a read or a login (`namesAUserFreely`, and a call that is handed `AdminPassword`). A new call that only reads or logs in goes into that list | `TestNoTestChangesTheAdministratorOfATestServer`, and `TestAdministratorIsSeenInAFunctionThatWritesToAUser`, which holds it to the detours it sees: a variable, a text that is put together, a block written by hand |
-| a group of objects of the basic-auth app gets its first resource (the assignment of a role to a user, the permission of a single user) | the label of its row of the capability table, which names what has a resource and nothing else: `capability.Auth` for what an administrator alone manages, `capability.Roles` for what a user who may manage a workspace manages too; and the sentences of `internal/capability/guide.go`, of `templates/index.md.tmpl` and of the pages of `mlflow_user` and `mlflow_role` that say what is not managed; then `make docs` | `TestCompatibilityGuideMatchesTheTable` |
-| the types or the permissions of a role permission (`roleResourceTypes`, `rolePermissions` in `internal/provider/role_permission_resource.go`), or the row of the capability table that says from which release on a server has one | the lists in `TestAccRolePermission_choices` and in `TestReleasedOn`, the table of patterns in `templates/resources/role_permission.md.tmpl` for a type whose pattern has a form of its own, then `make docs`: the descriptions of `resource_type` and of `permission` are written from the two lists | the acceptance test, which holds its lists to the docs and to what the server of the lane lists itself; `TestReleasedOn` |
+| a call of the client that writes to a user or to what a user holds (a role that is given or taken, a permission that is granted or revoked), or a helper of the acceptance tests that puts a user into a configuration | `writesToAUser` in `test/meta/users_test.go`: a function of the acceptance tests that calls one of them, or that has a block of `mlflow_user`, of `mlflow_role_assignment` or of `mlflow_user_permission` (`userResourceTypes`, for a resource that is new to them), names the administrator of the test servers nowhere but in a read or a login (`namesAUserFreely`, and a call that is handed `AdminPassword`). A new call that only reads or logs in goes into that list | `TestNoTestChangesTheAdministratorOfATestServer`, and `TestAdministratorIsSeenInAFunctionThatWritesToAUser`, which holds it to the detours it sees: a variable, a text that is put together, a block written by hand |
+| a group of objects of the basic-auth app gets its first resource | the label of its row of the capability table, which names what has a resource and nothing else: `capability.Auth` for what an administrator alone manages, `capability.Roles` for what a user who may manage a workspace manages too; and the sentences of `internal/capability/guide.go`, of `templates/index.md.tmpl` and of the pages of `mlflow_user` and `mlflow_role` that say what is not managed; then `make docs` | `TestCompatibilityGuideMatchesTheTable` |
+| the types or the permissions of a role permission (`roleResourceTypes`, `rolePermissions` in `internal/provider/role_permission_resource.go`), or the row of the capability table that says from which release on a server has one | the lists in `TestAccRolePermission_choices` and in `TestReleasedOn`, the table of patterns in `templates/resources/role_permission.md.tmpl` for a type whose pattern has a form of its own, then `make docs`: the descriptions of `resource_type` and of `permission` are written from the two lists, for `mlflow_role_permission` and for `mlflow_user_permission`, which has the same types without `workspace` (`userResourceTypes`) | the acceptance test, which holds its lists to the docs and to what the server of the lane lists itself; `TestReleasedOn`; `TestUserResourceTypes` |
 | the longest name or description of a role, or the longest pattern of a permission (`maxRoleNameLength`, `maxRoleDescriptionLength`, `maxResourcePatternLength`) | the cases at the limits in `TestRoleValidate` and `TestRolePermissionValidate`, and the lengths in `TestAccRoleResources_limits`; the descriptions and the errors read the constants; then `make docs` | `TestRoleValidate` and `TestRolePermissionValidate`, which hold the provider to the constants. `TestAccRoleResources_limits` holds the server on PostgreSQL to the same numbers, asked directly with one character more: it does not fail for a constant that lets more through |
-| the release from which the basic-auth app refuses to rename, or to delete, a registered model that a permission of a role names (`capability.ModelGrantsChecked`) | the two sentences about it in `templates/resources/registered_model.md.tmpl` and in `templates/resources/role_permission.md.tmpl`, then `make docs` | `TestAccRolePermission_modelOrder`, which expects each refusal from its release on, and before it a model that is renamed or deleted with the permission left behind |
-| the release from which the basic-auth app checks who reads, changes or deletes a workspace (`capability.WorkspaceAccessChecked`) | nothing: the compatibility guide and `TestAccWorkspaceResource_notAnAdministrator` read it; then `make docs` | `TestCompatibilityGuideMatchesTheTable` |
+| the release from which the basic-auth app refuses to rename, or to delete, a registered model that a permission of a role names, and to rename one to a name that a user holds a permission for (`capability.ModelGrantsChecked`) | the sentences about it in `templates/resources/registered_model.md.tmpl`, in `templates/resources/role_permission.md.tmpl` and in `templates/resources/user_permission.md.tmpl`, then `make docs` | `TestAccRolePermission_modelOrder`, which expects each refusal from its release on, and before it a model that is renamed or deleted with the permission left behind |
+| the release from which the basic-auth app checks who reads, changes or deletes a workspace (`capability.WorkspaceAccessChecked`), or the one from which it lets a holder of a role read one (`capability.WorkspaceReadWithARole`) | the paragraph about it in `templates/resources/workspace.md.tmpl`; the compatibility guide, the sentence of `workspaceFailure` and `TestAccWorkspaceResource_notAnAdministrator` read both; then `make docs` | `TestCompatibilityGuideMatchesTheTable`, `TestWorkspaceRead` |
+| add a resource that exists only with the basic-auth app and whose import with a workspace in front asks the server what it is | `needTheAuthApp` in `internal/provider/provider_test.go` | `TestImportExamplesAreIDsTheResourcesTake` |
+| what the server lets a user who manages a workspace grant to a single user (seen by hand, release by release) | the table under "Who can manage permissions" in `templates/resources/user_permission.md.tmpl`, and the items about it under "What MLflow does"; then `make docs` | nothing: no lane has the releases in between, and the provider passes the server's refusal on |
 | what the destroy of a workspace asks the server for (`lookInto` in `workspace_content.go`) | `listedKinds` and `comparedTables` there, the list under "What counts as empty" in `templates/resources/workspace.md.tmpl`, then `make docs`. A kind that only newer releases have gets a row of the capability table with `NotManaged`, and its path a line in `areas` of `routes_test.go`. A request that is new to the look gets its case in `TestWorkspaceDeleteStopsAtAQuestionThatFails` and its kinds in `TestWorkspacePageNamesEveryKindOfTheLook` | `TestWorkspaceDelete`, which holds the requests of a look and the sentence; `TestWorkspaceDeleteStopsAtAQuestionThatFails`, which has every request of a look fail once; `TestWorkspacePageNamesEveryKindOfTheLook`, which holds the list of the page and `listedKinds` to what a look finds; `TestEveryRouteOfTheClientIsOneTheTestedReleasesServe` |
 | add a resource, or rename one of its acceptance tests | its row in `internal/acctest/proofs.go`: the test that holds each of the nine proofs. A test that holds the import of several resources has an import step for each, with `ImportStateVerify` | `TestEveryResourceHasTheNineProofs`, which counts those steps and, for every other proof, reads names alone: it does not tell for which of the resources of such a test a step is |
 | a workflow | pin each action by commit hash with `# vX.Y.Z`, one `uses` to a line; keep `permissions: contents: read`, a timeout on each job, triggers on pull requests, main and schedules only; no secrets, no `continue-on-error`, no `|| true`, no `if` beyond the ones the test lists, no environment, no expression but the ones the test lists, and none but `matrix.*` inside a script. A key that no workflow had before, such as `shell` or `defaults`, is refused until the types of the test have it: add it there together with a check of what it may say | `TestActionsArePinnedByCommit`, `TestWorkflowsAreLeastPrivilegeAndBounded`, `TestWorkflowsCannotPassWithoutChecking`, `TestWorkflowsReadNoSecret`, `TestNoExpressionOfTheEventReachesAShell`, `TestUnknownKeysOfAWorkflowAreRefused` |
@@ -287,7 +290,9 @@ here so that the failure is not a surprise.
   `INVALID_PARAMETER_VALUE` (`client.IsInvalidParameter`). With the names
   the validators let through, that is what such an answer to a rename or a
   delete means under the auth app, and the diagnostic says what to remove
-  (`modelRefusal`).
+  (`modelRefusal`). The same release answers in that code a rename to a
+  name that a user holds a permission for directly, and the sentence covers
+  both.
 - **A destroy ends in one state or fails.** An experiment is left deleted
   under its tombstone name, also when somebody had deleted it before: it is
   then restored, renamed and deleted again. There is no destroy that
@@ -702,11 +707,19 @@ here so that the failure is not a surprise.
   request before the delete (`heldByUser`), because the server no longer
   knows afterwards. A question that fails does not stop the delete, and the
   warning then says that nobody knows. What the user created stays, and
-  the warning says who can still change it.
+  the warning says who can still change it. A role of the server's own
+  that holds nothing is no reason for a warning (`holdsAnything`): the
+  server leaves one behind when the last permission in it is revoked,
+  which is what the destroy of every `mlflow_user_permission` of a
+  configuration ends with.
 - **The plan that deletes a user says it first** (`warnOfWhatGoes`): the
   plan of a destroy, and of another `username`, which is a replacement,
   asks the same question and warns with the same list, while there is still
-  a choice. `mlflow_user` has no `force_destroy`: what goes with a user are
+  a choice. It names everything the user holds then, also what the same
+  configuration manages as `mlflow_role_assignment` and
+  `mlflow_user_permission` resources and destroys first, and says so: a
+  provider is not told what else a plan does. `mlflow_user` has no
+  `force_destroy`: what goes with a user are
   rights, which can be given again, and nothing that the user created; and
   every user that created anything holds a permission of its own, so the
   switch would be set on every user. The look is no condition: a server
@@ -831,7 +844,9 @@ here so that the failure is not a surprise.
   whole, because it may have a slash in it. It has no workspace in front,
   and a text with one is refused, because the id of a role is a number.
 - **The types and the permissions of a role permission are what the release
-  of the server has** (`releasedOn`, `rolePermissionModel.choices`). Each
+  of the server has** (`releasedOn`, `rolePermissionModel.choices`), and so
+  are those of a permission of a single user, without the type of a
+  workspace (`userResourceTypes`). Each
   name that came after the oldest supported release names the row of the
   capability table that dates it, and the plan refuses for a server no newer
   than the tested releases what its release lacks. A newer server answers
@@ -839,7 +854,7 @@ here so that the failure is not a surprise.
   it has, such as a type that takes `*` alone, is passed on: those sentences
   list what the server takes.
 - **A pattern is held to the form the newest tested release takes, on every
-  release** (`rolePermissionModel.broken`): for an experiment `*` or its id
+  release** (`brokenTarget`, for a role and for a single user): for an experiment `*` or its id
   as the server gives it out, for a scorer the id of its experiment, a slash
   and its name as a URL has it, for a skill its name or
   `@organization/name`, for a workspace `*` alone, and never an empty one.
@@ -851,10 +866,137 @@ here so that the failure is not a surprise.
   another form gives nothing there.
 - **The refusal for a registered model that a permission names says when
   Terraform orders the change itself** (`grantsBlock`): when the pattern of
-  an `mlflow_role_permission` is a reference to the name of the model and
-  the permission has no `create_before_destroy`. The model cannot tell
-  whether such a permission is a resource of its configuration, so the
-  sentence is a condition and not a finding.
+  an `mlflow_role_permission` or an `mlflow_user_permission` is a reference
+  to the name of the model and the permission has no
+  `create_before_destroy`. The model cannot tell whether such a permission
+  is a resource of its configuration, so the sentence is a condition and
+  not a finding.
+- **An assignment is in the workspace of its role, and names its user both
+  ways.** `mlflow_role_assignment` has no `workspace` attribute and no
+  `id`: the server gives an assignment a number that no call takes, and the
+  role is taken from a user by the name of the user and the id of the role,
+  which are its two arguments. The state keeps `role_workspace`, for the
+  reason a role permission does, and `user_id`, which the answer to the
+  assign has: the server lists the holders of a role by their ids alone.
+- **The Read of an assignment asks two questions, and a refusal decides
+  neither** (`roleAssignmentResource.Read`). The roles of the user, asked
+  for by its name, say whether that user holds the role, and have the role
+  with its workspace. The server refuses that question to a user who is no
+  administrator for a user who holds nothing in a workspace that user
+  manages, which is what a user looks like whose one role there was taken
+  away: so after a refusal the holders of the role decide, and an
+  assignment leaves the state when the role has no holder with the id of
+  the state. A refusal of both questions is an error.
+- **An answer about the roles of a user is complete for an administrator,
+  for the user itself, and for a workspace of which it has a role**
+  (`rolesShown`). To everybody else the server shows the roles of the
+  workspaces that the asker manages and leaves out the others without a
+  word: once the provider's user lost a workspace, the roles of a user
+  there read as if they had been taken away. Neither resource takes such an
+  answer for an object that is gone. The Read of an assignment asks who
+  holds the role, which is answered to whoever manages its workspace and to
+  whom the first answer had everything, and a refusal is an error. A
+  permission of a single user asks for the roles of the workspace, which
+  everybody with a role there is shown with their permissions: the role
+  that is named after the `user_id` of the state has the permission or the
+  user does not hold it, and a refusal is an error (`lookFor`,
+  `notShownError`). Without that id, which only an import and a create that
+  was not read back leave open, nothing tells, and that is an error too.
+  A create whose grant is answered that way takes the grant back, as after
+  a refusal.
+- **A refusal for the roles of a user is asked about in the same way, and
+  only "gone" is concluded from it** (`lookFor`). To a user who is no
+  administrator the refusal is also the answer for a user that does not
+  exist, which is what an administrator leaves of a user it deleted. The
+  server keeps a permission of a single user in the role that is named
+  after the id of the user and nowhere else, so the roles of the workspace
+  decide: without that role, or without the permission in it, the
+  permission is gone, for the Read, the Update and the Delete, and a user
+  who manages a workspace is not left with a permission that every plan
+  and every destroy is refused. Where that role has the permission, the
+  refusal stands as the error it is: it does not tell whose account the
+  name is, and the id in the name of a role may be that of another user by
+  then. Where the roles of the workspace are refused too, the provider's
+  user has no role there, and the refusal stands as well.
+- **A user under another id is another account, for an assignment too.**
+  Where the user of the name holds the role and the role has no holder with
+  the `user_id` of the state, somebody deleted the user, created it again
+  and gave it the role: the assignment leaves the state with a warning, and
+  the create that the plan shows is told that the user holds the role.
+  SQLite gives the id of its newest user to the next one, and then nothing
+  tells the two apart, as for `mlflow_user`. The Delete holds the user to
+  that id as well, because its request names the user by its name: it asks
+  who holds the role first, and where the role has no holder with the
+  `user_id` of the state it sends nothing, and warns when the user of the
+  name holds the role.
+- **A permission of a single user knows its account by the role it is in.**
+  The server names the role `__user_<id>__` after the id of the user, and
+  the roles of a user are asked for by its name, so that name is all an
+  answer tells of the account (`client.Role.DirectUser`). The state keeps
+  it as `user_id`. A permission for the type and the pattern in a role that
+  is named after another id belongs to another account: the Read takes the
+  resource out of the state with a warning and the import command, an
+  Update is an error that says to plan again, and a Delete revokes nothing
+  and warns (`anotherAccount`). So the Delete reads before it revokes, and
+  a read that fails sends nothing. The server gives the role of one user's
+  own permissions to another user when it is asked to: where a user holds
+  several such roles in a workspace, the one of its own id comes first
+  (`directPermission`).
+- **The import of an assignment needs an administrator.** The id of the
+  user is read with the user (`GetUser`), which the server refuses to
+  everybody else, and the error says so in one sentence
+  (`importNeedsAdministrator`). The error of a create that names the import
+  command says it too, to a provider that is no administrator.
+- **A role of the server's own is given to nobody.** The server would
+  assign a role `__user_<id>__` to another user. The create reads the role
+  first and refuses, and so does the import (`serversOwnRole`).
+- **An assign that is answered "not found" asks which.** The server
+  answers a user and a role it does not have in the same code, so the role
+  is read once more: the error is about `role_id` when it is gone, and
+  about `username` otherwise (`assignFailure`).
+- **A permission of a single user is one of a role of the server's own, in
+  the workspace of its requests.** `mlflow_user_permission` has the
+  `workspace` attribute of every resource that lives in one, and its grant
+  and its revoke carry the header; the roles of a user, which is how it is
+  read, are asked for without one. The row that counts is one of a role
+  `__user_<id>__` that the user holds in the workspace of the state
+  (`directPermission`), never one that another role gives. The attribute is
+  `resource_pattern`, as for a role permission, though the server calls the
+  field `resource_id` in the two requests.
+- **A permission of a single user has the `id` of the row in that role**,
+  which the update names: the server has no call that changes a grant, and
+  a second grant is refused, but the call that changes a permission of a
+  role changes this one, for an administrator and for whoever manages the
+  workspace (`SetRolePermission`). So `permission` changes in place, and the
+  user is never without it. The update reads the roles of the user first
+  and names the id that this read gave. The state after it is a second
+  read, as after every write.
+- **A grant is not looked for before it is sent, and one that cannot be
+  read is taken back.** The server shows a user who is no administrator
+  nothing of a user who holds nothing in its workspace, which is every user
+  before its first permission there, so there is no look before the grant.
+  A user who manages a single object and not its workspace may grant for
+  it and is not shown what the other user holds: the create revokes what it
+  granted and says that the resource is not for such a user. When the
+  revoke fails too, the permission is in the state as it was sent
+  (`asSent`), with its error.
+- **A workspace is not granted to a single user.** The server refuses the
+  type in every request, and the configuration is refused before a server
+  is asked, with the resources that give a workspace to a user
+  (`userPermissionModel.broken`).
+- **The import ID of a permission of a single user has one reading, by the
+  number of its parts.** `<username>/<resource_type>/<resource_pattern>` is
+  a permission in the workspace of the provider, and an ID of more than
+  three parts starts with a workspace: a pattern with a slash in it, which
+  comes last and is taken whole, is written with its workspace on every
+  server, and a server without workspaces takes `default` for it. A user,
+  a workspace and a type can have the same names, and a pattern can have a
+  slash, so nothing else tells where an ID begins. In the name of the user
+  a slash is `%2F` and a percent sign `%25` (`escapedName`); any other
+  percent sign is refused, so that a name has one spelling, and nothing of
+  a pattern is rewritten, because the pattern of a scorer has such
+  sequences of its own. What the provider prints in an error reads back to
+  the same permission (`TestUserPermissionImportIDReadsBack`).
 - Comments say why. Tests are table-driven and cover the error paths. No
   dead code and nothing left for later.
 
@@ -1313,11 +1455,16 @@ Workspaces:
   served them, and the others answer from theirs until it is a minute old.
 - Creating a workspace needs an administrator on every release. From MLflow
   3.16.0 on, seen on 3.16.0 itself and not on 3.15.2, a `PATCH` and a `DELETE`
-  do too, and a `GET` needs a role in the workspace: without one it is a 403
-  in plain text, whether the workspace exists or not. On 3.18.1 a holder of
-  the role `admin` of a workspace reads it and is refused the `PATCH` and the
-  `DELETE` like any other user. Before 3.16.0 the server checks none of the
-  three: a user without any role reads, changes and deletes every workspace.
+  do too, and the `GET` of a single workspace is checked: without a role in
+  the workspace it is a 403 in plain text, whether the workspace exists or
+  not. On 3.16.0, 3.16.1 and 3.17.0 it is that 403 for a holder of a role
+  too, seen for the roles `user` and `admin` of the workspace: nobody but an
+  administrator reads a single workspace there. From 3.18.0 on, seen on
+  3.18.0 and 3.18.1, a holder of either role reads it. On every release from
+  3.16.0 on a holder of the role `admin` is refused the `PATCH` and the
+  `DELETE` like any other user, and the list of the workspaces shows a user
+  those it has a role in. Before 3.16.0 the server checks none of the three:
+  a user without any role reads, changes and deletes every workspace.
 - The server takes a workspace for empty when none of its tables has a row
   for it, and its delete in the mode `RESTRICT`, which is the default,
   answers `INVALID_STATE` with the status 500 and the name of the first table
@@ -1609,6 +1756,128 @@ Roles of the basic-auth app and their permissions:
 - A change of a permission is in force with the next request, also on the
   test servers that keep a checked password for a minute.
 
+Who holds a role, seen the same on 3.14.0, 3.15.2, 3.16.0, 3.16.1, 3.17.0,
+3.18.0 and 3.18.1, with and without workspaces:
+
+- `POST roles/assign` takes the name of a user and the id of a role and
+  answers `{"assignment": {"id", "role_id", "user_id"}}`. A user who holds
+  the role already is `RESOURCE_ALREADY_EXISTS`, in MLflow's own words, with
+  the two ids. A user and a role that do not exist are both
+  `RESOURCE_DOES_NOT_EXIST`, in other words each. The server assigns every
+  role, a role `__user_<id>__` of another user included, whose permissions
+  the user then holds.
+- `DELETE roles/unassign` takes the same two in a JSON body or in the query
+  and answers `{}`. A user who does not hold the role, and a role that does
+  not exist, are `RESOURCE_DOES_NOT_EXIST` with `User role assignment
+  (user_id=..., role_id=...) not found`, and so is a user that does not
+  exist, with the words about the user. A `POST` is a 405.
+- An assignment has an id that no call takes. `GET roles/users/list` has it
+  with the ids of the role and of the user, and no name; `GET
+  users/roles/list?username=` has the roles of a user, each with its
+  workspace and its permissions, and no assignment.
+- Who may do what: an administrator everything. A user who holds `MANAGE`
+  on a workspace through a role assigns and unassigns the roles of that
+  workspace and lists their holders; for a role of another workspace, and
+  for one that does not exist, each of those is a 403 in plain text. Such a
+  user is shown the roles and the permissions of a user who holds a role in
+  that workspace, a role `__user_<id>__` there included, and gets a 403 for
+  a user who holds nothing there and for one that does not exist. Its
+  assign and its unassign of a user that does not exist are the 404 of an
+  administrator. Every other user reads its own roles and gets a 403 for
+  the rest.
+- **The roles of a user are answered in part, without a word.** `GET
+  users/roles/list?username=` gives an administrator, and the user itself,
+  every role. Everybody else gets a 403 unless the asker manages a
+  workspace in which the user holds something, and then a 200 with the
+  roles of the workspaces that the asker manages and no other: read in the
+  source of 3.18.1 (`list_user_roles`), and seen on the three tested
+  releases, where a user who managed two workspaces and lost one was
+  answered with the roles that another user held in the one it kept. The
+  holders of a role of the workspace it lost, the roles of that workspace
+  and the role itself were a 403 to it then; with another role in that
+  workspace it read the roles of the workspace, those named `__user_<id>__`
+  with their permissions included, and the holders stayed a 403.
+- An assignment is in force with the next request of the user, and so is
+  its end: on a server with workspaces a user without a role creates
+  nothing in a workspace, creates an experiment there with the role `user`,
+  and is refused again once the role is taken away.
+
+Permissions that a single user holds directly:
+
+- `POST /api/3.0/mlflow/users/permissions/grant` takes `username`,
+  `resource_type`, `resource_id` and `permission`, and `POST
+  users/permissions/revoke` the first three; both answer `{}`, and a
+  `DELETE` is a 405. The server keeps the permission as one of a role named
+  `__user_<id>__`, after the id of the user, in the workspace of the header
+  of the request, the default one without a header. It makes that role, and
+  the assignment of the user to it, with the first permission, and leaves
+  the role behind, empty, when the last one is revoked. A server without
+  workspaces fails both requests when they carry the header.
+- What it calls `resource_id` in those two requests it lists as
+  `resource_pattern`: in `GET users/permissions/list?username=`, which has
+  every permission the user holds through any role, each with the name and
+  the workspace of its role and without an id, and in the roles of the user,
+  which have the ids.
+- A user holds one permission for a type and a pattern in a workspace: a
+  second grant is `RESOURCE_ALREADY_EXISTS`, whatever it lets, in MLflow's
+  own words on every tested release. The creator of an experiment, a
+  registered model or an object of the gateway is granted `MANAGE` on it by
+  the server, administrators included, so a grant for the creator is
+  answered that way. A revoke of what is not there is
+  `RESOURCE_DOES_NOT_EXIST`, and so are a grant and a revoke for a user that
+  does not exist.
+- The types and the permissions are those of a role for the release, but
+  `workspace`, which is a 400 with a sentence of its own on every release.
+  A pattern is stored as the call that adds a permission to a role stores
+  it, with one difference: from MLflow 3.18.0 on, seen on 3.18.0 itself and
+  not on 3.17.0, the id of an experiment is stored as the number it is,
+  `0777` as `777`, and the same part of the pattern of a scorer, but a text
+  that is no number is stored as it is, where the call for a role refuses
+  it. An empty pattern is stored on every release. PostgreSQL holds a
+  pattern to 255 characters, with `BAD_REQUEST` and the words of the
+  database for one more.
+- A permission in a workspace that is not the one of the object is stored
+  and gives nothing: a user with `MANAGE` on an experiment through a grant
+  in another workspace is refused the read of it.
+- The call that changes a permission of a role, `PATCH
+  roles/permissions/update`, changes a permission of a role `__user_<id>__`
+  by its id, for an administrator and for a user who holds `MANAGE` on the
+  workspace, on the seven releases; and the call that removes one removes
+  it.
+- Who may grant and revoke: an administrator everything, for objects that
+  do not exist too. A user who holds `MANAGE` on a workspace through a role
+  grants for an experiment and for a registered model there that exist, on
+  the seven releases, with and without workspaces. For one that does not
+  exist such a user is refused with a 403 on a server with workspaces, on
+  all seven; without workspaces on 3.14.0, and not from 3.15.2 on. For
+  every object of a type, `*`, it is refused with workspaces before 3.17.0,
+  and without them on 3.14.0 alone. For every prompt and for every scorer
+  it is a 400, `resource_type '...' is not supported by the per-user
+  permission convenience APIs`, before 3.17.0, and for one prompt by its
+  name on all seven. A user who holds `MANAGE` on a single object, as its
+  creator does, grants and revokes for that object and is refused for every
+  other and for `*`.
+- Who may read: an administrator, the user itself, and a user who holds
+  `MANAGE` on a workspace for a user who holds something in that workspace.
+  A user who manages a single object gets a 403 for the roles and the
+  permissions of another user, and for the call that changes a permission
+  of a role. Every user with a role in a workspace reads the roles of that
+  workspace, those named `__user_<id>__` with their permissions included.
+- A rename of a registered model moves the permissions that users hold for
+  its name to the new name, and a delete removes them; those for an
+  experiment stay when the experiment is deleted. A permission of a single
+  user on the name a model has stands against neither its rename nor its
+  delete. A rename to a name that a user holds a permission for is another
+  matter: from MLflow 3.18.0 on it is `INVALID_PARAMETER_VALUE`, `Cannot
+  rename ... because users already have permissions on ...`, and the model
+  keeps its name; before, the model is renamed and the answer is
+  `BAD_REQUEST` with the words of the database.
+- A user who is taken out of its own role `__user_<id>__` holds none of
+  the permissions in it, and the role keeps them: a grant for one of them
+  is then `RESOURCE_ALREADY_EXISTS`, and a grant for another gives the user
+  the role again.
+- A grant and a revoke are in force with the next request of the user.
+
 Terraform and OpenTofu, with a registered model and a permission that names it:
 
 - With the pattern of the permission written as a reference to the name of
@@ -1625,6 +1894,21 @@ Terraform and OpenTofu, with a registered model and a permission that names it:
 - With the name written out in the pattern there is no order between the
   two, and a rename or a destroy of the model alone is sent while the
   permission is there.
+- A permission of a single user goes the same way with a reference: both
+  CLIs revoke it, rename the model and grant it for the new name, the plan
+  after it is empty, and a model that leaves the configuration with its
+  permission is destroyed after it. With the name written out the model is
+  renamed alone, the server moves the permission to the new name, and the
+  resource, which still asks for the old one, reads as gone: the create
+  that follows for the new name is told that the user holds one, and the
+  import ends in an empty plan.
+- With `create_before_destroy` on a permission of a single user whose
+  pattern is the reference, the new permission waits for the new name, so
+  both CLIs rename the model first: no server refuses that, the server
+  moves the permission, and the create is told that the user holds one. The
+  state keeps the permission of the old name, which the next refresh finds
+  gone, and the import of the one the server moved ends in an empty plan:
+  seen on both CLIs.
 
 Terraform and OpenTofu, with the objects of the gateway:
 
@@ -1823,7 +2107,12 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
   tests (`TestReleasedOn`, `TestRolePermissionPlan`) hold the provider to
   the table and restate it, and `TestAccRolePermission_choices` holds the
   table to the servers of the lanes, which can tell neither date from one
-  a release earlier or later.
+  a release earlier or later. The same holds for the release from which a
+  holder of a role reads its workspace (`capability.WorkspaceReadWithARole`,
+  3.18.0): `TestAccWorkspaceResource_notAnAdministrator` decides from the
+  declared release and goes the same way for that date and for one a
+  release earlier, and the unit tests hold the sentences to it
+  (`TestWorkspaceRead`, `TestCompatibilityGuideMatchesTheTable`).
 - A permission is proven by what it does: a user who holds the role does
   what the permission lets and is refused what it does not
   (`TestAccRolePermission_works`), in a workspace of the test's own, where a
@@ -1836,8 +2125,62 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
   capability table (`site.since`), and a lane whose release has a value
   shows that the server stores it (`TestAccRolePermission_refused`).
 - What a warning of a plan or of a destroy says is read off the output of
-  the CLI (`TestAccRoleResources_destroyed`): the steps of the framework
-  show no diagnostics of a step that succeeded.
+  the CLI (`TestAccRoleResources_destroyed`, `TestAccUserResource_withTheCLI`):
+  the steps of the framework show no diagnostics of a step that succeeded.
+  Both tests have an assignment that the configuration manages beside what
+  was given behind Terraform's back, so that the plan names more than the
+  destroy does.
+- An assignment and a permission of a single user go through their lives in
+  one test, for the same user, in the places of a role (`withRoles`): each
+  step has its checks for both (`s.assignmentIs`, `s.grantIs`), which ask
+  the server both ways, by the name of the user and by the holders of the
+  role. Their user is made behind Terraform's back (`s.madeUser`) and named
+  by its name, because only an administrator manages a user as a resource
+  and the tests also run as the manager of a workspace. In that place the
+  one step it cannot take, the import of an assignment, is a step that
+  expects the refusal. What ends
+  with "it is gone" runs as the manager too (`TestAccUserAccess_drift`): an
+  assignment and a permission whose user is gone both read as gone there,
+  each through its second question. An assignment whose role is gone is
+  refused to the manager as the role and its permission are, in the test
+  that shows that for them (`TestAccRoleResources_goneForAManager`).
+- A user who manages two workspaces and loses one is a test of its own
+  (`TestAccUserAccess_workspaceLost`), with roles that the test made behind
+  Terraform's back, because a role of the configuration would stop the plan
+  before it gets to the two. The server then answers with the roles that
+  the user of the test holds in the workspace that was kept: both reads
+  fail, and both resources are in the state when the workspace is managed
+  again. The same test has what only a manager is told about an import,
+  and the replacement of an assignment by another role.
+- A permission that is not the one of the state is put beside it where a
+  test can tell: `TestAccUserAccess_taken` gives the role of the user a
+  permission for the same model, and on the server with workspaces grants
+  the user one for a model of that name in the default workspace, before
+  the model is created, so that the server lists both in front of the
+  permission the test is about.
+- Two errors with the same sentence are asked for twice
+  (`inAnyOrder(gone, gone)` in `TestAccUserAccess_drift`): a pattern that
+  one of them satisfies says nothing of the other.
+- What an assignment and a permission of a single user give is proven by
+  what the user does (`TestAccUserAccess_works`), on the server with
+  workspaces, where a user without either is refused: an experiment that
+  only a holder of the role creates, a model of somebody else that only the
+  permission lets it read, and both refused again after the destroy. The
+  experiment that the user created there stays its own, with the `MANAGE`
+  the server gave it, so the check after the destroy looks for what the
+  configuration gave and not for a user that holds nothing.
+- What PostgreSQL alone decides about the two is shown on `authws-pg`: the
+  longest pattern of a permission of a single user, in the test of the
+  limits of a role, and a user that was created again under another id
+  (`TestAccRoleAssignment_anotherAccount`), with the CLI, whose output has
+  the warnings: of the read of each, and of a destroy without a refresh,
+  after which the new account holds what it was given.
+- The role that SQLite gives its id again is one with a holder
+  (`TestAccRoleResource_idGivenAgain`): the user of the configuration is
+  given the role that took the id, behind Terraform's back, and that
+  assignment is neither read as the one of the state nor taken away, also
+  by a destroy without a refresh (`-refresh=false`), which is the one way
+  to get a Delete to a state that a read would have emptied.
 - **No test changes the administrator of a test server**, neither its
   password nor its flag: every other test of the lane logs in as that user.
   What the provider refuses for its own user is shown with a second
@@ -1895,6 +2238,16 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
   the plan and of the destroy of a workspace have such a server
   (`TestWorkspacePlan`, `TestWorkspaceDelete`), and the create and the
   update run against one without the app as well.
+- **A check of what a test left behind belongs in a step that applies.**
+  The framework runs `CheckDestroy` only for a test that came to have a
+  state. In a test whose steps all end with an error it is never asked, and
+  a check there cannot fail: such a test ends with a step that applies the
+  provider block alone and has the check
+  (`TestAccUserAccess_notAManager`, `TestAccRoleResources_notAManager`).
+  That was found by leaving a permission behind on purpose, which the test
+  then did not notice.
+- A step that only plans (`PlanOnly`) is planned without a refresh: it says
+  what the plan says, also where the read of the resource would be refused.
 - An error about a name that is taken is matched with
   `acctest.ErrorPatternWithoutDatabase` where the provider says in its own
   words who holds the name: the whole output of the step has to be free of

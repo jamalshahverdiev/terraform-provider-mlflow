@@ -273,7 +273,8 @@ func (s site) memberOf(t *testing.T, username, workspace string) {
 	do(t, "list the roles of the workspace", err)
 	for _, role := range roles {
 		if role.Name == client.MemberRole {
-			do(t, "give the user the role", s.admin.AssignRole(t.Context(), username, role.ID))
+			_, err := s.admin.AssignRole(t.Context(), username, role.ID)
+			do(t, "give the user the role", err)
 			return
 		}
 	}

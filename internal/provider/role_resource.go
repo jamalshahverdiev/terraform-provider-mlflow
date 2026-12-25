@@ -55,13 +55,14 @@ func (r *roleResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A role of MLflow's basic-auth app: a name in a workspace that permissions are given " +
 			"to and that users hold. An administrator manages every role, and a user who may manage a workspace the " +
-			"roles of that workspace. The permissions of a role are `mlflow_role_permission` resources. Who holds a " +
-			"role is not managed by this resource.",
+			"roles of that workspace. The permissions of a role are `mlflow_role_permission` resources, and the " +
+			"users who hold it `mlflow_role_assignment` resources.",
 		Attributes: map[string]schema.Attribute{
 			attrID: schema.Int64Attribute{
 				Computed: true,
 				MarkdownDescription: "Number the server gave the role. It is what identifies the role, what " +
-					"`role_id` of an `mlflow_role_permission` takes, and what `terraform import` takes.",
+					"`role_id` of an `mlflow_role_permission` and of an `mlflow_role_assignment` takes, and what " +
+					"`terraform import` takes.",
 				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 			},
 			attrName: schema.StringAttribute{

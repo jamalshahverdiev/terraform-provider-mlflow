@@ -560,10 +560,12 @@ func TestAccUserResource_limits(t *testing.T) {
 // no state, no saved plan, no log and no output, while the logins show that
 // it arrived, so the search looks for passwords that were really used.
 //
-// The destroy at the end is one of a user that holds a role and a
-// permission of its own, both given behind Terraform's back: the server
-// deletes them with the user, the warning of the destroy says what they
-// were, and what the user created stays.
+// The destroy at the end is one of a user that holds two roles and two
+// permissions of its own. One of each is a resource of the configuration,
+// which Terraform destroys before the user: the plan of the destroy names
+// all four and says so, and the warning of the destroy names the two that
+// were given behind Terraform's back, which the server deleted with the
+// user. What the user created stays.
 func TestAccUserResource_withTheCLI(t *testing.T) {
 	target := acctest.Use(t, acctest.AuthWS)
 	t.Parallel()
@@ -571,9 +573,15 @@ func TestAccUserResource_withTheCLI(t *testing.T) {
 	workspace := target.Workspace(t)
 	name := s.userName(t)
 	one, two := acctest.RandomName("password"), acctest.RandomName("password")
+	managedRole := acctest.RandomName("role")
+	byReference := "username = " + userAddress + ".username"
 	cli := acctest.NewCLI(t, s.oneUser(name, "password_wo = var.password", "password_wo_version = var.password_version")+
 		"variable \"password\" {\n  type      = string\n  ephemeral = true\n}\n"+
-		"variable \"password_version\" {\n  type = number\n}\n")
+		"variable \"password_version\" {\n  type = number\n}\n"+
+		block(roleType, "managed", fmt.Sprintf("name = %q", managedRole), fmt.Sprintf("workspace = %q", workspace))+
+		block(roleAssignmentType, "managed", byReference, "role_id = mlflow_role.managed.id")+
+		block(userPermissionType, "managed", byReference, fmt.Sprintf("workspace = %q", workspace),
+			`resource_type = "registered_model"`, `resource_pattern = "*"`, `permission = "READ"`))
 
 	var printed strings.Builder
 	run := func(password, version string, arguments ...string) string {
@@ -608,7 +616,13 @@ func TestAccUserResource_withTheCLI(t *testing.T) {
 		client.MemberRole, workspace, experiment, workspace)
 	prints(t, run(two, "2", "plan", "-destroy", "-no-color"),
 		"The roles and permissions of the user will be deleted with it",
-		fmt.Sprintf("This plan deletes the user %q, and with it what it holds on the server: %s", name, held),
+		fmt.Sprintf("This plan deletes the user %q, and with it what it holds on the server: 2 roles (", name),
+		fmt.Sprintf("%q in the workspace %q", client.MemberRole, workspace),
+		fmt.Sprintf("%q in the workspace %q", managedRole, workspace),
+		"2 permissions of its own (",
+		fmt.Sprintf("MANAGE on the experiment %q in the workspace %q", experiment, workspace),
+		fmt.Sprintf("READ on the registered model %q in the workspace %q", "*", workspace),
+		"What of this the same configuration manages, Terraform destroys before the user, each as a resource of its own.",
 		"What the user created stays on the server.")
 	if got := s.theUser(t, name); got.Username != name {
 		t.Errorf("the user after the plan of its destroy: %+v", got)

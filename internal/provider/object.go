@@ -33,6 +33,13 @@ type kind struct {
 	ofManagers bool
 }
 
+// aRole and severalRoles are what a role, a permission of one and an assignment
+// of one are all kept by.
+const (
+	aRole        = "a role"
+	severalRoles = "roles"
+)
+
 // The kinds of objects the provider manages.
 var (
 	experimentKind = kind{
@@ -85,13 +92,27 @@ var (
 	// selects. Nobody owns one: see ofManagers.
 	roleKind = kind{
 		typeName: "mlflow_role", noun: "role",
-		keeper: "a role", keepers: "roles", moved: "the role", ofManagers: true,
+		keeper: aRole, keepers: severalRoles, moved: "the role", ofManagers: true,
 	}
 	// A permission of a role is in the workspace of its role and is managed
 	// by whoever manages the role.
 	rolePermissionKind = kind{
 		typeName: "mlflow_role_permission", noun: "role permission",
-		keeper: "a role", keepers: "roles", moved: "its role", ofManagers: true,
+		keeper: aRole, keepers: severalRoles, moved: "its role", ofManagers: true,
+	}
+	// The assignment of a role to a user is in the workspace of its role too.
+	// What the app refuses of it has a sentence of its own, because it is
+	// about two objects: see assignmentFailure.
+	roleAssignmentKind = kind{
+		typeName: "mlflow_role_assignment", noun: "role assignment",
+		keeper: aRole, keepers: severalRoles, moved: "its role", ofManagers: true,
+	}
+	// A permission that a single user holds directly is in a workspace,
+	// which the header of its requests selects. Who may grant one and who
+	// may read one are two things: see userPermissionFailure.
+	userPermissionKind = kind{
+		typeName: "mlflow_user_permission", noun: "user permission",
+		keeper: "a user", keepers: "users", moved: "what it is for", ofManagers: true,
 	}
 )
 

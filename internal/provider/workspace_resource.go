@@ -266,20 +266,22 @@ func (m workspaceModel) refusals(ctx context.Context) diag.Diagnostics {
 
 // workspaceFailure adds, to an error of the server about a workspace, what
 // a user of the provider needs to know to act on it. The basic-auth app
-// refuses a user who is not an administrator every write, and from the
-// release that checks who reads a workspace on also the read of one that
-// this user has no role in. It gives the same refusal for a workspace that
-// does not exist, so a resource whose workspace is gone never reads as
-// gone to such a user.
+// refuses a user who is not an administrator every write. Whom it lets read
+// a workspace has changed twice: every user at first, then nobody but an
+// administrator, and from a later release on whoever has a role in the
+// workspace. It gives the same refusal for a workspace that does not exist,
+// so a resource whose workspace is gone never reads as gone to such a user.
 func workspaceFailure(err error) string {
 	if !client.IsPermissionDenied(err) {
 		return err.Error()
 	}
-	return sentence(err.Error()) + "\n\nThe server refuses this to the provider's user. MLflow's basic-auth app lets " +
-		"only an administrator create, change or delete a workspace, and lets another user read a workspace only " +
-		"with a role in it. It answers in the same words for a workspace that does not exist. If the workspace of a " +
-		"resource that is in the state is gone, the plans of that resource keep failing with this refusal: take it " +
-		"out of the state with `terraform state rm <address>`, and create or import it again as an administrator."
+	return sentence(err.Error()) + fmt.Sprintf("\n\nThe server refuses this to the provider's user. MLflow's "+
+		"basic-auth app lets only an administrator create, change or delete a workspace. From MLflow %s on it lets "+
+		"another user read a workspace that the user has a role in, and from MLflow %s up to that release it refuses "+
+		"the read to every other user. It answers in the same words for a workspace that does not exist. If the "+
+		"workspace of a resource that is in the state is gone, the plans of that resource keep failing with this "+
+		"refusal: take it out of the state with `terraform state rm <address>`, and create or import it again as an "+
+		"administrator.", capability.WorkspaceReadWithARole(), capability.WorkspaceAccessChecked())
 }
 
 func (m workspaceModel) settings() client.WorkspaceSettings {

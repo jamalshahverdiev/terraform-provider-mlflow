@@ -78,9 +78,17 @@ func roleCalls(t *testing.T) []apiCall {
 		{
 			name: "AssignRole", route: "POST" + roles + "assign",
 			invoke: func(ctx context.Context, c *Client) error {
-				return c.AssignRole(ctx, "probe-user", 2)
+				_, err := c.AssignRole(ctx, "probe-user", 2)
+				return err
 			},
 			wantBody: `{"username":"probe-user","role_id":2}`, success: testdata(t, "role-assign.json"), bare: true,
+		},
+		{
+			name: "UnassignRole", route: "DELETE" + roles + "unassign",
+			invoke: func(ctx context.Context, c *Client) error {
+				return c.UnassignRole(ctx, "probe-user", 2)
+			},
+			wantBody: `{"username":"probe-user","role_id":2}`, success: empty, repeated: true, bare: true,
 		},
 		{
 			name: "AddRolePermission", route: "POST" + roles + "permissions/add",
@@ -261,6 +269,20 @@ func TestRoleDirect(t *testing.T) {
 			t.Errorf("Role{Name: %q}.Direct() = %t, want %t", name, got, want)
 		}
 	}
+	// The name of such a role is all that an answer about the roles of a
+	// user tells of the account: the id, written as the server gives one out.
+	if id, found := roles[1].DirectUser(); !found || id != 2 {
+		t.Errorf("the role %q is of the user %d, found %t; want the user 2", roles[1].Name, id, found)
+	}
+	for name, want := range map[string]int64{
+		"__user_7__": 7, "__user_1234567890__": 1234567890, "__user_": 0, "__user___": 0, "__user_7": 0, "__user_07__": 0,
+		"__user_0__": 0, "__user_-7__": 0, "__user_+7__": 0, "__user_7_": 0, "__user_7x__": 0, "__user_7____": 0,
+		"__user_99999999999999999999__": 0, "team__user_7__": 0, "user": 0,
+	} {
+		if got, found := (Role{Name: name}).DirectUser(); got != want || found != (want != 0) {
+			t.Errorf("Role{Name: %q}.DirectUser() = %d, %t; want %d, %t", name, got, found, want, want != 0)
+		}
+	}
 }
 
 // An answer that has the object and not its id is no answer about a role
@@ -358,7 +380,7 @@ func TestAssignRoleAnswers(t *testing.T) {
 			routes["POST /api/3.0/mlflow/roles/assign"] = reply{status: tc.status, body: testdata(t, tc.body)}
 			c, _ := newTestClient(t, newFake(t, routes).URL)
 
-			err := c.AssignRole(t.Context(), "probe-user", 2)
+			_, err := c.AssignRole(t.Context(), "probe-user", 2)
 			if err == nil || !tc.is(err) {
 				t.Fatalf("AssignRole() = %v, not the expected class of error", err)
 			}
@@ -367,6 +389,75 @@ func TestAssignRoleAnswers(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The answer to an assign names the user by its id, which is how the list
+// of the holders of a role names it.
+func TestAssignRoleReturnsTheAssignment(t *testing.T) {
+	t.Parallel()
+	routes := authServer(t)
+	routes["POST /api/3.0/mlflow/roles/assign"] = reply{status: 200, body: testdata(t, "role-assign.json")}
+	c, _ := newTestClient(t, newFake(t, routes).URL)
+
+	got, err := c.AssignRole(t.Context(), "probe-user", 2)
+	if want := (RoleAssignment{ID: 1, RoleID: 2, UserID: 2}); err != nil || got != want {
+		t.Fatalf("AssignRole() = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+// An answer that is JSON and says nothing of an assignment, or of one for
+// another role, does not say that the user holds the role: to a create it
+// is an answer that leaves that open.
+func TestAssignRoleAnswersThatAreNoAssignment(t *testing.T) {
+	t.Parallel()
+	for name, body := range map[string]string{
+		"an empty object":            `{}`,
+		"an assignment of no user":   `{"assignment":{"id":1,"role_id":2}}`,
+		"an assignment of a role 3":  `{"assignment":{"id":1,"role_id":3,"user_id":2}}`,
+		"the object of another call": `{"role":{"id":2,"name":"probe-role","workspace":"probe-ws","permissions":[]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			routes := authServer(t)
+			routes["POST /api/3.0/mlflow/roles/assign"] = reply{status: 200, body: body}
+			c, _ := newTestClient(t, newFake(t, routes).URL)
+
+			_, err := c.AssignRole(t.Context(), "probe-user", 2)
+			if err == nil || !IsAmbiguousWrite(err) || IsNotFound(err) || IsAlreadyExists(err) {
+				t.Fatalf("AssignRole() = %v, want an error about the answer that leaves the write open", err)
+			}
+			const want = `POST /api/3.0/mlflow/roles/assign: the answer has no "assignment" of the role to a user; the ` +
+				`server may have applied the request all the same`
+			if err.Error() != want {
+				t.Errorf("error =\n  %s\nwant\n  %s", err, want)
+			}
+		})
+	}
+}
+
+func TestUnassignRoleAnswers(t *testing.T) {
+	t.Parallel()
+	const route = "DELETE /api/3.0/mlflow/roles/unassign"
+	checkRoleFailures(t, route, func(c *Client) error { return c.UnassignRole(t.Context(), "probe-user", 2) }, []roleFailure{
+		{
+			// Also the answer for a role that does not exist: the server
+			// looks for the assignment and for nothing else.
+			name: "the user does not hold the role", status: 404, body: "role-unassign-not-found.json", is: IsNotFound,
+			wantError: route + ": HTTP 404 RESOURCE_DOES_NOT_EXIST: User role assignment (user_id=2, role_id=2) not found",
+		},
+		{
+			name: "no such user", status: 404, body: "role-assign-user-not-found.json", is: IsNotFound,
+			wantError: route + ": HTTP 404 RESOURCE_DOES_NOT_EXIST: User with username=probe-nobody not found",
+		},
+		{
+			// A role of another workspace than the one the user manages,
+			// and a role that does not exist, to a user who is no
+			// administrator.
+			name: "refused", status: 403, body: "forbidden.txt",
+			is:        func(err error) bool { return IsPermissionDenied(err) && !IsNotFound(err) },
+			wantError: route + ": HTTP 403, and the body is not an MLflow error: Permission denied",
+		},
+	})
 }
 
 // roleFailure is an answer of a real server to a call about a role or one

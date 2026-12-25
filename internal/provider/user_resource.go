@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -76,7 +77,8 @@ func (r *userResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A user of MLflow's basic-auth app: an account that logs in to the server with a name " +
 			"and a password, and that is an administrator or not. Only an administrator can manage users. The roles " +
-			"and the permissions of a user are not managed by this resource.",
+			"a user holds are `mlflow_role_assignment` resources, and the permissions it holds directly " +
+			"`mlflow_user_permission` resources.",
 		Attributes: map[string]schema.Attribute{
 			attrID: schema.Int64Attribute{
 				Computed: true,
@@ -94,10 +96,7 @@ func (r *userResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 					"there. The server has no way to rename a user: **a change of this attribute replaces the "+
 					"user**, which deletes it first, and the new one has none of the roles and permissions of the "+
 					"old one.", maxUsernameLength),
-				Validators: []validator.String{
-					stringvalidator.UTF8LengthBetween(1, maxUsernameLength),
-					stringvalidator.RegexMatches(withoutNUL, "must not have a NUL character in it"),
-				},
+				Validators:    usernameValidators(),
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			attrPasswordWO: schema.StringAttribute{
@@ -269,8 +268,12 @@ func (r *userResource) warnOfWhatGoes(ctx context.Context, username string, repl
 	if err != nil || capability.Check(info, capability.Auth) != nil {
 		return
 	}
-	const whatStays = "What the user created stays on the server. The right of the user to change it is among its " +
-		"permissions and goes with them: an administrator can still change it then, and whoever a role lets."
+	// What the same configuration manages of this, Terraform destroys
+	// before the user. The provider is not told what else is in a plan.
+	const whatStays = "What of this the same configuration manages, Terraform destroys before the user, each as a " +
+		"resource of its own. Whatever is left then goes with the user, and the server does not say so.\n\nWhat the " +
+		"user created stays on the server. The right of the user to change it is among its permissions and goes with " +
+		"them: an administrator can still change it then, and whoever a role lets."
 	start, end := fmt.Sprintf("This plan deletes the user %q", username), ""
 	if replaced {
 		start = fmt.Sprintf("Another username replaces the user %q, which deletes it first", username)
@@ -284,7 +287,7 @@ func (r *userResource) warnOfWhatGoes(ctx context.Context, username string, repl
 		diags.AddWarning(whatGoesSummary, fmt.Sprintf("%s, and with it the roles it was given and the permissions it "+
 			"holds directly.%s What those are is not known, because the provider could not ask: %s\n\n%s",
 			start, end, sentence(userFailure(err)), whatStays))
-	case len(roles) > 0:
+	case holdsAnything(roles):
 		diags.AddWarning(whatGoesSummary, fmt.Sprintf("%s, and with it what it holds on the server: %s.%s\n\n%s",
 			start, heldByUser(roles, info.WorkspacesEnabled), end, whatStays))
 	}
@@ -497,6 +500,15 @@ func (m userModel) refusals() diag.Diagnostics {
 				attrUsername, nulIsNoName))
 	}
 	return diags
+}
+
+// usernameValidators hold the name of a user to what every tested release
+// stores: for the user itself, and for every resource that names one.
+func usernameValidators() []validator.String {
+	return []validator.String{
+		stringvalidator.UTF8LengthBetween(1, maxUsernameLength),
+		stringvalidator.RegexMatches(withoutNUL, "must not have a NUL character in it"),
+	}
 }
 
 // withoutNUL matches a name that has no NUL character in it. The newest
@@ -820,7 +832,7 @@ func (r *userResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 			"The user %q is deleted, and with it the roles it was given and the permissions it held directly. What "+
 				"those were is not known, because the provider could not ask before the delete: %s\n\n%s",
 			username, sentence(userFailure(lookErr)), whatStays))
-	case len(roles) > 0:
+	case holdsAnything(roles):
 		resp.Diagnostics.AddWarning("The roles and permissions of the user were deleted with it", fmt.Sprintf(
 			"The user %q is deleted, and with it what it held on the server: %s.\n\n%s",
 			username, heldByUser(roles, info.WorkspacesEnabled), whatStays))
@@ -831,6 +843,17 @@ func (r *userResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 // directly a warning lists. A user gets one for every experiment and every
 // registered model it creates.
 const mostPermissionsNamed = 20
+
+// holdsAnything reports whether a user holds something that a delete takes
+// away: a role it was given, or a permission of its own. A role of the
+// server's own that holds nothing is neither. The server keeps such a role
+// when the last permission in it is revoked, which is what the destroy of
+// every mlflow_user_permission of a configuration leaves.
+func holdsAnything(roles []client.Role) bool {
+	return slices.ContainsFunc(roles, func(role client.Role) bool {
+		return !role.Direct() || len(role.Permissions) > 0
+	})
+}
 
 // heldByUser says, for the warning of a destroy, what the server deleted
 // with a user: the roles it was given, and the permissions it held
@@ -865,11 +888,6 @@ func heldByUser(roles []client.Role, withWorkspaces bool) string {
 			rest = fmt.Sprintf(", and %d more", len(direct)-mostPermissionsNamed)
 		}
 		parts = append(parts, numbered(len(direct), "permission")+" of its own ("+strings.Join(named, ", ")+rest+")")
-	}
-	if len(parts) == 0 {
-		// Roles of the server's own that hold nothing: what is left of
-		// permissions that were taken away one by one.
-		return "nothing but empty roles of the server's own"
 	}
 	return strings.Join(parts, "; ")
 }

@@ -240,10 +240,41 @@ curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/roles/list?workspace=team
 ```
 
 The list also has the roles `__user_<id>__`, in which the server keeps what a
-single user holds directly. Those are not imported. A role keeps the users who
-hold it through an import, and nothing of them shows in the state.
+single user holds directly. Those are not imported as roles. A role keeps the
+users who hold it through an import, and nothing of them shows in its state.
 [`mlflow_role`](../resources/role.md#import) and
 [`mlflow_role_permission`](../resources/role_permission.md#import) have the rest.
+
+## Who holds a role, and what a single user holds
+
+The server lists the roles of a user, each with its id, its workspace and its
+permissions:
+
+```shell
+curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/users/roles/list?username=alice"
+```
+
+Each role in that list that somebody gave the user is an
+[`mlflow_role_assignment`](../resources/role_assignment.md#import), imported by
+the id of the role and the name of the user, such as `5/alice`. That import
+needs an administrator.
+
+Each permission of a role `__user_<id>__` in it is one that the user holds
+directly, and an
+[`mlflow_user_permission`](../resources/user_permission.md#import), imported
+by the name of the user, the type and the pattern, such as
+`alice/experiment/12`, with the workspace of that role in front on a server
+with workspaces. The server gives such a permission, `MANAGE`, to whoever
+creates an experiment, a registered model or an object of the AI Gateway, so a
+user has one for everything it created. To manage one of those, import it: a
+create is told that the user holds a permission for the object already.
+
+The name of the user is written in two ways in these IDs. In the ID of an
+assignment, as in that of an [`mlflow_user`](../resources/user.md#import), it
+comes last and is taken as it is, a `/` in it included. In the ID of a
+permission it comes first, where a `/` ends a part: there a `/` of the name is
+written `%2F` and a `%` is written `%25`, and nowhere else. The commands that
+the errors of the provider print have each name in the form its ID takes.
 
 ## What to look at after an import
 

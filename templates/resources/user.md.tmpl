@@ -62,11 +62,16 @@ The user is deleted, and with it, by the server:
   named `__user_<id>__`. A user gets one, without anybody's doing, for what it
   creates, such as an experiment, a registered model or a gateway secret.
 
-The server does that for every user, and nothing brings them back. So the plan
-of a destroy says in a warning which roles and which permissions the user holds
-at that moment, while it still has them, and the destroy says in another what
-the user held when it was deleted. A user that holds nothing is destroyed
-without a warning.
+The server does that for every user, and nothing brings them back. In a
+configuration that manages them, as
+[`mlflow_role_assignment`](role_assignment.md) and
+[`mlflow_user_permission`](user_permission.md) resources that take their
+`username` from this one, Terraform destroys them first, each as a resource of
+its own. For what is left, the plan of a destroy says in a warning which roles
+and which permissions the user holds at that moment, while it still has them,
+and the destroy says in another what the user held when it was deleted. The
+plan cannot know what else the configuration destroys, so it names everything
+the user holds. A user that holds nothing is destroyed without a warning.
 
 Terraform does not tell a provider that it replaces a resource because the
 resource is tainted or was named with `-replace`. The plan of such a
@@ -149,12 +154,12 @@ sure of the password of a user on such a server, send it again by changing
 
 ## What is not managed
 
-- **The roles a user holds and the permissions it holds directly.** This
-  resource neither reads nor changes them, and a destroy says what the server
-  deleted with the user. The roles themselves and their permissions are
-  [`mlflow_role`](role.md) and [`mlflow_role_permission`](role_permission.md)
-  resources.
 - **The name.** The server has no way to rename a user: see "Another name".
+
+The roles a user holds and the permissions it holds directly are resources of
+their own: an [`mlflow_role_assignment`](role_assignment.md) for each role,
+and an [`mlflow_user_permission`](user_permission.md) for each permission. This
+resource neither reads nor changes them.
 
 ## Administrator rights
 

@@ -1,0 +1,1 @@
+{"error_code": "INVALID_PARAMETER_VALUE", "message": "resource_type 'workspace' is not supported by the per-user permission convenience APIs. Use set_workspace_permission / delete_workspace_permission for workspace-wide grants.", "sqlstate": "KAM00", "error_class": "INVALID_PARAMETER_VALUE"}

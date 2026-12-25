@@ -932,19 +932,35 @@ func TestRegisteredModelUpdate(t *testing.T) {
 			wantErrors: []string{
 				"Cannot rename the registered model", "role 'probe-readers-4353' has READ on registered_model 'probe-held'",
 				"MLflow's basic-auth app refuses to rename or delete a registered model while a role holds a permission on " +
-					"exactly its name",
+					"exactly its name, and to rename one to a name that a user holds a permission for directly",
 				"That permission has to be removed, or changed to one that does not name this model",
 				"The registered model was not changed.",
 				// The model cannot tell whether the permission is a resource
 				// of the same configuration, so it says when one is no
 				// obstacle.
-				"Where the permission is an mlflow_role_permission of this configuration, Terraform takes it away before " +
-					"it renames or destroys the model",
+				"Where the permission is an mlflow_role_permission or an mlflow_user_permission of this configuration, " +
+					"Terraform takes it away before it renames or destroys the model",
 				"when its resource_pattern is a reference to the name of this resource and not the name written out",
 				"no create_before_destroy",
 			},
 			// The message of the server ends with a period of its own.
 			wantAbsent: []string{"before the rename.."},
+		},
+		{
+			// From the release that guards the names of the models on: a
+			// user holds a permission for the new name already.
+			name: "a rename to a name that a user holds a permission for", auth: true, state: modelProbe(nil), config: renameOnly,
+			script: func(t *testing.T, server *scripted) {
+				server.on(modelGetRoute, modelFound(t)).
+					on(modelRenameRoute, answer{status: 400, body: recorded(t, "registered-model-rename-user-granted.json")})
+			},
+			wantState:    modelProbe(nil),
+			wantRequests: []string{modelRead, rename},
+			wantErrors: []string{
+				"Cannot rename the registered model", "user 'probe-user' has EDIT on registered_model 'probe-renamed'",
+				"The message above names the role or the user.", "The registered model was not changed.",
+				"an mlflow_user_permission of this configuration", "no create_before_destroy",
+			},
 		},
 		{
 			name: "a rename the server calls invalid, without the auth app", state: modelProbe(nil), config: renameOnly,

@@ -251,7 +251,7 @@ func TestRolePermissionPlan(t *testing.T) {
 		{name: "a provider that is no administrator plans a permission", version: newest, nonAdmin: true, config: permissionConfig(nil)},
 		{
 			name: "a server without the basic-auth app has no roles", version: newest, noAuth: true, config: permissionConfig(nil),
-			wantErrors: []string{"Roles and their permissions: the server must run the basic-auth app"},
+			wantErrors: []string{"Roles, their permissions and assignments, and the permissions of single users: the server must run the basic-auth app"},
 		},
 		{name: "DENY on the newest tested release", version: newest, config: permissionConfig(attributes{"permission": "DENY"})},
 		{name: "DENY on the first release that has it", version: "3.17.0", config: permissionConfig(attributes{"permission": "DENY"})},

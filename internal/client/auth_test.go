@@ -58,6 +58,162 @@ func userCalls(t *testing.T) []apiCall {
 	}
 }
 
+const userPermissionsRoute = " /api/3.0/mlflow/users/permissions/"
+
+// userPermissionCalls are the two calls about a permission that a single
+// user holds directly. Unlike every other call about a user they belong to a
+// workspace: the header says in which one the permission is.
+func userPermissionCalls(t *testing.T) []apiCall {
+	t.Helper()
+	empty := testdata(t, "empty.json")
+	return []apiCall{
+		{
+			name: "GrantUserPermission", route: "POST" + userPermissionsRoute + "grant",
+			invoke: func(ctx context.Context, c *Client) error {
+				return c.GrantUserPermission(ctx, "probe-user", "registered_model", "probe-model", "READ")
+			},
+			// The pattern goes out under the name the server has for it in
+			// these two requests.
+			wantBody: `{"username":"probe-user","resource_type":"registered_model","resource_id":"probe-model",` +
+				`"permission":"READ"}`,
+			success: empty,
+		},
+		{
+			name: "RevokeUserPermission", route: "POST" + userPermissionsRoute + "revoke",
+			invoke: func(ctx context.Context, c *Client) error {
+				return c.RevokeUserPermission(ctx, "probe-user", "registered_model", "probe-model")
+			},
+			wantBody: `{"username":"probe-user","resource_type":"registered_model","resource_id":"probe-model"}`,
+			success:  empty, repeated: true,
+		},
+	}
+}
+
+func TestUserPermissionRequests(t *testing.T) {
+	t.Parallel()
+	checkRequests(t, userPermissionCalls(t))
+}
+
+func TestUserPermissionFailures(t *testing.T) {
+	t.Parallel()
+	checkFailures(t, userPermissionCalls(t))
+}
+
+// What a real server answers a grant and a revoke with, and what the client
+// makes of each.
+func TestUserPermissionAnswers(t *testing.T) {
+	t.Parallel()
+	const (
+		grant  = "POST /api/3.0/mlflow/users/permissions/grant"
+		revoke = "POST /api/3.0/mlflow/users/permissions/revoke"
+	)
+	granted := func(c *Client) error {
+		return c.GrantUserPermission(t.Context(), "probe-user", "registered_model", "probe-model", "EDIT")
+	}
+	revoked := func(c *Client) error {
+		return c.RevokeUserPermission(t.Context(), "probe-user", "registered_model", "probe-model")
+	}
+	refused := func(err error) bool { return IsPermissionDenied(err) && !IsNotFound(err) }
+	tests := []struct {
+		name   string
+		route  string
+		invoke func(c *Client) error
+		status int
+		body   string
+		// workspace is the one the request is sent for; none when empty.
+		workspace string
+		is        func(error) bool
+		wantError string
+	}{
+		{
+			// Whatever the two permissions say, and for the creator of an
+			// object, who holds one without anybody's doing.
+			name: "the user holds a permission for it already", route: grant, invoke: granted, status: 400,
+			body: "user-permission-already-exists.json", is: IsAlreadyExists,
+			wantError: grant + ": HTTP 400 RESOURCE_ALREADY_EXISTS: Permission for user=probe-user on " +
+				"resource_type=registered_model, resource_id=probe-model already exists.",
+		},
+		{
+			name: "a grant for a user the server does not have", route: grant, invoke: granted, status: 404,
+			body: "role-assign-user-not-found.json", is: IsNotFound,
+			wantError: grant + ": HTTP 404 RESOURCE_DOES_NOT_EXIST: User with username=probe-nobody not found",
+		},
+		{
+			name: "the type of a workspace", route: grant, invoke: granted, status: 400,
+			body: "user-permission-workspace-type.json", is: IsInvalidParameter,
+			wantError: grant + ": HTTP 400 INVALID_PARAMETER_VALUE: resource_type 'workspace' is not supported by the " +
+				"per-user permission convenience APIs. Use set_workspace_permission / delete_workspace_permission for " +
+				"workspace-wide grants.",
+		},
+		{
+			// A prompt by its name, from a user who is not an administrator.
+			name: "a type the server lets only an administrator grant", route: grant, invoke: granted, status: 400,
+			body: "user-permission-unsupported-type.json", is: IsInvalidParameter,
+			wantError: grant + ": HTTP 400 INVALID_PARAMETER_VALUE: resource_type 'prompt' is not supported by the " +
+				"per-user permission convenience APIs.",
+		},
+		{
+			name: "a type the release does not have", route: grant, invoke: granted, status: 400,
+			body: "role-permission-invalid-type.json", is: IsInvalidParameter,
+		},
+		{
+			// PostgreSQL, whose column holds 255 characters. The statement,
+			// which has the pattern in it, is cut off.
+			name: "a pattern that does not fit its column", route: grant, invoke: granted, status: 400,
+			body: "user-permission-pattern-too-long-postgres.json", is: IsBadRequest,
+			wantError: grant + ": HTTP 400 BAD_REQUEST: (psycopg.errors.StringDataRightTruncation) value too long for " +
+				"type character varying(255)",
+		},
+		{
+			// An object the user of the request may not manage, one that
+			// does not exist included.
+			name: "a grant that is refused", route: grant, invoke: granted, status: 403, body: "forbidden.txt",
+			is: refused, wantError: grant + ": HTTP 403, and the body is not an MLflow error: Permission denied",
+		},
+		{
+			name: "a grant in a workspace the server does not have", route: grant, invoke: granted, status: 404,
+			body: "workspace-not-found.json", workspace: "team-a",
+			is: func(err error) bool { return IsWorkspaceMissing(err) && !IsNotFound(err) },
+		},
+		{
+			name: "nothing to revoke", route: revoke, invoke: revoked, status: 404,
+			body: "user-permission-not-found.json", is: IsNotFound,
+			wantError: revoke + ": HTTP 404 RESOURCE_DOES_NOT_EXIST: Permission for user=probe-user on " +
+				"resource_type=registered_model, resource_id=probe-model not found.",
+		},
+		{
+			name: "a revoke for a user the server does not have", route: revoke, invoke: revoked, status: 404,
+			body: "role-assign-user-not-found.json", is: IsNotFound,
+		},
+		{
+			name: "a revoke that is refused", route: revoke, invoke: revoked, status: 403, body: "forbidden.txt",
+			is: refused, wantError: revoke + ": HTTP 403, and the body is not an MLflow error: Permission denied",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			routes := authServer(t)
+			routes["GET /api/3.0/mlflow/server-info"] = reply{
+				status: http.StatusOK, body: `{"store_type":"SqlStore","workspaces_enabled":true}`,
+			}
+			routes[tc.route] = reply{status: tc.status, body: testdata(t, tc.body)}
+			c, _ := newTestClient(t, newFake(t, routes).URL)
+
+			err := tc.invoke(c.InWorkspace(tc.workspace))
+			if err == nil || !tc.is(err) {
+				t.Fatalf("the call returned %v, not the expected class of error", err)
+			}
+			if tc.wantError != "" && err.Error() != tc.wantError {
+				t.Errorf("error =\n  %s\nwant\n  %s", err, tc.wantError)
+			}
+			if strings.Contains(err.Error(), "[SQL") || strings.Contains(err.Error(), "parameters") {
+				t.Errorf("the error carries the statement of the database: %v", err)
+			}
+		})
+	}
+}
+
 // The calls about users belong to no workspace and are sent without the
 // header: with the header of a workspace the server does not have, every
 // route answers that the workspace is missing, the read of a user included.
