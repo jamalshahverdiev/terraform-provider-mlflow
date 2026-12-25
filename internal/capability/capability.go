@@ -109,18 +109,20 @@ const (
 	Skills     Feature = "skills"
 	// Auth is what the basic-auth app keeps for an administrator: its
 	// users. Roles is what it also lets a user manage who may manage a
-	// workspace: the roles of that workspace and their permissions.
+	// workspace: the roles of that workspace, their permissions and who
+	// holds them, and the permissions that a single user holds directly.
 	Auth  Feature = "auth"
 	Roles Feature = "roles"
-	// RolePermissionParts is a permission of a role for the parts of an
-	// object, each as a type of its own: the runs, traces, assessments,
-	// logged models and review queues of an experiment, and the versions of
-	// a registered model, a prompt, a scorer and an MCP server. An older
-	// server answers each of those types as one it does not know.
+	// RolePermissionParts is a permission, of a role or of a single user,
+	// for the parts of an object, each as a type of its own: the runs,
+	// traces, assessments, logged models and review queues of an
+	// experiment, and the versions of a registered model, a prompt, a scorer
+	// and an MCP server. An older server answers each of those types as one
+	// it does not know.
 	RolePermissionParts Feature = "role_permission_parts"
-	// RolePermissionDeny is the permission of a role that takes away what
-	// another permission gives. An older server answers the word as one it
-	// does not know.
+	// RolePermissionDeny is the permission, of a role or of a single user,
+	// that takes away what another permission gives. An older server
+	// answers the word as one it does not know.
 	RolePermissionDeny Feature = "role_permission_deny"
 )
 
@@ -189,18 +191,20 @@ var table = []Requirement{
 	{Feature: MCPServers, Label: "MCP servers", Since: Version{Major: 3, Minor: 15}, SQLStore: true, NotManaged: true},
 	{Feature: Skills, Label: "Skills", Since: Version{Major: 3, Minor: 18}, SQLStore: true, NotManaged: true},
 	// The users of the basic-auth app, which only an administrator manages.
-	// The assignment of a role to a user and the permissions that a user
-	// holds directly have no resource yet, so no label names them.
 	{Feature: Auth, Label: "Users", Since: Version{Major: 3, Minor: 13}, AuthApp: true, Admin: true},
 	// No administrator is asked for: the app lets a user who may manage a
-	// workspace manage its roles, and the server says what it refuses.
-	{Feature: Roles, Label: "Roles and their permissions", Since: Version{Major: 3, Minor: 13}, AuthApp: true},
+	// workspace manage its roles, give them to users and grant a single user
+	// a permission there, and the server says what it refuses.
 	{
-		Feature: RolePermissionParts, Label: "Role permissions for runs, traces and the other parts of an object",
+		Feature: Roles, Label: "Roles, their permissions and assignments, and the permissions of single users",
+		Since: Version{Major: 3, Minor: 13}, AuthApp: true,
+	},
+	{
+		Feature: RolePermissionParts, Label: "Permissions for runs, traces and the other parts of an object",
 		Since: Version{Major: 3, Minor: 17}, AuthApp: true,
 	},
 	{
-		Feature: RolePermissionDeny, Label: "The permission DENY of a role",
+		Feature: RolePermissionDeny, Label: "The permission DENY",
 		Since: Version{Major: 3, Minor: 17}, AuthApp: true,
 	},
 }
@@ -223,6 +227,16 @@ func ModelGrantsChecked() (rename, remove Version) {
 // is what the guide and the tests say a user who is not one is answered.
 func WorkspaceAccessChecked() Version {
 	return Version{Major: 3, Minor: 16}
+}
+
+// WorkspaceReadWithARole returns the first release whose basic-auth app
+// lets a user who is not an administrator read a workspace it has a role
+// in: seen on 3.18.0 and not on 3.17.0. From WorkspaceAccessChecked up to
+// that release the app refuses the read of a single workspace to everybody
+// but an administrator, the holders of its roles included; before, it lets
+// everybody read. Like the other one it is no row of the table.
+func WorkspaceReadWithARole() Version {
+	return Version{Major: 3, Minor: 18}
 }
 
 // Table returns every row, in the order the guide prints those it has.

@@ -363,15 +363,17 @@ func TestAccRoleResources_taken(t *testing.T) {
 
 // What a destroy takes along, as the CLI prints it. The plan names what the
 // role has at that moment, also what the same configuration manages and
-// destroys first; the destroy names what was left when the role went, with
-// the users who held it.
+// destroys first: a permission, and the assignment of one of its three
+// holders. The destroy names what was left when the role went, with the two
+// users who still held it.
 func TestAccRoleResources_destroyed(t *testing.T) {
 	target := acctest.Use(t, acctest.Auth)
 	t.Parallel()
 	s := place{server: acctest.Auth}.open(t, target)
 	name, model := s.roleName(t), acctest.RandomName("model")
+	managed, _ := s.madeUser(t)
 	cli := acctest.NewCLI(t, s.provider+s.roleBlock(name)+
-		permissionBlock("this", "experiment", quote("*"), "READ"))
+		permissionBlock("this", "experiment", quote("*"), "READ")+assignmentBlock(managed, roleAddress+".id"))
 	cli.Run(t, "apply", "-no-color", "-auto-approve")
 
 	role := s.theRole(t, name)
@@ -380,19 +382,20 @@ func TestAccRoleResources_destroyed(t *testing.T) {
 	holders := make([]string, 2)
 	for i := range holders {
 		holders[i], _ = target.User(t)
-		do(t, "give a user the role", s.admin.AssignRole(t.Context(), holders[i], role.ID))
+		_, err := s.admin.AssignRole(t.Context(), holders[i], role.ID)
+		do(t, "give a user the role", err)
 	}
 
 	prints(t, cli.Run(t, "plan", "-destroy", "-no-color"),
 		"The permissions of the role will be deleted with it, and its holders lose it",
 		fmt.Sprintf("This plan deletes the role %q, and with it 2 permissions (READ on every experiment, EDIT on the "+
-			"registered model %q), and the assignments of the 2 users who hold it.", name, model),
+			"registered model %q), and the assignments of the 3 users who hold it.", name, model),
 		"What of this the same configuration manages, Terraform destroys before the role")
 	prints(t, cli.Run(t, "destroy", "-no-color", "-auto-approve"),
 		"The permissions of the role were deleted with it, and its holders lost it",
 		fmt.Sprintf("The role %q is deleted, and with it 1 permission (EDIT on the registered model %q), and the "+
 			"assignments of the 2 users who held it.", name, model),
-		"Resources: 2 destroyed.")
+		"Resources: 3 destroyed.")
 
 	if _, found, err := s.roleNamed(t.Context(), s.workspace, name); err != nil || found {
 		t.Errorf("the role %q after the destroy: found %t, %v", name, found, err)
@@ -456,23 +459,30 @@ func TestAccRoleResource_workspaceMissing(t *testing.T) {
 	})
 }
 
-// A server without the basic-auth app has no roles, and the plan of either
-// resource says so in one sentence.
+// A server without the basic-auth app has no roles and no permissions to
+// give, and the plan of each of the four resources says so in one sentence.
+// Each step plans and applies nothing: an error that only the apply gave
+// would pass for none.
 func TestAccRoleResources_withoutTheAuthApp(t *testing.T) {
 	target := acctest.Use(t, acctest.Plain)
 	t.Parallel()
 	s := place{server: acctest.Plain}.open(t, target)
-	needed := acctest.ErrorPattern("Roles and their permissions: the server must run the basic-auth app; this server " +
+	needed := acctest.ErrorPattern("Roles, their permissions and assignments, and the permissions of single users: the server must run the basic-auth app; this server " +
 		"reports no auth app")
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: acctest.ProviderFactories(),
 		Steps: []resource.TestStep{
-			{Config: s.provider + s.roleBlock(acctest.RandomName("role")), ExpectError: needed},
+			{Config: s.provider + s.roleBlock(acctest.RandomName("role")), PlanOnly: true, ExpectError: needed},
 			{
 				Config: s.provider + block(rolePermissionType, "this", "role_id = 1", `resource_type = "experiment"`,
 					`resource_pattern = "*"`, `permission = "READ"`),
-				ExpectError: needed,
+				PlanOnly: true, ExpectError: needed,
+			},
+			{Config: s.provider + assignmentBlock(acctest.RandomName("user"), "1"), PlanOnly: true, ExpectError: needed},
+			{
+				Config:   s.provider + s.grantBlock(acctest.RandomName("user"), "experiment", quote("*"), "READ"),
+				PlanOnly: true, ExpectError: needed,
 			},
 		},
 	})
@@ -490,21 +500,23 @@ func TestAccRoleResources_notAManager(t *testing.T) {
 			t.Fatalf("a member of the workspace reads the role %q as %+v, %v; want the role", made.Name, read, err)
 		}
 
+		// Nothing was created: neither the role nor a permission of the role
+		// that was there.
+		nothingCreated := all(s.rolesGone(&name), func(*terraform.State) error {
+			role, found, err := s.roleNamed(context.Background(), s.workspace, made.Name)
+			if err != nil {
+				return fmt.Errorf("the role %q after the test: %w", made.Name, err)
+			}
+			if !found || len(role.Permissions) != 0 {
+				return fmt.Errorf("the role %q after the test: found %t, with %+v; want it without a permission",
+					made.Name, found, role.Permissions)
+			}
+			return nil
+		})
+
 		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: acctest.ProviderFactories(),
-			// Nothing was created: neither the role nor a permission of the
-			// role that was there.
-			CheckDestroy: all(s.rolesGone(&name), func(*terraform.State) error {
-				role, found, err := s.roleNamed(context.Background(), s.workspace, made.Name)
-				if err != nil {
-					return fmt.Errorf("the role %q after the test: %w", made.Name, err)
-				}
-				if !found || len(role.Permissions) != 0 {
-					return fmt.Errorf("the role %q after the test: found %t, with %+v; want it without a permission",
-						made.Name, found, role.Permissions)
-				}
-				return nil
-			}),
+			CheckDestroy:             nothingCreated,
 			Steps: []resource.TestStep{
 				{
 					Config: s.provider + s.roleBlock(name),
@@ -521,27 +533,38 @@ func TestAccRoleResources_notAManager(t *testing.T) {
 						"MLflow's basic-auth app lets an administrator manage every role and its permissions, and a user "+
 							"who holds MANAGE on a workspace through a role those of that workspace.").String()),
 				},
+				{
+					// A step that applies, for its check: the framework asks
+					// what a destroy left only of a test that had a state, and
+					// neither step above came to have one.
+					Config: s.provider,
+					Check:  nothingCreated,
+				},
 			},
 		})
 	})
 }
 
 // To a user who is not an administrator the server answers a role that is
-// gone with a refusal, for the role and for its permissions. The plans fail
-// with the way out, which is out of the state, and the apply after it
-// creates both again.
+// gone with a refusal, for the role, for its permissions and for who holds
+// it. The plans fail with the way out, which is out of the state, and the
+// apply after it creates all three again.
 //
-// A plan stops at the role and does not get to its permission, so the
-// refusal of the permission is seen in a plan of its own, made when the
-// role has left the state.
+// A plan stops at the role and gets neither to its permission nor to its
+// assignment, so their refusals are seen in a plan of its own, made when
+// the role has left the state. Neither takes the refusal for an object that
+// is gone: both are in the state until the test takes them out.
 func TestAccRoleResources_goneForAManager(t *testing.T) {
 	t.Parallel()
 	inPlaces(t, map[acctest.Server][]place{acctest.AuthWS: {asManager()}}, func(t *testing.T, s site) {
 		name := s.roleName(t)
-		config := s.provider + s.roleBlock(name) + permissionBlock("this", "experiment", quote("*"), "READ")
+		username, _ := s.madeUser(t)
+		config := s.provider + s.roleBlock(name) + permissionBlock("this", "experiment", quote("*"), "READ") +
+			assignmentBlock(username, roleAddress+".id")
 		want := []statecheck.StateCheck{
 			s.roleIs(roleAddress, heldRole{name: name}),
 			s.permissionIs(rolePermissionAddress, heldPermission{"experiment", "*", "READ"}),
+			s.assignmentIs(roleAssignmentAddress, username),
 		}
 
 		resource.Test(t, resource.TestCase{
@@ -561,17 +584,23 @@ func TestAccRoleResources_goneForAManager(t *testing.T) {
 				{
 					PreConfig: func() { acctest.StateRm(t, name, roleAddress) },
 					Config:    config,
-					ExpectError: inAnyOrder("Cannot read the role permission", acctest.ErrorPattern("the app answers in the "+
-						"same words for a role that does not exist. If its role is gone, the plans of this resource keep "+
-						"failing with this refusal: take the resource out of the state with `terraform state rm <address>`, "+
-						"and create or import it again.").String()),
+					ExpectError: inAnyOrder(acctest.ErrorPattern("the app answers in the same words for a role that does not "+
+						"exist. If its role is gone, the plans of this resource keep failing with this refusal: take the "+
+						"resource out of the state with `terraform state rm <address>`, and create or import it again.").String(),
+						acctest.ErrorPattern("answers in the same words for a role and for a user that do not exist. If the "+
+							"role of this assignment is gone, the plans of this resource keep failing with this refusal: take "+
+							"the resource out of the state with `terraform state rm <address>`, and create it again.").String()),
 				},
 				{
-					PreConfig: func() { acctest.StateRm(t, name, rolePermissionAddress) },
-					Config:    config,
+					PreConfig: func() {
+						acctest.StateRm(t, name, rolePermissionAddress)
+						acctest.StateRm(t, name, roleAssignmentAddress)
+					},
+					Config: config,
 					ConfigPlanChecks: preApply([]plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(roleAddress, plancheck.ResourceActionCreate),
 						plancheck.ExpectResourceAction(rolePermissionAddress, plancheck.ResourceActionCreate),
+						plancheck.ExpectResourceAction(roleAssignmentAddress, plancheck.ResourceActionCreate),
 					}),
 					ConfigStateChecks: want,
 				},
@@ -581,9 +610,11 @@ func TestAccRoleResources_goneForAManager(t *testing.T) {
 }
 
 // What the validators take is what a server on PostgreSQL stores: the
-// longest name, description and pattern. With one character more the
-// server refuses each, asked directly through the second client: the
-// lengths of this test are the most it takes. And PostgreSQL gives no id
+// longest name, description and pattern, the pattern for a role and for a
+// single user, whose permission the server keeps in the same column. With
+// one character more the server refuses each, asked directly through the
+// second client: the lengths of this test are the most it takes. And
+// PostgreSQL gives no id
 // twice, so a role that somebody deleted is told from one that was created
 // after it: the read finds nothing under the id, and the plan creates the
 // role.
@@ -594,11 +625,14 @@ func TestAccRoleResources_limits(t *testing.T) {
 	padded := func(text string, length int) string { return text + strings.Repeat("n", length-len(text)) }
 	name, newcomer := padded(acctest.RandomName("role"), 255), acctest.RandomName("role")
 	description, pattern := padded("A description of the longest kind: ", 1024), padded(acctest.RandomName("model"), 255)
+	username, _ := s.madeUser(t)
 	config := s.provider + s.roleBlock(name, fmt.Sprintf("description = %q", description)) +
-		permissionBlock("this", "registered_model", quote(pattern), "READ")
+		permissionBlock("this", "registered_model", quote(pattern), "READ") +
+		s.grantBlock(username, "registered_model", quote(pattern), "READ")
 	want := []statecheck.StateCheck{
 		s.roleIs(roleAddress, heldRole{name: name, description: description}),
 		s.permissionIs(rolePermissionAddress, heldPermission{"registered_model", pattern, "READ"}),
+		s.grantIs(heldGrant{username, "registered_model", pattern, "READ"}),
 	}
 	otherRole := statecheck.CompareValue(compare.ValuesDiffer())
 	id := tfjsonpath.New("id")
@@ -615,6 +649,7 @@ func TestAccRoleResources_limits(t *testing.T) {
 					longer := description + "n"
 					longerDescription := s.admin.UpdateRole(ctx, role.ID, client.RoleChange{Description: &longer})
 					_, longerPattern := s.admin.AddRolePermission(ctx, role.ID, "registered_model", pattern+"n", "READ")
+					longerGrant := s.server().GrantUserPermission(ctx, username, "registered_model", pattern+"n", "READ")
 					// The newest tested release refuses a name and a description
 					// itself, and leaves the pattern to the database, as the
 					// older ones leave all three.
@@ -624,6 +659,7 @@ func TestAccRoleResources_limits(t *testing.T) {
 					}{
 						{"a name of 256 characters", longerName}, {"a description of 1025 characters", longerDescription},
 						{"a pattern of 256 characters", longerPattern},
+						{"a pattern of 256 characters for a single user", longerGrant},
 					} {
 						if !client.IsBadRequest(asked.err) && !client.IsInvalidParameter(asked.err) {
 							return fmt.Errorf("%s: the server answered %s, want a refusal", asked.what, said(asked.err))
@@ -663,6 +699,11 @@ func TestAccRoleResources_limits(t *testing.T) {
 // permission of the state, and neither the apply nor the destroy changes or
 // removes it.
 //
+// So does an assignment of the role. The user of the configuration holds
+// the role that took the id, by somebody's doing: that is not read as the
+// assignment of the state, and a destroy without a refresh, which has the
+// assignment of the state to take away, takes that role from nobody.
+//
 // The id is given again only while no other role was created in between,
 // and the tests beside this one create roles. So the test tries until the
 // newcomer has the id.
@@ -672,7 +713,9 @@ func TestAccRoleResource_idGivenAgain(t *testing.T) {
 	s := place{server: acctest.AuthWS, ownWorkspace: true}.open(t, target)
 	other := target.Workspace(t)
 	name, newcomerName := s.roleName(t), acctest.RandomName("role")
-	cli := acctest.NewCLI(t, s.provider+s.roleBlock(name)+permissionBlock("this", "workspace", quote("*"), "USE"))
+	holder, _ := s.madeUser(t)
+	cli := acctest.NewCLI(t, s.provider+s.roleBlock(name)+permissionBlock("this", "workspace", quote("*"), "USE")+
+		assignmentBlock(holder, roleAddress+".id"))
 
 	var newcomer client.Role
 	const attempts = 20
@@ -694,14 +737,23 @@ func TestAccRoleResource_idGivenAgain(t *testing.T) {
 
 	theirs, err := s.admin.AddRolePermission(t.Context(), newcomer.ID, "workspace", "*", "MANAGE")
 	do(t, "give the role that took the id a permission for its workspace", err)
+	// The user of the configuration holds that role too, by somebody's
+	// doing: an assignment of that role to that user, and not the one of
+	// the state.
+	held, err := s.admin.AssignRole(t.Context(), holder, newcomer.ID)
+	do(t, "give the role that took the id to the user", err)
 	// untouched fails the test unless the role that took the id is as it
-	// was created, with its one permission.
+	// was created, with its one permission and its one holder.
 	untouched := func(when string) {
 		t.Helper()
 		left, err := s.admin.GetRole(t.Context(), newcomer.ID)
 		if err != nil || left.Name != newcomerName || left.Workspace != other || !slices.Equal(left.Permissions, []client.RolePermission{theirs}) {
 			t.Errorf("%s the role that took the id is %+v, %v; want it as it was created, with the permission %+v",
 				when, left, err, theirs)
+		}
+		holders, err := s.admin.ListRoleAssignments(t.Context(), newcomer.ID)
+		if err != nil || !slices.Equal(holders, []client.RoleAssignment{held}) {
+			t.Errorf("%s the role that took the id is held by %+v, %v; want the one assignment %+v", when, holders, err, held)
 		}
 	}
 
@@ -713,7 +765,18 @@ func TestAccRoleResource_idGivenAgain(t *testing.T) {
 		fmt.Sprintf("The server has a role with the id %d in the workspace %q, named %q, and the Terraform state has a "+
 			"permission for the workspace of the role with that id in the workspace %q.",
 			newcomer.ID, other, newcomerName, s.workspace),
-		"Plan: 2 to add, 0 to change, 0 to destroy.")
+		"The role of the assignment is another one than the one in the state",
+		fmt.Sprintf("The server has a role with the id %d in the workspace %q, named %q, and the Terraform state has "+
+			"the user %q as a holder of the role with that id in the workspace %q.",
+			newcomer.ID, other, newcomerName, holder, s.workspace),
+		"Plan: 3 to add, 0 to change, 0 to destroy.")
+	// A destroy that is not preceded by a read has the assignment of the
+	// state to take away, under an id that is the newcomer's by now.
+	prints(t, cli.Run(t, "destroy", "-no-color", "-auto-approve", "-refresh=false", "-target="+roleAssignmentAddress),
+		"The role assignment was gone already",
+		fmt.Sprintf("The server has a role with the id %d in the workspace %q, named %q", newcomer.ID, other, newcomerName),
+		"Nothing was removed.")
+	untouched("after the destroy of the assignment without a refresh")
 	cli.Run(t, "apply", "-no-color", "-auto-approve")
 
 	created := s.theRole(t, name)
@@ -722,6 +785,9 @@ func TestAccRoleResource_idGivenAgain(t *testing.T) {
 	}
 	if len(created.Permissions) != 1 || created.Permissions[0].ResourceType != "workspace" || created.Permissions[0].Permission != "USE" {
 		t.Errorf("the role of the configuration has the permissions %+v, want the one of the configuration", created.Permissions)
+	}
+	if holders, err := s.admin.ListRoleAssignments(t.Context(), created.ID); err != nil || len(holders) != 1 || holders[0].UserID != held.UserID {
+		t.Errorf("the role of the configuration is held by %+v, %v; want the user of the configuration alone", holders, err)
 	}
 	untouched("after the apply")
 	cli.Run(t, "destroy", "-no-color", "-auto-approve")
@@ -1053,7 +1119,7 @@ func TestAccRolePermission_works(t *testing.T) {
 						if err := refused("the model, before the user holds the role", before); err != nil {
 							return err
 						}
-						if err := s.admin.AssignRole(ctx, username, s.theRole(t, name).ID); err != nil {
+						if _, err := s.admin.AssignRole(ctx, username, s.theRole(t, name).ID); err != nil {
 							return fmt.Errorf("give the user the role: %w", err)
 						}
 						_, read := holder.GetRegisteredModel(ctx, named)
@@ -1179,7 +1245,8 @@ func TestAccRolePermission_modelOrder(t *testing.T) {
 	cli.Write(t, configuration(third, byReference, before))
 	if guarded {
 		prints(t, cli.Fails(t, apply...), "Cannot rename the registered model", "role grants reference these names",
-			"Where the permission is an mlflow_role_permission of this configuration", "no create_before_destroy")
+			"Where the permission is an mlflow_role_permission or an mlflow_user_permission of this configuration",
+			"no create_before_destroy")
 		if !exists(second) || exists(third) {
 			t.Fatalf("after the refused rename the server has the model under its old name: %t, under the new one: %t",
 				exists(second), exists(third))
@@ -1227,7 +1294,7 @@ func TestAccRolePermission_modelOrder(t *testing.T) {
 	cli.Write(t, role+permissionBlock("this", "registered_model", quote(last), "READ"))
 	if !target.Declared.Version.Less(deleteRefused) {
 		prints(t, cli.Fails(t, apply...), "Cannot delete the registered model", "role grants reference it by exact name",
-			"Where the permission is an mlflow_role_permission of this configuration")
+			"Where the permission is an mlflow_role_permission or an mlflow_user_permission of this configuration")
 		if !exists(last) {
 			t.Fatal("the server refused to delete the registered model, and the model is gone")
 		}

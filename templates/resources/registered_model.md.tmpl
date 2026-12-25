@@ -132,7 +132,7 @@ the resource is taken out of the state.
 [Compatibility](../guides/compatibility.md#without-administrator-rights) has the
 details and the way on.
 
-## What a role can stand in the way of
+## What a permission can stand in the way of
 
 From MLflow 3.18.0 on the basic-auth app refuses to rename a registered model
 while a role holds a permission on exactly the name of the model, and MLflow
@@ -142,12 +142,20 @@ the refusal on, with the name of the role as the server gives it. MLflow 3.14.0
 and 3.15.2 rename and delete such a model and leave the permission behind,
 where it applies to the next model of that name.
 
-Where that permission is an
+A permission that a single user holds directly is another matter: the server
+moves it along with a rename, and removes it with the model. What it refuses,
+from MLflow 3.18.0 on, is a rename **to** a name that a user holds such a
+permission for already. MLflow 3.14.0 and 3.15.2 rename the model then and
+answer with an error of their database.
+
+Where the permission is an
 [`mlflow_role_permission`](role_permission.md#a-registered-model-that-a-permission-names)
+or an
+[`mlflow_user_permission`](user_permission.md#a-registered-model-that-a-permission-names)
 of the same configuration, write its `resource_pattern` as a reference to the
 `name` of this resource. Terraform and OpenTofu then take the permission away
 before they rename or destroy the model, and give it to the new name
-afterwards. The page of the permission says what breaks that order. Any other
+afterwards. The pages of the two say what breaks that order. Any other
 permission has to be removed first.
 
 The same release refuses `*` as the name of a registered model, because a

@@ -47,11 +47,13 @@ const everyObject = "*"
 // The types whose patterns the provider holds to a form, and the words it
 // has a rule for.
 const (
-	resourceTypeWorkspace  = "workspace"
-	resourceTypeExperiment = "experiment"
-	resourceTypeScorer     = "scorer"
-	resourceTypeSkill      = "skill"
+	resourceTypeWorkspace       = "workspace"
+	resourceTypeExperiment      = "experiment"
+	resourceTypeScorer          = "scorer"
+	resourceTypeSkill           = "skill"
+	resourceTypeRegisteredModel = "registered_model"
 
+	permissionRead   = "READ"
 	permissionUse    = "USE"
 	permissionManage = "MANAGE"
 	// noPermissions is a word every tested release knows and none stores
@@ -88,7 +90,7 @@ var roleResourceTypes = []datedName{
 	{name: "mcp_server_version", since: capability.RolePermissionParts},
 	{name: "prompt"},
 	{name: "prompt_version", since: capability.RolePermissionParts},
-	{name: "registered_model"},
+	{name: resourceTypeRegisteredModel},
 	{name: "registered_model_version", since: capability.RolePermissionParts},
 	{name: "review_queue", since: capability.RolePermissionParts},
 	{name: "run", since: capability.RolePermissionParts},
@@ -103,7 +105,7 @@ var roleResourceTypes = []datedName{
 // permission lets its holders do, the weakest first, and then the one that
 // takes away what another permission gives.
 var rolePermissions = []datedName{
-	{name: "READ"}, {name: permissionUse}, {name: "EDIT"}, {name: permissionManage},
+	{name: permissionRead}, {name: permissionUse}, {name: "EDIT"}, {name: permissionManage},
 	{name: "DENY", since: capability.RolePermissionDeny},
 }
 
@@ -213,20 +215,13 @@ func (r *rolePermissionResource) Schema(_ context.Context, _ resource.SchemaRequ
 					"%s. `%s` is the workspace of the role itself. **A change replaces the permission.**",
 					codeList(releasedOn(everywhere, roleResourceTypes)), laterNames(roleResourceTypes),
 					resourceTypeWorkspace),
-				Validators:    []validator.String{lowerCaseName{example: "registered_model"}},
+				Validators:    []validator.String{lowerCaseName{example: resourceTypeRegisteredModel}},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			attrResourcePattern: schema.StringAttribute{
 				Required: true,
-				MarkdownDescription: fmt.Sprintf("Which objects of the type: `%s` for every one of them, in the "+
-					"workspace of the role, or the id or the name of one, 1 to %d characters, which is what a server "+
-					"on PostgreSQL stores. The server compares it exactly: a `%s` beside other characters stands for "+
-					"itself. For an `%s` it is the id as the server gives it out, a number without leading zeros; "+
-					"for a `%s` the id of its experiment, a `/` and its name, percent-encoded as in a URL where it "+
-					"has other characters than letters, digits, `-`, `.`, `_` and `~`; for a `%s` its name, or "+
-					"`@organization/name`; for a `%s` it is `%s` and nothing else. **A change replaces the "+
-					"permission.**", everyObject, maxResourcePatternLength, everyObject, resourceTypeExperiment,
-					resourceTypeScorer, resourceTypeSkill, resourceTypeWorkspace, everyObject),
+				MarkdownDescription: fmt.Sprintf("%s; for a `%s` it is `%s` and nothing else. **A change replaces the "+
+					"permission.**", patternForms("role"), resourceTypeWorkspace, everyObject),
 				Validators: []validator.String{
 					notBlank{}, stringvalidator.UTF8LengthAtMost(maxResourcePatternLength),
 				},
@@ -239,10 +234,24 @@ func (r *rolePermissionResource) Schema(_ context.Context, _ resource.SchemaRequ
 					"`%s` takes `%s` and `%s` and no other. It changes in place.",
 					codeList(releasedOn(everywhere, rolePermissions)), laterNames(rolePermissions),
 					resourceTypeWorkspace, permissionUse, permissionManage),
-				Validators: []validator.String{choiceName{example: "READ"}},
+				Validators: []validator.String{choiceName{example: permissionRead}},
 			},
 		},
 	}
+}
+
+// patternForms says, for the description of a pattern, which objects it
+// selects and how it is written for the types that have a form of their
+// own. where is what the workspace of the permission is the workspace of.
+// The sentence is left open, for what a resource adds to it.
+func patternForms(where string) string {
+	return fmt.Sprintf("Which objects of the type: `%s` for every one of them, in the workspace of the %s, or the id "+
+		"or the name of one, 1 to %d characters, which is what a server on PostgreSQL stores. The server compares it "+
+		"exactly: a `%s` beside other characters stands for itself. For an `%s` it is the id as the server gives it "+
+		"out, a number without leading zeros; for a `%s` the id of its experiment, a `/` and its name, "+
+		"percent-encoded as in a URL where it has other characters than letters, digits, `-`, `.`, `_` and `~`; for a "+
+		"`%s` its name, or `@organization/name`", everyObject, where, maxResourcePatternLength, everyObject,
+		resourceTypeExperiment, resourceTypeScorer, resourceTypeSkill)
 }
 
 func (r *rolePermissionResource) Configure(
@@ -305,24 +314,31 @@ const invalidPattern = "Invalid pattern"
 // broken returns what is wrong with a permission that every tested release
 // refuses, or that it would store as something else or for nothing. A value
 // that is not known yet is left for later: the apply looks once more.
+func (m rolePermissionModel) broken() []rule {
+	var rules []rule
+	if isSet(m.Permission) && m.Permission.ValueString() == noPermissions {
+		rules = append(rules, rule{attrPermission, "No permission is not a permission of a role", fmt.Sprintf(
+			"%s is a word MLflow knows and stores for no role: a role that has no permission for an object gives "+
+				"none for it. Take the permission away instead, or on MLflow %s or newer use DENY, which takes away "+
+				"what another permission gives.", noPermissions, denySince())})
+	}
+	return append(rules, brokenTarget(m.ResourceType, m.ResourcePattern, m.Permission)...)
+}
+
+// brokenTarget returns what is wrong with what a permission is for,
+// whoever holds it: a role, or a single user, whose permissions the server
+// keeps in a role of its own and under the same rules.
 //
 // A pattern is held to what the newest tested release takes, for every
 // release. That release stores the id of an experiment as the number it
 // is, "077" as "77", which no plan could follow. The older ones store any
 // text, and compare it exactly: a pattern in another form is a permission
 // for nothing there.
-func (m rolePermissionModel) broken() []rule {
-	var rules []rule
-	resourceType, pattern, permission := m.ResourceType, m.ResourcePattern, m.Permission
-	if isSet(permission) && permission.ValueString() == noPermissions {
-		rules = append(rules, rule{attrPermission, "No permission is not a permission of a role", fmt.Sprintf(
-			"%s is a word MLflow knows and stores for no role: a role that has no permission for an object gives "+
-				"none for it. Take the permission away instead, or on MLflow %s or newer use DENY, which takes away "+
-				"what another permission gives.", noPermissions, denySince())})
-	}
+func brokenTarget(resourceType, pattern, permission types.String) []rule {
 	if !isSet(resourceType) {
-		return rules
+		return nil
 	}
+	var rules []rule
 	one := isSet(pattern) && pattern.ValueString() != everyObject
 	switch resourceType.ValueString() {
 	case resourceTypeWorkspace:
@@ -487,17 +503,25 @@ func (m rolePermissionModel) permissionOf(role client.Role) (client.RolePermissi
 }
 
 // anotherRole reports whether a role that the server has under the role_id
-// of the state is not the role the permission was created for. A database
-// may give the id of a role that was deleted to the next one, and SQLite
-// does. Nothing moves a role to another workspace, so a role in another
-// one than the state has is such a role, and what it holds for the type and
-// the pattern is a permission of somebody else: every workspace that the
-// server creates gets roles with a permission for the workspace itself. A
-// role that took the id in the same workspace cannot be told from the role
-// of the state, as for mlflow_role. A state without the workspace is one
-// that an import has not completed yet.
+// of the state is not the role the permission was created for: see
+// roleOfAnotherWorkspace. What such a role holds for the type and the
+// pattern is a permission of somebody else: every workspace that the server
+// creates gets roles with a permission for the workspace itself.
 func (m rolePermissionModel) anotherRole(role client.Role) bool {
-	return isSet(m.RoleWorkspace) && m.RoleWorkspace.ValueString() != role.Workspace
+	return roleOfAnotherWorkspace(m.RoleWorkspace, role)
+}
+
+// roleOfAnotherWorkspace reports whether a role that the server has under
+// an id is not the role that a state kept the workspace of. A database may
+// give the id of a role that was deleted to the next one, and SQLite does.
+// Nothing moves a role to another workspace, so a role in another one than
+// the state has is such a role, and what it has, its permissions and its
+// holders, belongs to somebody else. A role that took the id in the same
+// workspace cannot be told from the role of the state, as for mlflow_role.
+// A state without the workspace is one that an import has not completed
+// yet.
+func roleOfAnotherWorkspace(kept types.String, role client.Role) bool {
+	return isSet(kept) && kept.ValueString() != role.Workspace
 }
 
 // anotherRolePermissionSummary titles what is said of such a role.

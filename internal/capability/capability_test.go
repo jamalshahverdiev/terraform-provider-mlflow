@@ -299,11 +299,11 @@ func TestCheck(t *testing.T) {
 		{name: "roles as a non-admin", info: nonAdmin, feature: Roles},
 		{
 			name: "roles without the auth app", info: noAuth, feature: Roles,
-			want: "Roles and their permissions: the server must run the basic-auth app; this server reports no auth app",
+			want: "Roles, their permissions and assignments, and the permissions of single users: the server must run the basic-auth app; this server reports no auth app",
 		},
 		{
 			name: "DENY before the release that has it", info: at(Version{3, 16, 1}), feature: RolePermissionDeny,
-			want: "The permission DENY of a role: MLflow 3.17.0 or newer is needed; this server reports 3.16.1",
+			want: "The permission DENY: MLflow 3.17.0 or newer is needed; this server reports 3.16.1",
 		},
 		{name: "DENY on the first release that has it", info: at(Version{3, 17, 0}), feature: RolePermissionDeny},
 		{name: "DENY for a server that does not tell its release", info: at(Version{}), feature: RolePermissionDeny},

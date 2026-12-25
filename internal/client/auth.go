@@ -133,3 +133,67 @@ func (c *Client) DeleteUser(ctx context.Context, username string) error {
 		idempotent: true,
 	}, nil)
 }
+
+// userPermissionsPath is where the server takes the permissions that a
+// single user holds directly.
+const userPermissionsPath = api3 + "/users/permissions/"
+
+// userPermission names what a permission of a single user is for. The
+// server calls the pattern of such a permission "resource_id" in these
+// requests, and "resource_pattern" wherever it lists what it stored.
+type userPermission struct {
+	Username     string `json:"username"`
+	ResourceType string `json:"resource_type"`
+	ResourceID   string `json:"resource_id"`
+	Permission   string `json:"permission,omitempty"`
+}
+
+// GrantUserPermission gives a single user a permission for the objects of
+// a type that a pattern selects: "*" for all of them, or the id or the name
+// of one. The server keeps it as a permission of a role of its own, named
+// after the id of the user, in the workspace of the request, and makes that
+// role when the user has none there: ListUserRoles has it, with the id of
+// the permission. The call belongs to a workspace, unlike the other calls
+// about users, and a workspace that is not the one of the object gives the
+// user nothing.
+//
+// A user who holds a permission for the type and the pattern already is
+// refused with an error that IsAlreadyExists recognises, whatever the two
+// permissions say, and so is the creator of an object, who holds one for it
+// without anybody's doing. A user that does not exist is answered with an
+// error that IsNotFound recognises. A type or a permission that the release
+// does not have, the type of a workspace, and what the server does not let
+// a user who is not an administrator grant, is one that IsInvalidParameter
+// recognises. What a pattern names need not exist.
+//
+// The answer is empty. The request is never sent twice: after an error that
+// IsAmbiguousWrite recognises the user may hold the permission, so ask for
+// its roles before reporting.
+func (c *Client) GrantUserPermission(
+	ctx context.Context, username, resourceType, resourcePattern, permission string,
+) error {
+	return c.call(ctx, request{
+		method: http.MethodPost,
+		path:   userPermissionsPath + "grant",
+		body: userPermission{
+			Username: username, ResourceType: resourceType, ResourceID: resourcePattern, Permission: permission,
+		},
+	}, nil)
+}
+
+// RevokeUserPermission takes away the permission that a single user holds
+// directly for a type and a pattern, in the workspace of the request. A
+// user who holds none there is answered with an error that IsNotFound
+// recognises, and so is a user that does not exist. The role in which the
+// server kept the permission stays, also when it holds nothing any more.
+//
+// The server takes this as a POST. It is sent again after MLflow's 503, as
+// a delete is: taking away what is gone changes nothing.
+func (c *Client) RevokeUserPermission(ctx context.Context, username, resourceType, resourcePattern string) error {
+	return c.call(ctx, request{
+		method:     http.MethodPost,
+		path:       userPermissionsPath + "revoke",
+		body:       userPermission{Username: username, ResourceType: resourceType, ResourceID: resourcePattern},
+		idempotent: true,
+	}, nil)
+}

@@ -220,6 +220,39 @@ var proofs = map[string]map[Proof]string{
 		ProofDestroy:      rolesBasic,
 		ProofRecreate:     rolesBasic,
 	},
+	// The assignment of a role to a user and a permission that the user
+	// holds directly go through their lives in one test too, each step with
+	// its checks for both, and with an import step for each.
+	"mlflow_role_assignment": {
+		ProofCreate:     accessBasic,
+		ProofIdempotent: accessBasic,
+		ProofImport:     accessBasic,
+		// Nothing of an assignment changes in place: both of its arguments
+		// replace it. What is left of this proof is that the step which
+		// updates the permission beside it plans nothing for the assignment.
+		ProofUpdate: accessBasic,
+		// By another user. That another role replaces an assignment too is
+		// a step of TestAccUserAccess_workspaceLost, in one place.
+		ProofReplace: accessBasic,
+		// All that somebody can change of an assignment behind Terraform's
+		// back is whether it is there: the drift that is undone is that of a
+		// role that was taken from the user.
+		ProofDriftChanged: accessDrift,
+		ProofDriftDeleted: accessDrift,
+		ProofDestroy:      accessBasic,
+		ProofRecreate:     accessBasic,
+	},
+	"mlflow_user_permission": {
+		ProofCreate:       accessBasic,
+		ProofIdempotent:   accessBasic,
+		ProofImport:       accessBasic,
+		ProofUpdate:       accessBasic,
+		ProofReplace:      accessBasic,
+		ProofDriftChanged: accessDrift,
+		ProofDriftDeleted: accessDrift,
+		ProofDestroy:      accessBasic,
+		ProofRecreate:     accessBasic,
+	},
 }
 
 // The tests that hold more than one proof.
@@ -243,6 +276,8 @@ const (
 	userDrift       = "TestAccUserResource_drift"
 	rolesBasic      = "TestAccRoleResources_basic"
 	rolesDrift      = "TestAccRoleResources_drift"
+	accessBasic     = "TestAccUserAccess_basic"
+	accessDrift     = "TestAccUserAccess_drift"
 )
 
 // ProofsOf returns the tests that hold the proofs of a resource, by proof.

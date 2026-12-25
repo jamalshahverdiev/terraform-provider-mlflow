@@ -99,6 +99,7 @@ sends and not against what its source suggests.
 | `role-rename-too-long-postgres-3.14.0.json` | `PATCH /api/3.0/mlflow/roles/update` with a name of 256 characters, PostgreSQL | 400 | 3.14.0 |
 | `role-assignments-list.json` | `GET /api/3.0/mlflow/roles/users/list?role_id=3` for a role that two users hold | 200 | 3.18.1 |
 | `role-assignments-list-empty.json` | the same for a role that nobody holds | 200 | 3.18.1 |
+| `role-unassign-not-found.json` | `DELETE /api/3.0/mlflow/roles/unassign` for a user who does not hold the role; a role that does not exist is answered in the same words, and a user that does not exist as in `role-assign-user-not-found.json` | 404 | 3.18.1 |
 | `role-permission-add.json` | `POST /api/3.0/mlflow/roles/permissions/add` | 200 | 3.18.1 |
 | `role-permission-update.json` | `PATCH /api/3.0/mlflow/roles/permissions/update` | 200 | 3.18.1 |
 | `role-permission-already-exists.json` | `POST /api/3.0/mlflow/roles/permissions/add` for a type and a pattern the role has a permission for, with another permission | 400 | 3.18.1 |
@@ -124,6 +125,12 @@ sends and not against what its source suggests.
 | `user-delete-self.json` | `DELETE users/delete` for the user that sent it | 400 | 3.18.1 |
 | `user-roles-list.json` | `GET /api/3.0/mlflow/users/roles/list?username=probe-user` for a user with the role `user` of the workspace `probe-ws` who created an experiment and a registered model there | 200 | 3.18.1 |
 | `user-roles-list-empty.json` | the same for a user without a role and without a permission | 200 | 3.18.1 |
+| `user-roles-list-granted.json` | the same for a user with the role `user` of the workspace `probe-ws` who was granted a permission for a registered model and one for every experiment there, and one for an experiment in the workspace `default` | 200 | 3.18.1 |
+| `user-permission-already-exists.json` | `POST /api/3.0/mlflow/users/permissions/grant` for a type and a pattern the user holds a permission for in that workspace, with another permission; also the answer for the creator of an object | 400 | 3.18.1 |
+| `user-permission-not-found.json` | `POST /api/3.0/mlflow/users/permissions/revoke` for a type and a pattern the user holds no permission for in that workspace | 404 | 3.18.1 |
+| `user-permission-workspace-type.json` | `POST /api/3.0/mlflow/users/permissions/grant` with the type `workspace` | 400 | 3.18.1 |
+| `user-permission-unsupported-type.json` | `POST /api/3.0/mlflow/users/permissions/grant` with the type `prompt` and the name of one, from a user who is not an administrator and holds `MANAGE` on the workspace | 400 | 3.18.1 |
+| `user-permission-pattern-too-long-postgres.json` | `POST /api/3.0/mlflow/users/permissions/grant` with a pattern of 256 characters, PostgreSQL | 400 | 3.18.1 |
 | `registered-model-create.json` | `POST registered-models/create` with a description and two tags, one of them empty | 200 | 3.18.1 |
 | `registered-model-get.json` | `GET registered-models/get` of that model | 200 | 3.18.1 |
 | `registered-model-get-minimal.json` | `GET registered-models/get` of a model with nothing but its name; also the answer of `PATCH registered-models/update` that clears a description | 200 | 3.18.1 |
@@ -144,6 +151,7 @@ sends and not against what its source suggests.
 | `registered-model-rename-256-postgres.json` | `POST registered-models/rename` to a name of 256 characters, auth app, PostgreSQL; the model had its new name afterwards | 400 | 3.18.1 |
 | `registered-model-rename-257-postgres.json` | `POST registered-models/rename` to a name of 257 characters, PostgreSQL; the model kept its name | 400 | 3.18.1 |
 | `registered-model-description-too-long-postgres.json` | `PATCH registered-models/update` with a description of 5001 characters, PostgreSQL | 400 | 3.18.1 |
+| `registered-model-rename-user-granted.json` | `POST registered-models/rename` to a name that a user holds a permission for directly, auth app; 3.14.0 and 3.15.2 rename the model and then answer `BAD_REQUEST` with the words of the database | 400 | 3.18.1 |
 | `registered-model-rename-granted.json` | `POST registered-models/rename` while a role holds a permission on exactly the name of the model, auth app; 3.14.0 and 3.15.2 rename the model and leave the permission with the old name | 400 | 3.18.1 |
 | `registered-model-delete-granted.json` | `DELETE registered-models/delete` in the same situation; 3.14.0 and 3.15.2 delete the model and keep the permission | 400 | 3.18.1 |
 | `registered-model-alias-version-not-found.json` | `POST registered-models/alias` for a version the model does not have | 404 | 3.18.1 |
@@ -226,7 +234,9 @@ that quotes a pattern. And before 3.16.0 the basic-auth app does not check who
 reads, changes or deletes a single workspace: every user gets the answers of an
 administrator. From 3.16.0 on a user who is not one gets `forbidden.txt` for
 every `PATCH` and `DELETE`, and for the `GET` of a workspace without a role in
-it, whether the workspace exists or not. Creating one is `forbidden.txt` for such
+it, whether the workspace exists or not. On 3.16.0, 3.16.1 and 3.17.0 a holder
+of a role in the workspace gets it for that `GET` too, and from 3.18.0 on the
+workspace. Creating one is `forbidden.txt` for such
 a user on every release. A workspace that is not empty is refused with
 `invalid-state.json`, which names the first table that has a row: registered
 models, then experiments, evaluation datasets, webhooks, the tables of the AI
@@ -330,6 +340,35 @@ list of every role, without a workspace, is for an administrator alone. The
 workspace header selects nothing on these routes: with the header of a
 workspace the server does not have they answer `workspace-not-found.json`, and
 on a server without workspaces `feature-disabled.json`, as every route does.
+
+The calls that give a role to a user and take it away, and those that grant a
+permission to a single user and revoke it, were sent to 3.14.0, 3.15.2, 3.16.0,
+3.16.1, 3.17.0, 3.18.0 and 3.18.1 on SQLite, with and without workspaces, and
+the grant of a pattern that is too long to 3.18.1 on PostgreSQL. `DELETE
+roles/unassign`, `POST users/permissions/grant` and `POST
+users/permissions/revoke` answer `{}` and a line break; the tests replay
+`empty.json` for them. The forms of the answers are the same on all seven
+releases. What differs is who is answered with `forbidden.txt`, and from which
+release on a grant takes a type or a permission:
+
+- A grant with a type or a permission that the release does not have is answered
+  as `role-permission-invalid-type.json` and `role-permission-deny-3.14.0.json`
+  show for a role: the two calls share their lists, but for the type
+  `workspace`, which every release answers a grant with
+  `user-permission-workspace-type.json`. A grant for a type that takes `*` alone
+  is answered as `role-permission-invalid-pattern.json`.
+- From 3.18.0 on a grant stores the id of an experiment as the number it is, as
+  the call for a role does, and stores a text that is no number as it is, which
+  the call for a role refuses.
+- A user who is not an administrator and holds `MANAGE` on a workspace is
+  answered `forbidden.txt` for a grant on an object that does not exist, on a
+  server with workspaces on every release; for every object of a type before
+  3.17.0 with workspaces, and on 3.14.0 without them. For every prompt and every
+  scorer such a user gets `user-permission-unsupported-type.json` before 3.17.0,
+  and for one prompt by its name on every release.
+- Such a user gets `forbidden.txt` for the roles of a user who holds nothing in
+  its workspace, and for one that does not exist, where an administrator gets
+  `user-roles-list-empty.json` and `user-not-found.json`.
 
 The calls about webhooks were sent to 3.14.0, 3.15.2, 3.16.0 and 3.18.1, with
 the same answers but for one thing: before 3.16.0 a `PATCH` with an empty

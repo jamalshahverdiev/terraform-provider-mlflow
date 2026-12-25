@@ -12,7 +12,8 @@ description: |-
 A server has roles when it was started with `--app-name basic-auth`. On any
 other server the plan fails with one sentence that says so. What a role lets
 its holders do is in its permissions, each an
-[`mlflow_role_permission`](role_permission.md).
+[`mlflow_role_permission`](role_permission.md), and a user holds it through an
+[`mlflow_role_assignment`](role_assignment.md).
 
 ## Example Usage
 
@@ -55,16 +56,20 @@ The role is deleted, and with it, by the server:
 - its assignments: every user who holds the role loses it.
 
 The server refuses nothing here and says nothing. In a configuration that
-manages the permissions of the role, Terraform destroys them first, each as a
-resource of its own. For what is left, the plan of a destroy says in a warning
-which permissions the role has at that moment and how many users hold it, and
-the destroy says in another what went with the role. The plan cannot know what
-else the configuration destroys, so it names every permission the role has.
+manages the permissions and the assignments of the role, as
+[`mlflow_role_permission`](role_permission.md) and
+[`mlflow_role_assignment`](role_assignment.md) resources that take their
+`role_id` from this one, Terraform destroys them first, each as a resource of
+its own. For what is left, the plan of a destroy says in a warning which
+permissions the role has at that moment and how many users hold it, and the
+destroy says in another what went with the role. The plan cannot know what
+else the configuration destroys, so it names every permission the role has and
+counts every user who holds it.
 
 A replacement by another `workspace` is a destroy too. The plan says the same,
 and the role that is created in the other workspace has none of it, and another
-`id`: every `mlflow_role_permission` that takes its `role_id` from this resource
-is replaced with it.
+`id`: every `mlflow_role_permission` and every `mlflow_role_assignment` that
+takes its `role_id` from this resource is replaced with it.
 
 Permissions and assignments hold no data and can be given again, so there is no
 switch that a destroy waits for.
@@ -122,13 +127,6 @@ somebody deleted does not show as gone: every plan fails until the resource is
 taken out of the state.
 [Compatibility](../guides/compatibility.md#without-administrator-rights) has the
 details and the way on.
-
-## What is not managed
-
-- **Who holds a role.** This resource neither reads nor changes the users of a
-  role, and a destroy says how many lost it.
-  [Compatibility](../guides/compatibility.md#without-administrator-rights) has
-  the call that gives a role to a user.
 
 {{ .SchemaMarkdown | trimspace }}
 

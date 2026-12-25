@@ -5,6 +5,62 @@ its line to "Unreleased"; a release turns that section into its notes.
 
 ## Unreleased
 
+- Resource `mlflow_role_assignment`: the assignment of a role of MLflow's
+  basic-auth app to a user, by the name of the user and the id of the role. Both
+  replace it, and nothing of it changes in place. It is in the workspace of its
+  role and has no `workspace` to set. A user who holds the role already is an
+  error with the import command, and a role `__user_<id>__`, in which the server
+  keeps the permissions of a single user, is given to nobody. The server deletes
+  an assignment with its user, with its role and with the workspace of its role,
+  and such an assignment leaves the state. `user_id` and `role_workspace` are
+  how the provider tells the user and the role from ones that were created
+  after them under the same name or the same id: a user that somebody deleted
+  and created again is another account, and its assignment is neither read as
+  the one of the state nor taken away by a destroy. The import ID is the id of
+  the role and the name of the user, such as `5/alice`. An administrator can
+  manage every assignment, and a user who holds `MANAGE` on a workspace those
+  of the roles of that workspace; the import needs an administrator. To a user
+  who no longer manages the workspace of the role, the server answers as if
+  the role had been taken from the user: the plan fails with an error that
+  says so, and the assignment stays in the state.
+- Resource `mlflow_user_permission`: one permission that a single user holds
+  directly, with its workspace, the type of the objects it is for, the pattern
+  that says which of them, and what it lets. The permission changes in place,
+  without a moment in which the user holds nothing, and everything else
+  replaces it. The types, the permissions and the forms of a pattern are those
+  of `mlflow_role_permission`, without the type `workspace`, which the server
+  keeps for roles: the plan refuses what the release of the server does not
+  have. A user who holds a permission for the type and the pattern already is
+  an error with the import command, which is how the `MANAGE` that the server
+  gives the creator of an object comes under Terraform. The import ID is the
+  name of the user, the type and the pattern, such as `alice/experiment/12`,
+  with the workspace in front on a server that has workspaces: an ID of more
+  than three parts always starts with a workspace, so every ID has one reading.
+  An administrator can manage every permission, and a user who holds `MANAGE`
+  on a workspace those for the objects of that workspace that exist. A user who
+  manages a single object can grant through the API and cannot read what it
+  granted: the create takes the permission back and says that the resource is
+  not for such a user. `user_id` is the id of the user, which the server has
+  in the name of the role it keeps the permission in: a user that somebody
+  deleted and created again is another account, and a permission that it was
+  granted is neither read as the one of the state, changed nor revoked. To a
+  user who no longer manages the workspace, the server leaves out what the
+  user holds there: the permission is read off the roles of the workspace
+  where the server shows those, and the plan fails with an error where it does
+  not; it is never taken for a permission that is gone.
+- The plan and the destroy of an `mlflow_user` warn only of what a delete takes
+  away: a role of the server's own that holds nothing, which is what a revoked
+  permission leaves, is no reason for a warning any more. The warning of the
+  plan says that Terraform destroys what the same configuration manages of the
+  roles and permissions of the user first.
+- The error for the rename of a registered model also covers the second thing
+  the server refuses from MLflow 3.18.0 on: a rename to a name that a user
+  holds a permission for directly.
+- The error for a workspace that the server refuses to show says who reads one
+  on which release: MLflow 3.16.0 up to 3.18.0 refuses the read to everybody
+  but an administrator, a holder of a role in the workspace included, and from
+  3.18.0 on a role in the workspace is enough. The pages said that a role was
+  enough from 3.16.0 on.
 - Resource `mlflow_role`: a role of MLflow's basic-auth app, with its name, its
   workspace and its description. A new name is an update in place, and the role
   keeps its id, its permissions and the users who hold it; another workspace
@@ -20,7 +76,7 @@ its line to "Unreleased"; a release turns that section into its notes.
   single user, cannot. The import ID is the id of the role, with the workspace
   in front on a server that has workspaces. An administrator can manage every
   role, and a user who holds `MANAGE` on a workspace the roles of that
-  workspace. Who holds a role is not managed. A role whose id the server gave to
+  workspace. A role whose id the server gave to
   a role of another workspace after it was deleted, as a server on SQLite does,
   leaves the state with a warning, and neither an update nor a destroy touches
   the other role.
@@ -56,7 +112,7 @@ its line to "Unreleased"; a release turns that section into its notes.
   the destroy says it once more. Another `username` that a user of the server
   already has is an error of the plan, before the user is deleted. A user is in
   no workspace, and its import ID is its name. Only an administrator can manage
-  users. The roles and the permissions of a user are not managed.
+  users.
 - The error for a resource that needs an administrator, on a server that does
   not say who the provider's user is, says that instead of naming a user
   without a name.

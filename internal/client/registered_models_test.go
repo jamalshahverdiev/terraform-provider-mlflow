@@ -547,6 +547,18 @@ func TestRegistryAnswersOfOneCall(t *testing.T) {
 				"prompt those grants apply to. An admin must update or remove these role grants before the rename.",
 		},
 		{
+			// The same release, for a permission that a single user holds
+			// for the new name. The older releases rename the model and then
+			// answer with the error of their database.
+			name: "a rename to a name that a user holds a permission for", route: "POST" + registeredModels + "rename",
+			answer: reply{status: 400, body: testdata(t, "registered-model-rename-user-granted.json")},
+			invoke: rename, is: IsInvalidParameter,
+			wantError: "POST /api/2.0/mlflow/registered-models/rename: HTTP 400 INVALID_PARAMETER_VALUE: Cannot rename " +
+				"'probe-model' to 'probe-renamed' because users already have permissions on 'probe-renamed' (user " +
+				"'probe-user' has EDIT on registered_model 'probe-renamed'). They would start applying to the renamed " +
+				"model or prompt. An admin must remove these permissions before the rename.",
+		},
+		{
 			name: "a delete while a role holds a permission on the name", route: "DELETE" + registeredModels + "delete",
 			answer: reply{status: 400, body: testdata(t, "registered-model-delete-granted.json")},
 			invoke: func(ctx context.Context, c *Client) error { return c.DeleteRegisteredModel(ctx, "probe-held") },

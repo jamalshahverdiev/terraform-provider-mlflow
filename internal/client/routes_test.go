@@ -128,7 +128,8 @@ func everyCall(t *testing.T) []apiCall {
 	return slices.Concat(
 		experimentCalls(t), runCalls(t), registryCalls(t), webhookCalls(t),
 		gatewayCalls(t), endpointCalls(t), budgetPolicyCalls(t),
-		workspaceCalls(t), datasetCalls(t), keptCalls(t), roleCalls(t), userCalls(t), callsWithTestsOfTheirOwn(),
+		workspaceCalls(t), datasetCalls(t), keptCalls(t), roleCalls(t), userCalls(t), userPermissionCalls(t),
+		callsWithTestsOfTheirOwn(),
 	)
 }
 

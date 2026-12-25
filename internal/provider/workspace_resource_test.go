@@ -893,7 +893,9 @@ func TestAccWorkspaceResource_goneBehindTerraformsBack(t *testing.T) {
 // delete a workspace is all that keeps the workspace. Without a role the
 // read is refused by a server that checks who reads a workspace, in the
 // words it also has for a workspace that does not exist; an older server
-// lets everybody read.
+// lets everybody read. The releases between the one that began to check and
+// the one that lets a holder of a role read refuse the member as well, and
+// the test expects that of a lane of such a release.
 func TestAccWorkspaceResource_notAnAdministrator(t *testing.T) {
 	target := acctest.Use(t, acctest.AuthWS)
 	t.Parallel()
@@ -914,13 +916,41 @@ func TestAccWorkspaceResource_notAnAdministrator(t *testing.T) {
 		ConfigPlanChecks:  preApply([]plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}),
 		ConfigStateChecks: []statecheck.StateCheck{s.workspaceIs(workspaceAddress, want)},
 	}
+	refusal := acctest.ErrorPattern(fmt.Sprintf("Permission denied. The server refuses this to the provider's user. "+
+		"MLflow's basic-auth app lets only an administrator create, change or delete a workspace. From MLflow %s on it "+
+		"lets another user read a workspace that the user has a role in, and from MLflow %s up to that release it "+
+		"refuses the read to every other user. It answers in the same words for a workspace that does not exist.",
+		capability.WorkspaceReadWithARole(), capability.WorkspaceAccessChecked()))
 	if checked {
-		strangerReads = resource.TestStep{
-			Config: as(stranger, strangerPassword),
-			ExpectError: acctest.ErrorPattern("Permission denied. The server refuses this to the provider's user. MLflow's " +
-				"basic-auth app lets only an administrator create, change or delete a workspace, and lets another user read a " +
-				"workspace only with a role in it. It answers in the same words for a workspace that does not exist."),
+		strangerReads = resource.TestStep{Config: as(stranger, strangerPassword), ExpectError: refusal}
+	}
+	// A member reads the workspace on a release that checks nobody, and on
+	// one that lets a holder of a role read. On the releases in between the
+	// read is refused to a member too, and what the member does below that
+	// starts with a read stops at it.
+	memberReads := !checked || !target.Declared.Version.Less(capability.WorkspaceReadWithARole())
+	memberRead := resource.TestStep{
+		Config:            as(member, memberPassword),
+		ConfigPlanChecks:  preApply([]plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}),
+		ConfigStateChecks: []statecheck.StateCheck{s.workspaceIs(workspaceAddress, want)},
+	}
+	memberRefused := adminNeeded
+	if !memberReads {
+		memberRead = resource.TestStep{Config: as(member, memberPassword), ExpectError: refusal}
+		memberRefused = refusal
+	}
+	// With the role of a member.
+	memberRead.PreConfig = func() {
+		roles, err := s.admin.ListRoles(t.Context(), name)
+		do(t, "list the roles of the workspace", err)
+		for _, role := range roles {
+			if role.Name == client.MemberRole {
+				_, err := s.admin.AssignRole(t.Context(), member, role.ID)
+				do(t, "make the user a member", err)
+				return
+			}
 		}
+		t.Fatalf("the workspace %q has no role %q: %+v", name, client.MemberRole, roles)
 	}
 
 	resource.Test(t, resource.TestCase{
@@ -943,24 +973,10 @@ func TestAccWorkspaceResource_notAnAdministrator(t *testing.T) {
 				Config:            s.oneWorkspace(name, `description = "Kept."`),
 				ConfigStateChecks: []statecheck.StateCheck{s.workspaceIs(workspaceAddress, want)},
 			},
+			memberRead,
 			{
-				// With the role of a member: read, and nothing to do.
-				PreConfig: func() {
-					roles, err := s.admin.ListRoles(t.Context(), name)
-					do(t, "list the roles of the workspace", err)
-					for _, role := range roles {
-						if role.Name == client.MemberRole {
-							do(t, "make the user a member", s.admin.AssignRole(t.Context(), member, role.ID))
-							return
-						}
-					}
-					t.Fatalf("the workspace %q has no role %q: %+v", name, client.MemberRole, roles)
-				},
-				Config:            as(member, memberPassword),
-				ConfigPlanChecks:  preApply([]plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}),
-				ConfigStateChecks: []statecheck.StateCheck{s.workspaceIs(workspaceAddress, want)},
-			},
-			{
+				// These two plans are made without a refresh, so they say what
+				// the plan says also where the read of a member is refused.
 				Config:      as(member, memberPassword, `delete_mode = "CASCADE"`),
 				PlanOnly:    true,
 				ExpectError: adminNeeded,
@@ -975,7 +991,7 @@ func TestAccWorkspaceResource_notAnAdministrator(t *testing.T) {
 				// reads it from the server.
 				Config:      as(member, memberPassword),
 				Destroy:     true,
-				ExpectError: adminNeeded,
+				ExpectError: memberRefused,
 			},
 			strangerReads,
 			{

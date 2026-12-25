@@ -389,11 +389,18 @@ func plain(t *testing.T, value tftypes.Value) any {
 
 // notInAWorkspace are the resources that name no workspace: a workspace
 // itself and a user of the basic-auth app, which live in none, and a
-// permission of a role, which is in the workspace of its role and has the
-// id of that role where another resource has its workspace. Their import ID
-// has no workspace in front, and what holds every other resource to the
-// conventions of the workspaces holds these to having none.
-var notInAWorkspace = []string{"mlflow_workspace", "mlflow_user", "mlflow_role_permission"}
+// permission and an assignment of a role, which are in the workspace of
+// their role and have the id of that role where another resource has its
+// workspace. Their import ID has no workspace in front, and what holds
+// every other resource to the conventions of the workspaces holds these to
+// having none.
+var notInAWorkspace = []string{
+	"mlflow_workspace", "mlflow_user", "mlflow_role_permission", "mlflow_role_assignment",
+}
+
+// needTheAuthApp are the resources whose import with a workspace in front
+// asks the server what it is, and exist only where the basic-auth app runs.
+var needTheAuthApp = []string{roleType, "mlflow_user_permission"}
 
 // importedWhole are those of notInAWorkspace whose import ID is a name that
 // may hold any character, a slash included, and the attribute the name goes
@@ -469,9 +476,7 @@ func TestImportExamplesAreIDsTheResourcesTake(t *testing.T) {
 					t.Errorf("%s imports a %s", path, found[1])
 				}
 				withWorkspaces := i == 1
-				// A role exists only where the basic-auth app runs, and its
-				// import with a workspace in front asks the server.
-				server := &scripted{t: t, workspaces: withWorkspaces, auth: typeName == roleType}
+				server := &scripted{t: t, workspaces: withWorkspaces, auth: slices.Contains(needTheAuthApp, typeName)}
 				state, diagnostics := server.configured(nil).importing(typeName, found[2])
 				wantDiagnostics(t, diagnostics)
 				switch {

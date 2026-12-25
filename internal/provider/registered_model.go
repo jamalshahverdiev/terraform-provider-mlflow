@@ -33,23 +33,32 @@ const promptsShareNames = "MLflow keeps its prompts in the model registry, where
 	"This provider manages registered models and leaves prompts alone."
 
 // grantsBlock is what follows the server's refusal to rename or delete a
-// registered model as invalid. With the names the provider sends there is
-// one thing left for the basic-auth app to refuse: the newest tested
+// registered model as invalid. With the names the provider sends there are
+// two things left for the basic-auth app to refuse. The newest tested
 // release does not rename or delete a model while a role holds a
 // permission on exactly its name, because the permission would then apply
-// to whatever takes the name next. The server's message names the role.
+// to whatever takes the name next. And it does not rename a model to a name
+// that a user holds a permission for directly, because that one would start
+// to apply to the model. The server's message names the role or the user.
 //
 // The model cannot tell whether that permission is a resource of the same
 // configuration, so the text says when such a one is out of the way in
 // time: both CLIs destroy a permission that is replaced before they update
 // the model its pattern refers to, and create it again afterwards. With
 // create_before_destroy on the permission, or without the reference, the
-// permission is still there when the rename arrives.
+// permission for the old name is still there when the rename arrives,
+// because the new permission waits for the new name. For a permission of a
+// role that is what the server refuses. One of a single user stands
+// against no rename of its own model: the server moves it to the new name,
+// and the create that follows is told that the user holds one. The second
+// refusal is for a name that a user was granted before the model had it,
+// which no order of a configuration leads to.
 const grantsBlock = "MLflow's basic-auth app refuses to rename or delete a registered model while a role holds a " +
-	"permission on exactly its name: the permission would otherwise come to apply to another model. The message " +
-	"above names the role. That permission has to be removed, or changed to one that does not name this model, " +
-	"before the model can be renamed or destroyed. The registered model was not changed.\n\nWhere the permission " +
-	"is an mlflow_role_permission of this configuration, Terraform takes it away before it renames or destroys the " +
+	"permission on exactly its name, and to rename one to a name that a user holds a permission for directly: the " +
+	"permission would otherwise come to apply to another model. The message above names the role or the user. That " +
+	"permission has to be removed, or changed to one that does not name this model, before the model can be renamed " +
+	"or destroyed. The registered model was not changed.\n\nWhere the permission is an mlflow_role_permission or an " +
+	"mlflow_user_permission of this configuration, Terraform takes it away before it renames or destroys the " +
 	"model, and gives it to the new name afterwards, when its resource_pattern is a reference to the name of this " +
 	"resource and not the name written out, and when the permission has no create_before_destroy in its " +
 	"lifecycle block."

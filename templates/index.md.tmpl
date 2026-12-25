@@ -32,11 +32,12 @@ Databricks is covered by the Databricks provider, not by this one.
 | Users of the basic-auth app | [`mlflow_user`](resources/user.md) | |
 | Roles of the basic-auth app | [`mlflow_role`](resources/role.md) | |
 | Permissions of a role | [`mlflow_role_permission`](resources/role_permission.md) | |
+| Who holds a role | [`mlflow_role_assignment`](resources/role_assignment.md) | |
+| Permissions of a single user | [`mlflow_user_permission`](resources/user_permission.md) | |
 | The server itself | | [`mlflow_server`](data-sources/server.md) |
 
 Runs, traces and the versions of a model come from training code and are not
-managed here. Neither is who holds a role, nor the permissions that a single
-user holds.
+managed here.
 
 Guides:
 

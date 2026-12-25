@@ -22,7 +22,7 @@ func Guide() string {
 		}
 		fmt.Fprintf(&page, "| %s | %s | %s |\n", row.Label, sinceText(row.Since), needsText(row))
 	}
-	fmt.Fprintf(&page, guideRest, GatewaySwitch, Newest(), WorkspaceAccessChecked())
+	fmt.Fprintf(&page, guideRest, GatewaySwitch, Newest(), WorkspaceAccessChecked(), WorkspaceReadWithARole())
 	return page.String()
 }
 
@@ -62,7 +62,8 @@ What a newer release may have more of is left to such a server: the
 the fallback strategy of an [endpoint](../resources/gateway_endpoint.md), the
 budget unit, the duration unit, the target scope and the budget action of a
 [budget policy](../resources/gateway_budget_policy.md), and the resource type
-and the permission of a [role permission](../resources/role_permission.md).
+and the permission of a [role permission](../resources/role_permission.md) and
+of a [user permission](../resources/user_permission.md).
 
 A server does not always tell its version: the basic-auth app of some releases
 refuses the question to a user who is not an administrator. The provider then
@@ -100,16 +101,18 @@ cannot remove the ` + "`auth_config`" + ` of a gateway secret, the
 [` + "`mlflow_gateway_secret`" + `](../resources/gateway_secret.md) resource.
 
 The row about ` + "`DENY`" + ` is for one value of the ` + "`permission`" + ` of a
-[` + "`mlflow_role_permission`" + `](../resources/role_permission.md): an older
+[` + "`mlflow_role_permission`" + `](../resources/role_permission.md) and of a
+[` + "`mlflow_user_permission`" + `](../resources/user_permission.md): an older
 server does not know the word, and the plan says so.
 
 The rows about workspaces are for the
 [` + "`mlflow_workspace`" + `](../resources/workspace.md) resource. Every other resource
 takes a ` + "`workspace`" + ` on a server that runs with workspaces, and needs nothing
-more for it: the [guide to workspaces](workspaces.md) has the rules. Two
+more for it: the [guide to workspaces](workspaces.md) has the rules. Three
 resources take none. A [` + "`mlflow_user`" + `](../resources/user.md) is in no
 workspace, and a [` + "`mlflow_role_permission`" + `](../resources/role_permission.md)
-is in the workspace of its role.
+and a [` + "`mlflow_role_assignment`" + `](../resources/role_assignment.md) are in
+the workspace of their role.
 
 The AI Gateway is switched on unless the server was started with
 ` + "`%[1]s=false`" + `. A release that does not have that
@@ -135,24 +138,33 @@ another user read a budget policy and neither create, change nor delete one.
 
 A workspace itself is created, changed and deleted by an administrator alone.
 The provider holds every release to that. From MLflow %[3]s on the server does
-too, and lets another user read a workspace only with a role in it; before, it
-checks neither, and lets every user read, change and delete every workspace.
+too; before, it lets every user read, change and delete every workspace. Who
+reads one has changed twice: from MLflow %[3]s on the server refuses the read
+of a workspace to every user but an administrator, and from MLflow %[4]s on it
+lets a user read a workspace that it has a role in.
 
 A user is managed by an administrator alone as well. The server lets every
 other user read itself and no other user, and lets whoever may manage a
 workspace create a user that it can then neither read nor delete, so the
 provider asks for an administrator before it sends anything.
 
-The roles of a workspace and their permissions are another matter. Besides an
-administrator, the server lets a user manage them who holds ` + "`MANAGE`" + ` on the
-workspace through a role, such as the role ` + "`admin`" + ` that the server makes for
-each workspace it creates: that user creates, changes and deletes the roles of
-its workspace and their permissions, and those of no other workspace. Every
-other user with a role in a workspace reads the roles there. A server without
-workspaces keeps its roles in ` + "`default`" + `, with the same rule. So the provider
-asks for no administrator, and the server says what it refuses. Giving a role to
-a user, and a permission to a single user, is not managed by the provider: both
-go through the API of the server, as shown below for a role.
+The roles of a workspace are another matter. Besides an administrator, the
+server lets a user manage them who holds ` + "`MANAGE`" + ` on the workspace through a
+role, such as the role ` + "`admin`" + ` that the server makes for each workspace it
+creates: that user creates, changes and deletes the roles of its workspace and
+their permissions, gives them to users and takes them away, and does none of
+it in another workspace. Every other user with a role in a workspace reads the
+roles there. A server without workspaces keeps its roles in ` + "`default`" + `, with
+the same rule. So the provider asks for no administrator, and the server says
+what it refuses. One thing of an assignment needs an administrator: its
+import, as the page of
+[` + "`mlflow_role_assignment`" + `](../resources/role_assignment.md#import) says.
+
+A permission for a single user is granted by an administrator, and by a user
+who holds ` + "`MANAGE`" + ` on the workspace for the objects there that exist. The
+page of [` + "`mlflow_user_permission`" + `](../resources/user_permission.md#who-can-manage-permissions)
+has what each release lets such a user grant, and who cannot manage the
+resource at all.
 
 What the server refuses is an error that says ` + "`Permission denied`" + ` and names
 the object. Four things follow from the table:
@@ -175,13 +187,14 @@ the object. Four things follow from the table:
   there, and fails with the refusal of the read that follows, which names the
   object and its id.
 
-An administrator gives a user the role through the API of the server. The first call
-lists the roles of the workspace, the second assigns one by its ` + "`id`" + `:
+A user gets a role of a workspace through an
+[` + "`mlflow_role_assignment`" + `](../resources/role_assignment.md), which takes the
+` + "`id`" + ` of the role. For a role of the configuration that is the ` + "`id`" + ` of its
+[` + "`mlflow_role`" + `](../resources/role.md). The server lists the roles it made
+itself, with their ids:
 
 ` + "```shell" + `
 curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/roles/list?workspace=team-a"
-curl --user admin --json '{"username": "terraform", "role_id": 2}' \
-  "$MLFLOW_TRACKING_URI/api/3.0/mlflow/roles/assign"
 ` + "```" + `
 
 An alias belongs to its registered model: whoever may change the model may set

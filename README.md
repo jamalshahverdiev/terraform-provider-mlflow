@@ -64,6 +64,8 @@ resource "mlflow_registered_model" "fraud" {
 | Users of the basic-auth app | [`mlflow_user`](docs/resources/user.md) | |
 | Roles of the basic-auth app | [`mlflow_role`](docs/resources/role.md) | |
 | Permissions of a role | [`mlflow_role_permission`](docs/resources/role_permission.md) | |
+| Who holds a role | [`mlflow_role_assignment`](docs/resources/role_assignment.md) | |
+| Permissions of a single user | [`mlflow_user_permission`](docs/resources/user_permission.md) | |
 | The server itself | | [`mlflow_server`](docs/data-sources/server.md) |
 
 An experiment, a registered model or a workspace that holds data is not destroyed

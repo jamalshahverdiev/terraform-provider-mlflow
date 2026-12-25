@@ -195,7 +195,7 @@ func TestRolePlan(t *testing.T) {
 			name: "a server without the basic-auth app has no roles", noAuth: true, config: roleConfig(nil),
 			wantErrors: []string{
 				"The MLflow server does not support this",
-				"Roles and their permissions: the server must run the basic-auth app; this server reports no auth app",
+				"Roles, their permissions and assignments, and the permissions of single users: the server must run the basic-auth app; this server reports no auth app",
 			},
 		},
 		{
@@ -364,8 +364,8 @@ func TestRolePlan(t *testing.T) {
 
 // A role that is yet to be created may belong to a server that the same
 // apply starts. Its plan goes on without the server, with a warning, and
-// so does the plan of a permission; a role that is in the state needs its
-// server.
+// so do the plan of a permission and that of an assignment; a role and an
+// assignment that are in the state need their server.
 func TestRolePlanWhileTheServerIsDown(t *testing.T) {
 	clearEnvironment(t)
 	mlflow := newProtocol(t)
@@ -389,6 +389,18 @@ func TestRolePlanWhileTheServerIsDown(t *testing.T) {
 		"what the server refuses of this configuration is reported when the role permission is created")
 	if _, diagnostics = mlflow.plan(roleType, roleProbe(nil), roleConfig(attributes{"name": "probe-renamed"})); !hasError(diagnostics) {
 		t.Error("the plan of a role that is in the state succeeded without its server")
+	}
+	plan, diagnostics = mlflow.plan(roleAssignmentType, nil, assignmentConfig(nil))
+	if hasError(diagnostics) {
+		t.Fatalf("the plan of a new assignment failed: %s", texts(diagnostics))
+	}
+	wantDiagnostics(t, diagnostics, "The MLflow server does not answer yet", later,
+		"what the server refuses of this configuration is reported when the role assignment is created")
+	if want := assignmentProbe(attributes{"role_workspace": unknown{}, "user_id": unknown{}}); plan.state.String() != want.String() {
+		t.Errorf("the plan =\n  %s\nwant\n  %s", plan.state, want)
+	}
+	if _, diagnostics = mlflow.plan(roleAssignmentType, assignmentProbe(nil), assignmentConfig(nil)); !hasError(diagnostics) {
+		t.Error("the plan of an assignment that is in the state succeeded without its server")
 	}
 }
 

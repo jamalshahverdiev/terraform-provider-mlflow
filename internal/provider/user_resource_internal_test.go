@@ -218,6 +218,9 @@ func TestUserPlan(t *testing.T) {
 		byName = `AttributeName("username")`
 	)
 	planned := func(changes attributes) attributes { return userProbe(merged(attributes{"id": unknown{}}, changes)) }
+	// emptied is what the server keeps of a user whose last permission of
+	// its own was revoked: the role it kept them in, with nothing in it.
+	emptied := ok(`{"roles":[{"id":6,"name":"__user_2__","workspace":"default","permissions":[]}]}`)
 	tests := []struct {
 		name string
 		// nonAdmin makes the provider's user one who is no administrator.
@@ -303,6 +306,18 @@ func TestUserPlan(t *testing.T) {
 			wantRequests: []string{otherRead, userRoles},
 		},
 		{
+			// What the destroy of every mlflow_user_permission of a
+			// configuration leaves: nothing goes with such a role.
+			name:   "another name for a user whose one role is an empty one of the server's own: nothing to say",
+			state:  userProbe(nil),
+			config: userConfig(attributes{"username": "probe-other"}),
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userGone(t)).on(userRolesRoute, emptied)
+			},
+			want: userProbe(attributes{"username": "probe-other"}), wantReplaces: []string{byName},
+			wantRequests: []string{otherRead, userRoles},
+		},
+		{
 			// The roles and the permissions of the user go with it, and the
 			// new user has none of them: said while there is still a choice.
 			name: "another name for a user that holds something: the plan says what goes", state: userProbe(nil),
@@ -314,7 +329,7 @@ func TestUserPlan(t *testing.T) {
 			wantWarning: `The roles and permissions of the user will be deleted with it: Another username replaces the user ` +
 				`"probe-user", which deletes it first, and with it what it holds on the server: 1 role ("user"); 2 permissions of ` +
 				`its own (MANAGE on the experiment "42", MANAGE on the registered model "probe-model"). The user of the new ` +
-				`name gets none of it.` + "\n\nWhat the user created stays on the server.",
+				`name gets none of it.` + managedBeforeTheUser,
 			wantRequests: []string{otherRead, userRoles},
 		},
 		{
@@ -430,6 +445,14 @@ func TestUserPlan(t *testing.T) {
 			wantRequests: []string{userRoles},
 		},
 		{
+			name:  "destroyed, a user whose one role is an empty one of the server's own: nothing to say",
+			state: userProbe(nil),
+			script: func(_ *testing.T, server *scripted) {
+				server.on(userRolesRoute, emptied)
+			},
+			wantRequests: []string{userRoles},
+		},
+		{
 			// The server deletes them with the user, and the warning of the
 			// destroy comes when they are gone.
 			name: "destroyed, a user with a role and permissions of its own: the plan says what goes", state: userProbe(nil),
@@ -438,7 +461,7 @@ func TestUserPlan(t *testing.T) {
 			},
 			wantWarning: `The roles and permissions of the user will be deleted with it: This plan deletes the user "probe-user", ` +
 				`and with it what it holds on the server: 1 role ("user"); 2 permissions of its own (MANAGE on the experiment ` +
-				`"42", MANAGE on the registered model "probe-model").` + "\n\nWhat the user created stays on the server.",
+				`"42", MANAGE on the registered model "probe-model").` + managedBeforeTheUser,
 			wantAbsent:   []string{"Another username", "gets none of it"},
 			wantRequests: []string{userRoles},
 		},
@@ -1530,9 +1553,11 @@ func TestHeldByUser(t *testing.T) {
 			},
 		},
 		{
-			name:  "a role of the server's own that holds nothing",
-			roles: `[{"id":6,"name":"__user_2__","workspace":"default","permissions":[]}]`,
-			want:  []string{"nothing but empty roles of the server's own"},
+			// What the server keeps when the last permission of a user is
+			// revoked: nothing goes with it.
+			name:       "a role of the server's own that holds nothing",
+			roles:      `[{"id":6,"name":"__user_2__","workspace":"default","permissions":[]}]`,
+			wantAbsent: []string{"were deleted with it"},
 		},
 	}
 	for _, tc := range tests {
@@ -1548,6 +1573,13 @@ func TestHeldByUser(t *testing.T) {
 		})
 	}
 }
+
+// managedBeforeTheUser is how the warning of a plan that deletes a user goes
+// on after what the user holds: Terraform destroys what the configuration
+// manages of it first, and what the user created stays.
+const managedBeforeTheUser = "\n\nWhat of this the same configuration manages, Terraform destroys before the user, each " +
+	"as a resource of its own. Whatever is left then goes with the user, and the server does not say so.\n\nWhat the " +
+	"user created stays on the server."
 
 func TestShellWord(t *testing.T) {
 	t.Parallel()

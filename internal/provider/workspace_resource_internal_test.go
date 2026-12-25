@@ -771,7 +771,8 @@ func TestWorkspaceRead(t *testing.T) {
 			name: "refused: an error, and still in the state", nonAdmin: true, state: workspaceFull(nil), answer: forbidden,
 			wantState: workspaceFull(nil), wantRequests: []string{workspaceRead},
 			wantErrors: []string{
-				"Cannot read the workspace", "Permission denied", "lets another user read a workspace only with a role in it",
+				"Cannot read the workspace", "Permission denied", "From MLflow 3.18.0 on it lets another user read a workspace that " +
+					"the user has a role in, and from MLflow 3.16.0 up to that release it refuses the read to every other user.",
 				"It answers in the same words for a workspace that does not exist.", "`terraform state rm <address>`",
 			},
 		},
