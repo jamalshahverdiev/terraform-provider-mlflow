@@ -15,6 +15,10 @@ where its secret does, and an endpoint where its model definitions do.
 The workspace itself is the resource [`mlflow_workspace`](../resources/workspace.md).
 Its page has what is about that resource alone: what a destroy does with what the
 workspace holds, the workspace `default`, and what an administrator is needed for.
+A workspace that somebody else manages is looked up with the data source
+[`mlflow_workspace`](../data-sources/workspace.md), and
+[`mlflow_workspaces`](../data-sources/workspaces.md) lists the workspaces the
+server shows the provider's user.
 
 ## A workspace and what lives in it
 
@@ -193,16 +197,13 @@ error.
 
 ## Who may work in a workspace
 
-With MLflow's basic-auth app, a user who is not an administrator needs a role in the
-workspace.
-[Compatibility](compatibility.md#without-administrator-rights) says how to get one
-and what such a user can manage. The workspace itself is created, changed and
-deleted by an administrator alone.
+With MLflow's basic-auth app, a user who is not an administrator needs a role in
+the workspace, and the workspace itself is created, changed and deleted by an
+administrator alone. [Access management](access-management.md) brings a team
+into a workspace in one configuration, with its role, its users and what each
+may do, and says who can apply what.
+[Compatibility](compatibility.md#without-administrator-rights) has what a user
+without administrator rights can manage of the other resources.
 
-A user is in no workspace: an [`mlflow_user`](../resources/user.md) has no
-`workspace`, and one user can have roles in several of them. A role is in one:
-an [`mlflow_role`](../resources/role.md) takes a `workspace` as every other
-resource does, and its permissions, each an
-[`mlflow_role_permission`](../resources/role_permission.md), are for the objects
-of that workspace. A workspace that is deleted takes its roles along, and with
-them what its users could do there.
+A workspace that is deleted takes its roles along, and with them what its users
+could do there.

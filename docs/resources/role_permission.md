@@ -203,7 +203,9 @@ included. Nothing goes in front: a permission is in the workspace of its role.
 terraform import mlflow_role_permission.edit_forecast 5/registered_model/demand-forecast
 ```
 
-The server lists the roles of a workspace with their ids and their permissions:
+The data source [`mlflow_role`](../data-sources/role.md) has the `id` and the
+`permissions` of one role, by its name. The server lists the roles of a
+workspace with their ids and their permissions:
 
 ```shell
 curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/roles/list?workspace=team-a"

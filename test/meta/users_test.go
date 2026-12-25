@@ -28,8 +28,9 @@ var writesToAUser = []string{
 
 // namesAUserFreely are the calls that may name the administrator in a
 // function that writes to a user, because they change nothing: the reads of
-// the second client, and the two that log in.
-var namesAUserFreely = []string{"GetUser", "ListUserRoles", "ProviderConfigAs", "SetBasicAuth"}
+// the second client, the two that log in, and the helper that renders the
+// data source of a user, which looks a user up and manages nothing.
+var namesAUserFreely = []string{"GetUser", "ListUserRoles", "ProviderConfigAs", "SetBasicAuth", "userDataBlock"}
 
 // userResourceTypes are the types of the resources that write to a user or
 // to what a user holds, as a configuration written by hand names them, each
@@ -356,6 +357,20 @@ func TestAdministratorIsSeenInAFunctionThatWritesToAUser(t *testing.T) {
 			name: "a user of the test, and a read of the administrator",
 			body: "_ = s.oneUser(name)\n_, err := s.owner.GetUser(ctx, acctest.AdminUsername)\n_, _ = s.admin.ListUserRoles(ctx, acctest.AdminUsername)",
 			want: 0, wantWriting: true,
+		},
+		{
+			// A data source reads, and what it reads may be the administrator.
+			name: "a user of the test, and a lookup of the administrator",
+			body: "_, _ = s.admin.CreateUser(ctx, name, password)\n_ = userDataBlock(`administrator`, acctest.AdminUsername)",
+			want: 0, wantWriting: true,
+		},
+		{
+			// The data source of a user that is written out is no resource of
+			// one: the name in it is still seen, because a text does not say
+			// which of the two it is.
+			name: "a lookup that is written out, in a function that writes to a user",
+			body: "_, _ = s.admin.CreateUser(ctx, name, password)\n_ = `data \"mlflow_user\" \"x\" {\n  username = \"admin\"\n}`",
+			want: 1, wantWriting: true,
 		},
 		{
 			name: "a user of the test, and a login as the administrator",

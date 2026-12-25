@@ -41,7 +41,8 @@ internal/acctest/tally/       counts what a run of the acceptance tests did; hac
 examples/                     provider/provider.tf, data-sources/<name>/data-source.tf,
                               resources/<name>/resource.tf and import.sh
 templates/                    index.md.tmpl, guides/*.md.tmpl and resources/<name>.md.tmpl for the
-                              documentation generator
+                              documentation generator, and data-sources/<name>.md.tmpl for a data
+                              source whose page says more than its description and its example
 docs/                         generated; what the registries publish
 test/server/                  compose.yaml and the auth app's configuration for the test servers, and
                               receiver.py, which records the webhook deliveries of the servers and
@@ -97,7 +98,7 @@ here so that the failure is not a surprise.
 | add a data source or resource | `examples/data-sources/<name>/data-source.tf`, or `examples/resources/<name>/resource.tf` and `import.sh`, which has two commands: an id the resource takes, and the same id behind `team-a/`; then `make docs`. The code lives in `internal/provider/<name>_data_source.go` or `<name>_resource.go`, and every operation starts with `data.server(ctx, capability.<Feature>)`. A resource gets its `kind` in `object.go`, and what it shares with the others (`workspaceAttribute`, `planWorkspace`, `importWorkspace`, `tagsAttribute`, `writeTags`) it takes from there and does not copy | `TestEveryResourceHasExamplesAndImport`, `TestImportExamplesAreIDsTheResourcesTake`, `TestEverySchema`, `TestEveryOperationAsksWhatTheServerIs` |
 | add a resource whose objects are in no workspace, as `mlflow_workspace` and `mlflow_user` are, or one that names none because its object is in the workspace of another one that it names by an id, as `mlflow_role_permission` and `mlflow_role_assignment` are | `notInAWorkspace` in `internal/provider/provider_test.go`; its `import.sh` has one command, the id alone, and its `ImportState` refuses a workspace in front. It has no `workspace` attribute and its calls are `bare`. Where the id is a name that may hold any character, a slash included, as the name of a user, nothing can be refused: the resource goes into `importedWhole` there as well, with the attribute the id goes to, and its `ImportState` takes all of such a text as the name | `TestImportExamplesAreIDsTheResourcesTake` |
 | the shortest password or the longest name of a user (`minPasswordLength`, `maxUsernameLength` in `internal/provider/user_resource.go`) | the cases at the limits in the three unit tests, and the lengths in `TestAccUserResource_limits`; the descriptions and the errors read the constants; then `make docs` | `TestUserValidate`, `TestUserApplyRefusesWhatNoPlanKnew` and `TestUserImport`, which hold the provider to the constants. `TestAccUserResource_limits` holds the server on PostgreSQL to the same numbers, asked directly: it does not fail for a constant that lets more through |
-| a call of the client that writes to a user or to what a user holds (a role that is given or taken, a permission that is granted or revoked), or a helper of the acceptance tests that puts a user into a configuration | `writesToAUser` in `test/meta/users_test.go`: a function of the acceptance tests that calls one of them, or that has a block of `mlflow_user`, of `mlflow_role_assignment` or of `mlflow_user_permission` (`userResourceTypes`, for a resource that is new to them), names the administrator of the test servers nowhere but in a read or a login (`namesAUserFreely`, and a call that is handed `AdminPassword`). A new call that only reads or logs in goes into that list | `TestNoTestChangesTheAdministratorOfATestServer`, and `TestAdministratorIsSeenInAFunctionThatWritesToAUser`, which holds it to the detours it sees: a variable, a text that is put together, a block written by hand |
+| a call of the client that writes to a user or to what a user holds (a role that is given or taken, a permission that is granted or revoked), or a helper of the acceptance tests that puts a user into a configuration | `writesToAUser` in `test/meta/users_test.go`: a function of the acceptance tests that calls one of them, or that has a block of `mlflow_user`, of `mlflow_role_assignment` or of `mlflow_user_permission` (`userResourceTypes`, for a resource that is new to them), names the administrator of the test servers nowhere but in a read or a login (`namesAUserFreely`, and a call that is handed `AdminPassword`). A new call that only reads or logs in goes into that list, as `userDataBlock` is, which renders the data source of a user: a lookup of the administrator changes nothing | `TestNoTestChangesTheAdministratorOfATestServer`, and `TestAdministratorIsSeenInAFunctionThatWritesToAUser`, which holds it to the detours it sees: a variable, a text that is put together, a block written by hand |
 | a group of objects of the basic-auth app gets its first resource | the label of its row of the capability table, which names what has a resource and nothing else: `capability.Auth` for what an administrator alone manages, `capability.Roles` for what a user who may manage a workspace manages too; and the sentences of `internal/capability/guide.go`, of `templates/index.md.tmpl` and of the pages of `mlflow_user` and `mlflow_role` that say what is not managed; then `make docs` | `TestCompatibilityGuideMatchesTheTable` |
 | the types or the permissions of a role permission (`roleResourceTypes`, `rolePermissions` in `internal/provider/role_permission_resource.go`), or the row of the capability table that says from which release on a server has one | the lists in `TestAccRolePermission_choices` and in `TestReleasedOn`, the table of patterns in `templates/resources/role_permission.md.tmpl` for a type whose pattern has a form of its own, then `make docs`: the descriptions of `resource_type` and of `permission` are written from the two lists, for `mlflow_role_permission` and for `mlflow_user_permission`, which has the same types without `workspace` (`userResourceTypes`) | the acceptance test, which holds its lists to the docs and to what the server of the lane lists itself; `TestReleasedOn`; `TestUserResourceTypes` |
 | the longest name or description of a role, or the longest pattern of a permission (`maxRoleNameLength`, `maxRoleDescriptionLength`, `maxResourcePatternLength`) | the cases at the limits in `TestRoleValidate` and `TestRolePermissionValidate`, and the lengths in `TestAccRoleResources_limits`; the descriptions and the errors read the constants; then `make docs` | `TestRoleValidate` and `TestRolePermissionValidate`, which hold the provider to the constants. `TestAccRoleResources_limits` holds the server on PostgreSQL to the same numbers, asked directly with one character more: it does not fail for a constant that lets more through |
@@ -145,7 +146,8 @@ here so that the failure is not a surprise.
 | the version constraint in the README, or its note that nothing is published yet | nothing: `hack/release.sh prepare` writes the one and takes out the other. No other page or example has a constraint | `TestReadmeSaysWhatIsReleased`, `TestNoVersionConstraintIsWrittenByHand` |
 | a file name or a heading of a page | the links to it. In `docs/` a link goes to another page of `docs/`, relative and with `.md` | `TestLinksLeadSomewhere` |
 | add a page to `docs/` (a guide, a data source, a resource) | a link to it in `templates/index.md.tmpl` and in the README | `TestIndexLinksToEveryPage` |
-| a configuration in the README, on the index page or in the guides to importing, soft delete and secrets | the test that runs it, when a value changes that the test replaces | `TestAccDocs_*` in `internal/provider/docs_test.go` |
+| a configuration in the README, on the index page or in the guides to importing, soft delete, secrets, workspaces, the AI Gateway and access management | the test that runs it, when a value changes that the test replaces. The guide to access management also has the values of its variables, a block in `hcl` that the test writes into `terraform.tfvars`; its test plans a later change by replacing texts of the page (the description of the workspace, the entry of one member, the reference of the lookup), and plans the import blocks that the guide to importing has for the resources of access management: a block that is added there, or an id of one, is added to the test | `TestAccDocs_*` in `internal/provider/docs_test.go` |
+| what the data source of a user asks of a server (`capability.UserRead`), or who the server shows a user, the roles of a workspace or the list of the workspaces | the sentences about it in `internal/capability/guide.go`, in the descriptions of the four data sources of access management and in the table of `templates/guides/access-management.md.tmpl`, then `make docs` | `TestCompatibilityGuideMatchesTheTable`; the sentences of the errors are held by `TestRoleDataSourceRead`, `TestUserDataSourceRead` and `TestWorkspaceDataSourceRead`, and nothing holds the table of the guide |
 | what the issue forms ask | nothing, but both ask for the versions and for how the server is deployed | `TestIssueFormsAskWhatDecidesABug` |
 | add a data source or resource | its name in the README, and an entry in the changelog that starts with ``- Resource `<name>` `` or ``- Data source `<name>` `` | `TestReadmeAndChangelogNameEveryResource` |
 | add or remove a file of `internal/client/testdata` | its row in the README of that directory | `TestEveryRecordedAnswerIsListed` |
@@ -750,7 +752,12 @@ here so that the failure is not a surprise.
   3.18.0 stores a role for a workspace it does not have. The create asks
   for the workspace first (`PingWorkspace`), on every release, and fails
   with the sentence about where the name came from. The plan does not ask:
-  the workspace may be one that the same apply creates.
+  the workspace may be one that the same apply creates. A refusal of that
+  question is no answer about the workspace and does not stop the create:
+  MLflow 3.16.0 refuses it to everybody but an administrator for a workspace
+  it has, and a user who manages the workspace creates roles there. The
+  server holds the create itself to what the user may do in the workspace.
+  Every other failure of the question stops it, with nothing sent.
 - **Roles and their permissions belong to whoever may manage the
   workspace** (`capability.Roles`, `kind.ofManagers`). The basic-auth app
   lets an administrator manage every role, and a user who holds `MANAGE` on
@@ -997,6 +1004,72 @@ here so that the failure is not a surprise.
   a pattern is rewritten, because the pattern of a scorer has such
   sequences of its own. What the provider prints in an error reads back to
   the same permission (`TestUserPermissionImportIDReadsBack`).
+- **A data source says what the server shows the provider's user, and an
+  error says who is shown what.** A Read never invents: what is not shown is
+  an error, never an empty object, and where the server answers in one
+  sentence for "you may not see it" and for "it is not there", the error
+  says both, or asks the one question that tells them apart. That question
+  is `PingWorkspace`, which every user may send on all but one release: a
+  workspace the server does not have is answered as missing to everybody.
+- **A role is looked up through the list of its workspace, and that list is
+  all the data source reads** (`roleNamed`). The server shows the list, with
+  the permissions of each role, to exactly those it lets read a role: an
+  administrator and every user who holds a role in the workspace, one of the
+  server's own included. So there is no second read by the id, unlike for
+  the objects of the gateway, whose lists show more than their reads. The
+  list of a workspace the server does not have is empty for an
+  administrator and refused to everybody else, and before MLflow 3.18.0 a
+  role can be stored for such a workspace: after a name that was not found,
+  and after a refusal, the workspace is asked for (`rolesNotShown`), and a
+  missing one is an error about the workspace, with where its name came
+  from. That error is one of the attribute `workspace` only when the data
+  source names the workspace itself (`addWorkspaceError`): the CLI prints
+  the line of the attribute, which did not give a name that came from the
+  provider. Every other failure of the question leaves it open, and the
+  error about the name that was not found says so, with what the server
+  answered: that is how a server answers a name that it takes for no name
+  of a workspace. A refusal of the question is not read as "the server has
+  the workspace", though it is that on the one release that refuses it
+  (`capability.WorkspaceQuestionRefused`): the error has both readings. A
+  name of the server's own roles is refused before anything is sent
+  (`notLookedUp`), with the resource that manages what such a role holds.
+  The data source takes every other name that is not empty: older releases
+  stored names that the resource refuses.
+- **The permissions of a role are listed by their type and their pattern**
+  (`permissionRows`). The server returns them as its database does, and
+  PostgreSQL returns a permission that was updated in another place. A role
+  has one permission at most for a type and a pattern, so the two are what
+  a reader finds an entry by. The list is never null.
+- **The data source of a user asks for the basic-auth app and for no
+  administrator** (`capability.UserRead`), where the resource asks for one:
+  every user reads itself, and the server refuses the rest, in the words it
+  has for a user that does not exist. The error says both, and names the
+  provider's user where the server said who that is. The data source takes
+  every name that is not empty and has no NUL character
+  (`lookedUpUsername`), and not the length the resource holds a name to: the
+  two older tested releases leave the length to their database, and SQLite
+  stores a longer name.
+- **A workspace is looked up in the list of the workspaces, never read by
+  its name**, by both data sources of workspaces. The list has all that they
+  return, and the server answers it in the same way on every supported
+  release: with every workspace for an administrator, and for every other
+  user with the workspaces in which somebody gave the user a role. The read
+  of a single workspace is refused to the holders of its roles from
+  `capability.WorkspaceAccessChecked` up to `capability.WorkspaceReadWithARole`,
+  and given to users without any role before the first of the two. A
+  workspace that is not in the list of an administrator, or of a server
+  without the app, does not exist; for every other user the workspace is
+  asked for (`workspaceNotListed`). The list is sorted by name in the
+  provider, whatever a server does.
+- **A server without workspaces has no workspaces to look up or to list.**
+  The two data sources fail with the sentence of the capability check
+  (`capability.Workspaces`). They do not return the one workspace `default`,
+  which is what such a server reports for what it holds and what every
+  resource shows there: no request reads it.
+- **What a data source and its resource both say of an object has one name
+  and one type** (`TestAccessDataSourcesAgreeWithTheirResources`): the `id`
+  of a role and of a user is a number in both, which is what `role_id` of an
+  assignment and of a permission takes without a conversion.
 - Comments say why. Tests are table-driven and cover the error paths. No
   dead code and nothing left for later.
 
@@ -1540,6 +1613,26 @@ Workspaces:
   a run. Before the workspace is deleted, `mlflow gc --workspace <name>
   --experiment-ids <id>` removes a deleted experiment with its runs. Seen on
   the three tested releases.
+- `GET workspaces` is refused to nobody and is not paged. Seen the same on
+  3.14.0, 3.15.2, 3.16.0, 3.17.0, 3.18.0 and 3.18.1: an administrator is
+  listed every workspace, sorted by name, each with its description and its
+  artifact root as the read of one has them; every other user is listed the
+  workspaces in which somebody gave it a role, whatever that role lets, a
+  role without a permission and a role of the workspace `default` included,
+  and `{}` when there is none. A user who holds nothing in a workspace but a
+  role `__user_<id>__` of the server's own is not listed that workspace, and
+  is shown its roles all the same. The server makes no role for the
+  workspace `default`; a user who is given one that somebody created there
+  is listed that workspace, seen on 3.14.0, 3.15.2 and 3.18.1.
+- `GET /version` with the header of a workspace the server has is a 403 on
+  3.16.0 for a user who is not an administrator, as that release answers
+  every question about its version to such a user, and a 200 on 3.14.0,
+  3.15.2, 3.16.1, 3.17.0, 3.18.0 and 3.18.1. With the header of a workspace
+  the server does not have it is `Workspace '<name>' not found` on all
+  seven, for every user. With a header that is no name of a workspace, such
+  as `UPPER`, it is a 400 `INVALID_PARAMETER_VALUE` that quotes the pattern
+  of a name (`workspace-invalid-name.json`), and the list of the roles of
+  such a workspace is empty for an administrator: seen on 3.18.1.
 - Without `--workspace`, `mlflow gc` opens the database as one without
   workspaces and refuses to start while a single experiment is in another
   workspace than the default one (`Cannot disable workspaces because
@@ -1755,6 +1848,24 @@ Roles of the basic-auth app and their permissions:
   workspace, stands against neither.
 - A change of a permission is in force with the next request, also on the
   test servers that keep a checked password for a minute.
+- The permissions of a role come back in the order of the database, in
+  `roles/get` and in `roles/list` alike. SQLite returns them as they were
+  added. PostgreSQL returned a permission that was updated behind the
+  others: seen on 3.18.1 on a server that a run of the acceptance tests had
+  filled, and not on servers that were just started.
+- `GET roles/list?workspace=` is answered to an administrator and to every
+  user who holds a role in the workspace, one of the server's own included,
+  and is a 403 for everybody else, also for a workspace the server does not
+  have, where an administrator gets an empty list. On a server without
+  workspaces a user who is not an administrator and holds no role in
+  `default` gets the 403 for that workspace. Seen the same on 3.14.0,
+  3.15.2, 3.16.0, 3.17.0, 3.18.0 and 3.18.1.
+- `USE` on a workspace lets a user in and shows it nothing of what others
+  created there: a holder of a role with that permission alone was refused
+  the read of an experiment that the administrator had created in the
+  workspace, read it with `READ` on every experiment in the same role, and
+  tagged it only with `EDIT` on that experiment as a permission of its own.
+  Seen on 3.14.0, 3.15.2 and 3.18.1.
 
 Who holds a role, seen the same on 3.14.0, 3.15.2, 3.16.0, 3.16.1, 3.17.0,
 3.18.0 and 3.18.1, with and without workspaces:
@@ -1916,6 +2027,39 @@ Terraform and OpenTofu, with a registered model and a permission that names it:
   side, in whatever order they end: seen with Terraform, in a lane where
   the model went first. A test that expects an order of a destroy applies
   after its import (`TestAccUserPermission_modelOrder`).
+
+Terraform and OpenTofu, with a data source that looks into a workspace of
+the same configuration, seen on both CLIs with `mlflow_role`:
+
+- A data source is read while the plan is made, before anything is created,
+  unless one of its arguments refers to a managed resource that the plan
+  changes: then it is read during the apply, after that resource, and the
+  plan says "will be read during apply (depends on a resource or a module
+  with changes pending)" and shows what it computes as known after apply.
+- So `workspace = mlflow_workspace.<name>.name` orders the lookup of a role
+  that the server makes with a workspace after the create of that
+  workspace, in one apply. A name that is written out, or that comes
+  through a local value, does not: the first plan looks into a workspace
+  that is not there, and fails.
+- Every later change of that workspace, such as another description, has
+  the lookup wait again. The `role_id` that an `mlflow_role_assignment`
+  takes from it is then not known to the plan, which plans the assignment
+  to be replaced, and the apply takes the role from the user and gives it
+  back: a value that is not known is a change to both CLIs, and `role_id`
+  replaces.
+- With a `terraform_data` between the two, whose `input` is the name of the
+  workspace and whose `output` the data source takes, the first apply goes
+  in the right order, and a change of the workspace that leaves its name
+  alone is no change of that resource: the role is read while the plan is
+  made. The first plan then says "will be read during apply (config refers
+  to values not yet known)", because the `output` of a resource that is not
+  there yet is not known. The guide to access management prints its
+  configuration that way, and `TestAccDocs_accessManagement` plans a new
+  description of the workspace both ways: one update with the resource in
+  between, and a replacement of the assignment with the reference to the
+  workspace itself.
+- The `id` of an import block takes the `id` of the data source, a number,
+  as it is: both CLIs convert it.
 
 Terraform and OpenTofu, with the objects of the gateway:
 
@@ -2284,6 +2428,51 @@ workflow matrix also declares the release of its CLI (`TF_CLI_VERSION`), and
   deleted behind Terraform's back, destroy as seen on the server, and
   destroy followed by create under the same name.
   `internal/acctest/proofs.go` names the test of each.
+- A data source owes five: it finds its object, with every attribute
+  compared with the server through the second client; an object that is not
+  there is an error; what the server refuses is an error that says who is
+  shown what; an object with nothing optional has nulls, and an empty list
+  where the page says so; and the plan after the apply is empty, which the
+  steps of the framework hold for every configuration. No table names
+  their tests.
+- The data sources of access management run where the server shows their
+  objects, decided from who may read. `mlflow_role`: as the administrator
+  wherever a role is managed (`withRoles`), and on `authws` as the manager
+  and as a member of a workspace. `mlflow_user`: as the administrator on
+  the three servers with the app (`withUsers`), and as a user who is none
+  and reads itself, on `auth` and as a member and a manager on `authws`.
+  `mlflow_workspace` and `mlflow_workspaces`: as the administrator on the
+  two servers with workspaces, and as a member and a manager on `authws`.
+  An administrator is listed the workspaces of the tests beside it, so its
+  list is held to what it has to contain and to its order; the list of a
+  user who is none is held to the workspaces of the test and no other, and
+  to what the server lists for that user when it is asked directly. One
+  test each shows what a user is told whom the server shows nothing
+  (`TestAccRoleDataSource_notShown`, `TestAccUserDataSource_ownUser`,
+  `TestAccWorkspaceDataSources_notShown`), and one what a server says that
+  has no app or no workspaces (`TestAccAccessDataSources_serverWithout`).
+  The first and the last of those three expect the sentence that says that
+  the server has the workspace, and on a release that refuses the question
+  about a workspace to such a user the error with both readings, decided
+  from the declared release (`capability.WorkspaceQuestionRefused`). No lane
+  of the matrix has that release, MLflow 3.16.0: the two tests were run
+  against it by hand.
+  The examples of their pages have the fixed names `pricing`, `noor`,
+  `audit-bot`, `claims-triage`, `price-elasticity` and `sandbox`, and the
+  guide to access management `demand-planning`, `planners`, `amara`,
+  `jonas`, `mei` and `demand-baseline`, which no other acceptance test
+  gives a workspace, a role, a user or an experiment.
+- **The steps of the framework do not run a configuration whose resources
+  have a `for_each`.** When a test is over the framework reads the state in
+  the form the oldest CLIs wrote it, which has no such resource, and fails
+  the test, whatever its steps checked. Such a configuration runs with the
+  CLI itself (`acctest.NewCLI`), as the example of `mlflow_workspaces` and
+  the guide to access management do.
+- A test of the guide to access management must leave no run in the
+  experiment of the guide, and no experiment of its own in the workspace:
+  the destroy of the experiment, and then of the workspace, would be
+  refused for the data. What a user may do is tried with a tag that is set
+  and taken away again.
 - A test that needs an experiment removed for good calls
   `target.RemoveForGood(t, id)`, which runs `mlflow gc` in the server's
   container through `hack/server.sh gc`. That also removes every deleted run
@@ -2488,12 +2677,24 @@ tests of those refusals (`TestAccWebhookResource_refused`,
 so a lane of such a release fails in them, and in nothing else as long as
 MLflow answers as before. A release older than the newest tested one runs
 as any lane: `make server-up testacc server-down MLFLOW_VERSION=<release>`.
+One of them does not pass: a lane of MLflow 3.16.0 fails in
+`TestAccServerDataSource_nonAdmin`, and in nothing else. That release
+refuses a user who is not an administrator every question for its version,
+so the data source `mlflow_server` has no version for such a user there,
+which the test expects of every release.
 
 Unit tests of a resource talk to the provider as Terraform does, without
 Terraform (`protocol_test.go`), against a server that answers from a script
 of recorded answers and writes down what it was asked. They cover what no
 real server can be made to do on demand: a lost answer, a refusal in the
 middle of an operation, an id that was given away.
+
+The scripted server writes down every request but the three questions about
+what the server is. The first request for the version is one of those, and
+every later one is a call of a resource, also without the header of a
+workspace: that is the question about the workspace of a provider that names
+none (`defaultWorkspaceAsked`), and a test that says "nothing is asked" is
+held to it.
 
 ## Pages for users
 
@@ -2514,6 +2715,11 @@ middle of an operation, an id that was given away.
 - The description of a resource or a data source has no link to a page. The
   generator writes it into the front matter of the page as plain text, and makes
   of a link its text followed by a file name. The text of the page has the links.
+- A data source has a template of its own only when its page says more than its
+  description and its example: who is shown what, and what orders a lookup.
+- The server's own list of something is a `curl` on a page only where no data
+  source gives the same: what a user holds, and every role of a workspace. The
+  id of one role comes from the data source `mlflow_role`.
 - A configuration with a budget policy shows its endpoints with usage tracking and
   an experiment. A page says what the policy does, and the server counts nothing
   for an endpoint without usage tracking.

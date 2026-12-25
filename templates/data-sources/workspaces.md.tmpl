@@ -1,0 +1,44 @@
+---
+page_title: "{{.Name}} {{.Type}} - {{.RenderedProviderName}}"
+subcategory: ""
+description: |-
+{{ .Description | plainmarkdown | trimspace | prefixlines "  " }}
+---
+
+# {{.Name}} ({{.Type}})
+
+{{ .Description | trimspace }}
+
+## Example Usage
+
+{{ tffile "examples/data-sources/mlflow_workspaces/data-source.tf" }}
+
+The list is sorted by name, and a `for` expression makes a map of it whose keys
+are the names. With `for_each` over that map, each instance is known by the
+name of its workspace, so a workspace that comes or goes adds or removes one
+instance and leaves the others as they are.
+
+## The list is what the server shows the provider's user
+
+**It is every workspace of the server for an administrator alone**, and on a
+server that runs without the basic-auth app. For every other user the server
+lists the workspaces in which somebody gave the user a role, on every supported
+release, and nothing says how many more there are:
+
+- a user with a role in one workspace is shown that workspace, with its
+  description and its artifact root;
+- a user who holds nothing in a workspace but a permission of its own, which is
+  an [`mlflow_user_permission`](../resources/user_permission.md), is not shown
+  that workspace;
+- a user without any role is shown an empty list, and no error;
+- the workspace `default` is in the list of a user only when the user has a role
+  there, and the server makes none for it.
+
+A configuration that is to reach every workspace of a server is one for an
+administrator.
+
+A server without workspaces has none to list: the plan fails with one sentence
+that says so. [Workspaces](../guides/workspaces.md#on-a-server-without-workspaces)
+has what the attribute `workspace` of the other resources shows there.
+
+{{ .SchemaMarkdown | trimspace }}

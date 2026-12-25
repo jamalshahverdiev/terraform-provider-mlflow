@@ -2,7 +2,7 @@
 page_title: "Importing existing objects"
 subcategory: ""
 description: |-
-  How to bring experiments, registered models, aliases, webhooks, the objects of the AI Gateway, workspaces, users, roles and their permissions that already exist under Terraform: the ids, import blocks, generated configuration, and what to look at afterwards.
+  How to bring experiments, registered models, aliases, webhooks, the objects of the AI Gateway, workspaces, users, roles, their permissions and their holders that already exist under Terraform: the ids, import blocks, generated configuration, and what to look at afterwards.
 ---
 
 # Importing existing objects
@@ -10,7 +10,7 @@ description: |-
 Everything this provider manages can be imported. The provider never takes over
 an object on its own. Where the name of an experiment, a registered model, an
 alias, a gateway secret, a model definition, an endpoint, a workspace, a user or a role is taken, the create fails, and the
-error gives the import command for the object that holds it. So does the create of a permission that its role has already. The command is missing where the provider's user may not read
+error gives the import command for the object that holds it. So does the create of a permission that its role has already, of the assignment of a role that the user holds already, and of a permission that a single user holds already. The command is missing where the provider's user may not read
 that object, which on a server with workspaces is so for what other users created.
 
 **Import a webhook and a budget policy before the first apply.** Neither has a name
@@ -33,6 +33,8 @@ one, and the server calls the receiver of the webhook twice.
 | [`mlflow_user`](../resources/user.md) | the name of the user | `alice` |
 | [`mlflow_role`](../resources/role.md) | the id of the role, a number | `5` |
 | [`mlflow_role_permission`](../resources/role_permission.md) | the id of the role, the type and the pattern | `5/registered_model/fraud-detection` |
+| [`mlflow_role_assignment`](../resources/role_assignment.md) | the id of the role and the name of the user | `5/alice` |
+| [`mlflow_user_permission`](../resources/user_permission.md) | the name of the user, the type and the pattern | `alice/experiment/12` |
 
 The MLflow UI shows the id of an experiment in the address of its page. MLflow's
 own command lists all of them:
@@ -88,6 +90,18 @@ front, set `workspace` in the resource to the same name: otherwise the next plan
 wants to replace the object with one in the provider's workspace.
 
 On a server without workspaces, leave it out.
+
+The workspace itself is an [`mlflow_workspace`](../resources/workspace.md),
+imported by its name. The data source
+[`mlflow_workspaces`](../data-sources/workspaces.md) lists the ones the server
+shows the provider's user:
+
+```terraform
+import {
+  to = mlflow_workspace.team_a
+  id = "team-a"
+}
+```
 
 ## With import blocks
 
@@ -242,6 +256,44 @@ curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/roles/list?workspace=team
 The list also has the roles `__user_<id>__`, in which the server keeps what a
 single user holds directly. Those are not imported as roles. A role keeps the
 users who hold it through an import, and nothing of them shows in its state.
+
+```terraform
+import {
+  to = mlflow_role.analysts
+  id = "5"
+}
+
+import {
+  to = mlflow_role_permission.read_experiments
+  id = "5/experiment/*"
+}
+```
+
+A role cannot be imported by its name, but the data source
+[`mlflow_role`](../data-sources/role.md) finds its id by its name, also for the
+roles `admin` and `user` that the server made with a workspace:
+
+```terraform
+data "mlflow_role" "member" {
+  name      = "user"
+  workspace = "team-a"
+}
+
+import {
+  to = mlflow_role.member
+  id = data.mlflow_role.member.id
+}
+
+resource "mlflow_role" "member" {
+  name        = "user"
+  workspace   = "team-a"
+  description = data.mlflow_role.member.description
+}
+```
+
+The `permissions` of the data source are what the role lets, each of them an
+`mlflow_role_permission` that is imported by the id of the role, its type and its
+pattern. A permission that is not imported stays on the server as it is.
 [`mlflow_role`](../resources/role.md#import) and
 [`mlflow_role_permission`](../resources/role_permission.md#import) have the rest.
 
@@ -268,6 +320,18 @@ with workspaces. The server gives such a permission, `MANAGE`, to whoever
 creates an experiment, a registered model or an object of the AI Gateway, so a
 user has one for everything it created. To manage one of those, import it: a
 create is told that the user holds a permission for the object already.
+
+```terraform
+import {
+  to = mlflow_role_assignment.alice_analyst
+  id = "5/alice"
+}
+
+import {
+  to = mlflow_user_permission.alice_experiment
+  id = "team-a/alice/experiment/12"
+}
+```
 
 The name of the user is written in two ways in these IDs. In the ID of an
 assignment, as in that of an [`mlflow_user`](../resources/user.md#import), it

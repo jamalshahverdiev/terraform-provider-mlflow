@@ -172,6 +172,8 @@ func TestEverySchema(t *testing.T) {
 		"resource mlflow_gateway_endpoint", "resource mlflow_gateway_budget_policy", "data source mlflow_gateway_endpoint",
 		"data source mlflow_gateway_model_definition", "data source mlflow_gateway_secret", "resource mlflow_workspace",
 		"resource mlflow_user", "resource mlflow_role", "resource mlflow_role_permission",
+		"resource mlflow_role_assignment", "resource mlflow_user_permission", "data source mlflow_role",
+		"data source mlflow_user", "data source mlflow_workspace", "data source mlflow_workspaces",
 	} {
 		if !names[registered] {
 			t.Errorf("the %s is not registered", registered)

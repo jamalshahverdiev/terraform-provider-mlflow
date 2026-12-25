@@ -177,7 +177,7 @@ const unreadableHolder = "It cannot be imported either: the server lists it and 
 func needsARole(scoped *client.Client, info capability.ServerInfo) string {
 	return fmt.Sprintf("To create something on a server with workspaces, a user who is not an administrator also "+
 		"needs a role in the workspace, which is %q here: an administrator assigns one, such as `%s`, and the guide "+
-		"to compatibility in the documentation of this provider has the calls.",
+		"to access management in the documentation of this provider has a configuration that does.",
 		workspaceOf(scoped, info), client.MemberRole)
 }
 

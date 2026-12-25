@@ -106,6 +106,33 @@ func (c *Client) GetWorkspace(ctx context.Context, name string) (Workspace, erro
 	return out.workspace(r)
 }
 
+// ListWorkspaces returns the workspaces the server shows the user of the
+// client, in one answer: the list is not paged. Under the basic-auth app
+// that is every workspace for an administrator, and for every other user
+// the workspaces in which somebody gave the user a role, on every tested
+// release: also on those that refuse such a user the read of one of them.
+// A workspace in which a user holds nothing but permissions of its own is
+// not among them. A server without workspaces answers with an error that
+// IsFeatureDisabled recognises.
+//
+// So a workspace that is not in the list of a user who is not an
+// administrator may exist all the same: PingWorkspace tells.
+func (c *Client) ListWorkspaces(ctx context.Context) ([]Workspace, error) {
+	r := request{method: http.MethodGet, path: workspacesPath, bare: true}
+	var out struct {
+		Workspaces []Workspace `json:"workspaces"`
+	}
+	if err := c.call(ctx, r, &out); err != nil {
+		return nil, err
+	}
+	for _, workspace := range out.Workspaces {
+		if workspace.Name == "" {
+			return nil, unexpected(r, errors.New(`the answer has a workspace without a name`))
+		}
+	}
+	return out.Workspaces, nil
+}
+
 // WorkspaceChange is what an update sets. A field that is nil is left out
 // of the request, and the server keeps what it has: the description, the
 // artifact root and the trace archival configuration each stay as they are

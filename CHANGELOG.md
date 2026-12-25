@@ -5,6 +5,41 @@ its line to "Unreleased"; a release turns that section into its notes.
 
 ## Unreleased
 
+- Data source `mlflow_role`: a role of MLflow's basic-auth app, looked up by its
+  workspace and its name, with its `id`, its description and what it lets:
+  `permissions`, sorted by type and pattern. It is how a configuration gets the
+  `id` of a role it does not manage, such as the roles `admin` and `user` that
+  the server makes for every workspace, to give the role to a user with an
+  `mlflow_role_assignment`. The server shows the roles of a workspace to an
+  administrator and to every user who holds a role there; for everybody else
+  the error says whether the server has no such workspace or the provider's
+  user holds no role in it. A role `__user_<id>__`, in which the server keeps
+  the permissions of a single user, is not looked up.
+- Data source `mlflow_user`: a user of MLflow's basic-auth app, looked up by its
+  name, with its `id` and whether it is an administrator. It asks for no
+  administrator, unlike the resource: every user reads itself with it, and an
+  administrator every user.
+- Data source `mlflow_workspace`: a workspace, looked up by its name among the
+  workspaces the server shows the provider's user, with its description and its
+  default artifact root. It works for a member of a workspace on every
+  supported release, also on the releases of MLflow from 3.16.0 on and before
+  3.18.0, which refuse a holder of a role the read of a single workspace. For
+  a workspace that is not shown, the
+  error says whether it does not exist or the provider's user has no role in
+  it.
+- Data source `mlflow_workspaces`: the workspaces the server shows the
+  provider's user, sorted by name, each with its description and its default
+  artifact root: every workspace for an administrator, and for another user
+  those in which it was given a role.
+- A guide, [Access management](docs/guides/access-management.md): a team with
+  its workspace, its role, its users and what each may do in one configuration,
+  when the role that the server made for a workspace is looked up, who can
+  apply what, and how the people who are on a server already come under
+  Terraform. The guide to importing has an import block for each resource of
+  access management, and one that imports a role by its name through the data
+  source.
+- The error for a role that is imported by its name names the data source that
+  finds its id.
 - Resource `mlflow_role_assignment`: the assignment of a role of MLflow's
   basic-auth app to a user, by the name of the user and the id of the role. Both
   replace it, and nothing of it changes in place. It is in the workspace of its

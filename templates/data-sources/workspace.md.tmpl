@@ -1,0 +1,44 @@
+---
+page_title: "{{.Name}} {{.Type}} - {{.RenderedProviderName}}"
+subcategory: ""
+description: |-
+{{ .Description | plainmarkdown | trimspace | prefixlines "  " }}
+---
+
+# {{.Name}} ({{.Type}})
+
+{{ .Description | trimspace }}
+
+A workspace that the configuration manages itself is an
+[`mlflow_workspace`](../resources/workspace.md), and
+[`mlflow_workspaces`](workspaces.md) has every workspace the server shows.
+
+## Example Usage
+
+{{ tffile "examples/data-sources/mlflow_workspace/data-source.tf" }}
+
+## Which workspaces are found
+
+The workspace is looked up in the list of the workspaces, which the server
+answers in the same way on every supported release: with every workspace for an
+administrator and on a server without the basic-auth app, and for every other
+user with the workspaces in which somebody gave the user a role, the workspace
+`default` included only when the user has a role there. A user who holds
+nothing in a workspace but a permission of its own, which is an
+[`mlflow_user_permission`](../resources/user_permission.md), is not shown that
+workspace.
+
+So this data source works for a member of a workspace also on the releases of
+MLflow that refuse such a user the read of a single workspace, which is what the
+[resource](../resources/workspace.md#administrator-rights) reads.
+
+A workspace that is not in the list of a user who is not an administrator may
+exist all the same. The provider asks the server whether it has the workspace,
+with a request that every user may send, and the error says which it is: a
+workspace that does not exist, or one in which the provider's user has no role.
+Where the server does not answer that question either, the error says both.
+
+A server without workspaces has none to look up: the plan fails with one
+sentence that says so.
+
+{{ .SchemaMarkdown | trimspace }}

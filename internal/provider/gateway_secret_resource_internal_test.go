@@ -470,7 +470,8 @@ func TestGatewaySecretCreate(t *testing.T) {
 			wantErrors: []string{
 				"Cannot create the gateway secret", "The server refuses this to the provider's user.",
 				`a user who is not an administrator also needs a role in the workspace, which is "team-a" here`,
-				"an administrator assigns one, such as `user`",
+				"an administrator assigns one, such as `user`, and the guide to access management in the documentation " +
+					"of this provider has a configuration that does.",
 			},
 			wantAbsent: []string{"state rm"},
 		},

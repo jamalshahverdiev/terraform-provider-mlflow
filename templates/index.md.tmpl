@@ -28,10 +28,10 @@ Databricks is covered by the Databricks provider, not by this one.
 | Model definitions of the AI Gateway | [`mlflow_gateway_model_definition`](resources/gateway_model_definition.md) | [`mlflow_gateway_model_definition`](data-sources/gateway_model_definition.md) |
 | Endpoints of the AI Gateway | [`mlflow_gateway_endpoint`](resources/gateway_endpoint.md) | [`mlflow_gateway_endpoint`](data-sources/gateway_endpoint.md) |
 | Budget policies of the AI Gateway | [`mlflow_gateway_budget_policy`](resources/gateway_budget_policy.md) | |
-| Workspaces | [`mlflow_workspace`](resources/workspace.md) | |
-| Users of the basic-auth app | [`mlflow_user`](resources/user.md) | |
-| Roles of the basic-auth app | [`mlflow_role`](resources/role.md) | |
-| Permissions of a role | [`mlflow_role_permission`](resources/role_permission.md) | |
+| Workspaces | [`mlflow_workspace`](resources/workspace.md) | [`mlflow_workspace`](data-sources/workspace.md), [`mlflow_workspaces`](data-sources/workspaces.md) |
+| Users of the basic-auth app | [`mlflow_user`](resources/user.md) | [`mlflow_user`](data-sources/user.md) |
+| Roles of the basic-auth app | [`mlflow_role`](resources/role.md) | [`mlflow_role`](data-sources/role.md) |
+| Permissions of a role | [`mlflow_role_permission`](resources/role_permission.md) | in the one of the role |
 | Who holds a role | [`mlflow_role_assignment`](resources/role_assignment.md) | |
 | Permissions of a single user | [`mlflow_user_permission`](resources/user_permission.md) | |
 | The server itself | | [`mlflow_server`](data-sources/server.md) |
@@ -53,6 +53,9 @@ Guides:
 - [Workspaces](guides/workspaces.md): a workspace and what lives in it in one
   configuration, where an object lives on a server with workspaces, and what a
   change of the workspace does.
+- [Access management](guides/access-management.md): a team with its workspace,
+  its role, its users and what each may do in one configuration, who can apply
+  it, and how the people who are on a server already come under Terraform.
 - [Secrets](guides/secrets.md): how a secret stays out of the plan and the state,
   for a webhook, for the AI Gateway and for the password of a user.
 - [AI Gateway](guides/ai-gateway.md): a whole configuration, what the server has to

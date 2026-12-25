@@ -1,0 +1,24 @@
+{
+  "workspaces": [
+    {
+      "name": "default",
+      "description": "Default workspace for legacy resources"
+    },
+    {
+      "name": "probe-bare"
+    },
+    {
+      "name": "probe-cleared",
+      "description": ""
+    },
+    {
+      "name": "probe-ws",
+      "description": "Team A",
+      "default_artifact_root": "s3://probe-bucket/team-a",
+      "trace_archival_config": {
+        "location": "s3://probe-bucket/traces",
+        "retention": "30d"
+      }
+    }
+  ]
+}

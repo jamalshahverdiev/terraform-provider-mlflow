@@ -342,6 +342,12 @@ func roleHolder(mlflow *client.Client, workspace, name string) holderLookup {
 // release before MLflow 3.18.0 stores a role for a workspace it does not
 // have, where the role gives nothing to anybody. The plan does not ask: the
 // workspace may be one that the same apply creates, and it is there by now.
+//
+// A refusal of the question does not stop the create. Every release answers
+// a workspace it does not have as missing to every user, and MLflow 3.16.0
+// refuses the question about one it has to everybody but an administrator:
+// a user who manages the workspace could otherwise create no role there. The
+// server holds the create itself to what that user may do in the workspace.
 func (r *roleResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan roleModel
 	var configured types.String
@@ -374,6 +380,9 @@ func (r *roleResource) Create(ctx context.Context, req resource.CreateRequest, r
 					"exists: an older release of MLflow would store the role all the same, where it gives nothing to "+
 					"anybody. Nothing was created.\n\n%s", mlflow.TrackingURI(), workspace, roleKind.originText(origin)))
 			return
+		case client.IsPermissionDenied(err):
+			// No answer about the workspace: the create is sent, and the
+			// server says what it refuses.
 		case err != nil:
 			resp.Diagnostics.AddError(summary, fmt.Sprintf("The provider asks the server for the workspace %q before "+
 				"it creates a role in it, and that failed: %s\n\nNothing was created.",
@@ -782,6 +791,7 @@ func (r *roleResource) ImportState(
 
 func invalidRoleImportID(id string) string {
 	return fmt.Sprintf("Expected the id of the role, a number such as 5, or on a server with workspaces "+
-		"<workspace>/<id>; got %q. A role cannot be imported by its name, which may be any text. The server lists the "+
-		"roles of a workspace with their ids at /api/3.0/mlflow/roles/list?workspace=<workspace>.", id)
+		"<workspace>/<id>; got %q. A role cannot be imported by its name, which may be any text. The data source "+
+		"mlflow_role finds the id of a role by its workspace and its name, and the server lists the roles of a "+
+		"workspace with their ids at /api/3.0/mlflow/roles/list?workspace=<workspace>.", id)
 }

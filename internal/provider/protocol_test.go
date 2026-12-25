@@ -80,6 +80,9 @@ type scripted struct {
 	answers map[string][]answer
 	asked   []string
 	address string
+	// identified says that the server was asked for its version, which is
+	// the first of the questions about what it is.
+	identified bool
 }
 
 // on sets the answers of a route, named as "METHOD /path".
@@ -134,6 +137,12 @@ func (s *scripted) next(r *http.Request, body string) answer {
 			// workspace, but a question about that workspace.
 			break
 		}
+		if s.identified {
+			// The provider asks a server once what it is. The same request
+			// after that is a call of a resource, which is written down.
+			break
+		}
+		s.identified = true
 		if s.version != "" {
 			return ok(s.version)
 		}
@@ -186,6 +195,9 @@ func (s *scripted) next(r *http.Request, body string) answer {
 	case 0:
 		if route == "GET /version" {
 			// A server that has the workspace answers as it always does.
+			if s.version != "" {
+				return ok(s.version)
+			}
 			return ok("3.18.1")
 		}
 		return answer{status: http.StatusNotFound, body: recorded(s.t, "missing-route.html")}

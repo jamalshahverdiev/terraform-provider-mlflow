@@ -60,10 +60,10 @@ resource "mlflow_registered_model" "fraud" {
 | Model definitions of the AI Gateway | [`mlflow_gateway_model_definition`](docs/resources/gateway_model_definition.md) | [`mlflow_gateway_model_definition`](docs/data-sources/gateway_model_definition.md) |
 | Endpoints of the AI Gateway | [`mlflow_gateway_endpoint`](docs/resources/gateway_endpoint.md) | [`mlflow_gateway_endpoint`](docs/data-sources/gateway_endpoint.md) |
 | Budget policies of the AI Gateway | [`mlflow_gateway_budget_policy`](docs/resources/gateway_budget_policy.md) | |
-| Workspaces | [`mlflow_workspace`](docs/resources/workspace.md) | |
-| Users of the basic-auth app | [`mlflow_user`](docs/resources/user.md) | |
-| Roles of the basic-auth app | [`mlflow_role`](docs/resources/role.md) | |
-| Permissions of a role | [`mlflow_role_permission`](docs/resources/role_permission.md) | |
+| Workspaces | [`mlflow_workspace`](docs/resources/workspace.md) | [`mlflow_workspace`](docs/data-sources/workspace.md), [`mlflow_workspaces`](docs/data-sources/workspaces.md) |
+| Users of the basic-auth app | [`mlflow_user`](docs/resources/user.md) | [`mlflow_user`](docs/data-sources/user.md) |
+| Roles of the basic-auth app | [`mlflow_role`](docs/resources/role.md) | [`mlflow_role`](docs/data-sources/role.md) |
+| Permissions of a role | [`mlflow_role_permission`](docs/resources/role_permission.md) | in the one of the role |
 | Who holds a role | [`mlflow_role_assignment`](docs/resources/role_assignment.md) | |
 | Permissions of a single user | [`mlflow_user_permission`](docs/resources/user_permission.md) | |
 | The server itself | | [`mlflow_server`](docs/data-sources/server.md) |
@@ -98,8 +98,9 @@ this repository: [the provider](docs/index.md) and the guides
 [Compatibility](docs/guides/compatibility.md),
 [Importing existing objects](docs/guides/importing.md),
 [Experiments and soft delete](docs/guides/experiments-and-soft-delete.md),
-[Workspaces](docs/guides/workspaces.md), [Secrets](docs/guides/secrets.md) and
-[AI Gateway](docs/guides/ai-gateway.md).
+[Workspaces](docs/guides/workspaces.md),
+[Access management](docs/guides/access-management.md),
+[Secrets](docs/guides/secrets.md) and [AI Gateway](docs/guides/ai-gateway.md).
 
 ## Reporting a problem
 
