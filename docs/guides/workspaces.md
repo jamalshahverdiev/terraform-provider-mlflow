@@ -9,8 +9,11 @@ description: |-
 
 On a server started with `--enable-workspaces` every experiment, registered model,
 webhook, gateway secret, model definition, endpoint and budget policy lives in a
-workspace. An alias lives where its registered model does, a model definition
-where its secret does, and an endpoint where its model definitions do.
+workspace, and under MLflow's basic-auth app so does every role and every
+permission that a single user holds directly. An alias lives where its
+registered model does, a model definition where its secret does, an endpoint
+where its model definitions do, and the permissions and the assignments of a
+role where the role does.
 
 The workspace itself is the resource [`mlflow_workspace`](../resources/workspace.md).
 Its page has what is about that resource alone: what a destroy does with what the
@@ -150,6 +153,19 @@ missing. What the workspace held was deleted with it or moved to the workspace
 the objects again; what was moved can be imported from the workspace `default`
 instead.
 
+The roles of the workspace are the exception. The server deletes them with the
+workspace, whatever the delete said, and with them their permissions, their
+assignments and the permissions that single users held there. They are read
+without a workspace, so to an administrator the
+[`mlflow_role`](../resources/role.md),
+[`mlflow_role_permission`](../resources/role_permission.md),
+[`mlflow_role_assignment`](../resources/role_assignment.md) and
+[`mlflow_user_permission`](../resources/user_permission.md) resources of that
+workspace read as gone: they leave the state by themselves and are planned to
+be created again. A user who managed the workspace through a role lost that
+role with it, and is refused where an administrator is told that they are gone:
+[Compatibility](compatibility.md#without-administrator-rights) has the way on.
+
 ## Which workspace an object is in
 
 The attribute `workspace` of a resource names it. Unset, it is the workspace of the
@@ -175,6 +191,8 @@ in the new.
 | [`mlflow_gateway_model_definition`](../resources/gateway_model_definition.md) | The new workspace needs the secret. Refused while an endpoint uses the old model definition. |
 | [`mlflow_gateway_endpoint`](../resources/gateway_endpoint.md) | The new workspace needs the model definitions. Budget policies that stay behind are left for an endpoint that is gone. |
 | [`mlflow_gateway_budget_policy`](../resources/gateway_budget_policy.md) | A policy for an endpoint needs the endpoint in the new workspace. |
+| [`mlflow_role`](../resources/role.md) | The old role is deleted with its permissions, and taken from the users who hold it. The new one has another `id`: what takes its `role_id` from the resource is replaced with it. |
+| [`mlflow_user_permission`](../resources/user_permission.md) | The permission is revoked in the old workspace and granted in the new one, where it gives something only for an object of that workspace. |
 
 To keep an object where it is, name its workspace in the resource.
 

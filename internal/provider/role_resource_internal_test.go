@@ -99,6 +99,12 @@ func noHolders(t *testing.T) answer {
 	return ok(recorded(t, "role-assignments-list-empty.json"))
 }
 
+// serversOwnSaid is what is said of a role of the server's own that has the
+// id of the role of a state: how the role of the state is known to be gone.
+const serversOwnSaid = "A name that starts with __user_ is that of a role of the server's own, in which MLflow keeps " +
+	"the permissions that a single user holds directly, and nobody can rename a role into one: the role of the state " +
+	"was deleted"
+
 // managersOnly is what the explanation of a refusal says about roles.
 const managersOnly = "MLflow's basic-auth app lets an administrator manage every role and its permissions, and a user " +
 	"who holds MANAGE on a workspace through a role those of that workspace."
@@ -324,6 +330,22 @@ func TestRolePlan(t *testing.T) {
 			name: "a destroy of a role that is gone already says nothing", state: roleProbe(nil),
 			script:       func(t *testing.T, server *scripted) { server.on(roleGetRoute, roleGone(t)) },
 			wantRequests: []string{roleRead},
+		},
+		{
+			// A plan without a refresh. The destroy deletes nothing of such a
+			// role, so what it holds is not what the plan deletes.
+			name: "a destroy of a role whose id belongs to a role of another workspace says nothing", state: roleProbe(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, roleWith(t, probeWorkspace, elsewhere)).on(roleHoldersRoute, holders(t))
+			},
+			wantRequests: []string{roleRead, roleHolders},
+		},
+		{
+			name: "a destroy of a role whose id belongs to a role of the server's own says nothing", state: roleProbe(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, serversOwn(t)).on(roleHoldersRoute, holders(t))
+			},
+			wantRequests: []string{roleRead, roleHolders},
 		},
 		{
 			// The plan of a destroy is also made for a resource whose server
@@ -752,6 +774,23 @@ func TestRoleRead(t *testing.T) {
 			},
 		},
 		{
+			// The server makes such a role whenever a user creates something,
+			// and on SQLite it gets the id of a role that was deleted. No
+			// state has one and no rename makes one, so this is no rename of
+			// the role of the state, in whatever workspace it is.
+			name:  "the id belongs to a role of the server's own in the same workspace: the resource leaves the state",
+			state: roleProbe(nil), answer: serversOwn,
+			wantWarnings: []string{
+				"The role is another one than the one in the state",
+				`The server has a role with the id 3 in the workspace "probe-ws", named "__user_2__", and the Terraform ` +
+					`state has that id for the role "probe-role" in the workspace "probe-ws".`,
+				serversOwnSaid + ", and its id was given to a role that the server made afterwards, as a server does whose " +
+					"database is SQLite.",
+				"The resource leaves the state, and the plan now shows a create.",
+			},
+			wantAbsent: []string{"Somebody renamed the role", "Nothing moves a role", "The role is one of the server's own"},
+		},
+		{
 			// A rename, or another role that took the id in the same
 			// workspace: nothing tells the two apart, and the warning says so.
 			name: "the id has another name in the same workspace: in the state, with a warning", state: roleProbe(nil),
@@ -898,6 +937,21 @@ func TestRoleUpdate(t *testing.T) {
 					`state has that id for the role "probe-role" in the workspace "probe-ws".`,
 				"Nothing was changed. Plan again: the resource leaves the state, and the plan shows a create.",
 			},
+		},
+		{
+			// A plan that took such a role for a rename, or that was made
+			// before the id went to it, does not give the role of a user the
+			// name of the configuration.
+			name:      "the id belongs to a role of the server's own: nothing is sent",
+			config:    roleConfig(attributes{"name": renamed}),
+			script:    func(t *testing.T, server *scripted) { server.on(roleGetRoute, serversOwn(t)) },
+			wantState: roleProbe(nil), wantRequests: []string{roleRead},
+			wantErrors: []string{
+				"The role is another one than the one in the state",
+				`The server has a role with the id 3 in the workspace "probe-ws", named "__user_2__"`, serversOwnSaid,
+				"Nothing was changed. Plan again: the resource leaves the state, and the plan shows a create.",
+			},
+			wantAbsent: []string{"Nothing moves a role"},
 		},
 		{
 			name: "the role is gone: nothing is sent", config: roleConfig(attributes{"name": renamed}),
@@ -1097,13 +1151,17 @@ func TestRoleDelete(t *testing.T) {
 			wantAbsent:   []string{"in the workspace", "users who held"},
 		},
 		{
-			name: "the look fails: the delete goes on, and the warning says that nobody knows", state: roleProbe(nil),
-			script: func(t *testing.T, server *scripted) {
-				server.on(roleGetRoute, badGateway).on(roleDeleteRoute, emptyObject(t))
+			// The delete names the role by its id alone, and the look is what
+			// holds it to the role of the state: whose id it is nobody knows
+			// then.
+			name: "the look fails: nothing is sent", state: roleProbe(nil),
+			script: func(_ *testing.T, server *scripted) {
+				server.on(roleGetRoute, badGateway)
 			},
-			wantRequests: []string{roleRead, roleDelete},
-			wantWarnings: []string{
-				went, "What those were is not known, because the provider could not ask before the delete",
+			wantState: roleProbe(nil), wantRequests: []string{roleRead},
+			wantErrors: []string{
+				"Cannot delete the role", "The provider reads a role before it deletes it, and that failed", "HTTP 502",
+				"Nothing was deleted.",
 			},
 		},
 		{
@@ -1122,6 +1180,20 @@ func TestRoleDelete(t *testing.T) {
 			wantWarnings: []string{
 				"The role was gone already", `in the workspace "probe-other"`, "Nothing was deleted.",
 			},
+		},
+		{
+			// In the same workspace too: what one user holds directly is not
+			// deleted with a role that is gone.
+			name: "the id belongs to a role of the server's own: nothing is deleted", state: roleProbe(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, serversOwn(t)).on(roleHoldersRoute, holders(t))
+			},
+			wantRequests: []string{roleRead, roleHolders},
+			wantWarnings: []string{
+				"The role was gone already", `in the workspace "probe-ws", named "__user_2__"`, serversOwnSaid,
+				"Nothing was deleted.",
+			},
+			wantAbsent: []string{"Nothing moves a role", "is deleted, and with it"},
 		},
 		{
 			name: "gone between the look and the delete", state: roleProbe(nil),
@@ -1221,6 +1293,20 @@ func TestRoleDelete(t *testing.T) {
 			},
 			wantState: roleProbe(nil), wantRequests: []string{roleRead, roleDelete, roleRead, roleListed},
 			wantErrors: []string{"Cannot delete the role", "Permission denied", "The role is still there."},
+		},
+		{
+			// The list of the workspace tells what the refusals leave open:
+			// the role is gone, and nobody could ask what went with it.
+			name: "the look is refused, and the list of the workspace does not have the role", nonAdmin: true,
+			state: roleProbe(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(roleGetRoute, refusedToUser(t)).on(roleDeleteRoute, refusedToUser(t)).
+					on(roleListRoute, rolesWith(t, "another"))
+			},
+			wantRequests: []string{roleRead, roleDelete, roleRead, roleListed},
+			wantWarnings: []string{
+				went, "What those were is not known, because the provider could not ask before the delete",
+			},
 		},
 		{
 			// Without permissions, all that may have gone with the role are

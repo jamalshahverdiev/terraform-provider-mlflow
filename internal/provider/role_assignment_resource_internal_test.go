@@ -550,7 +550,33 @@ func TestRoleAssignmentRead(t *testing.T) {
 				"The role of the assignment is another one than the one in the state",
 				`The server has a role with the id 3 in the workspace "probe-other", named "newcomer", and the Terraform state ` +
 					`has the user "probe-user" as a holder of the role with that id in the workspace "probe-ws".`,
+				"Nothing moves a role to another workspace: the role of the state was deleted, which took it from its " +
+					"holders, and its id was given to another one",
+				"and for the role that has the id now where the configuration has the number written out.",
 			},
+			wantAbsent: []string{"the apply refuses it"},
+		},
+		{
+			// SQLite gave the id of the role to the role in which the server
+			// keeps what the user holds directly, in the workspace of the
+			// state: the user holds that role, and no assignment gave it.
+			name:  "the role under the id is one of the server's own: a warning, and out of the state",
+			state: assignmentProbe(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(userRolesRoute, rolesHeld(t, probeRole, "__user_2__")).on(roleHoldersRoute, holders(t))
+			},
+			wantRequests: []string{userRoles, roleHolders},
+			wantWarnings: []string{
+				"The role of the assignment is another one than the one in the state",
+				`The server has a role with the id 3 in the workspace "probe-ws", named "__user_2__", and the Terraform state ` +
+					`has the user "probe-user" as a holder of the role with that id in the workspace "probe-ws".`,
+				serversOwnSaid + ", which took it from its holders, and its id was given to a role that the server made " +
+					"afterwards",
+				"The resource leaves the state, and the plan shows a create",
+				"Where the configuration has the number written out, the create is for the role that has the id now, and " +
+					"the apply refuses it, because that role is one of the server's own.",
+			},
+			wantAbsent: []string{"Nothing moves a role", "The role is one of the server's own"},
 		},
 		{
 			name: "the role is gone when its holders are asked for: out of the state", state: assignmentProbe(nil),
@@ -684,7 +710,20 @@ func TestRoleAssignmentDelete(t *testing.T) {
 			wantRequests: []string{roleRead},
 			wantWarnings: []string{
 				"The role assignment was gone already", `The server has a role with the id 3 in the workspace "probe-other"`,
-				"Nothing was removed.",
+				"Nothing moves a role to another workspace: the role of the state was deleted, which took it from its " +
+					"holders", "Nothing was removed.",
+			},
+		},
+		{
+			// The unassign would take from the user the role in which the
+			// server keeps what it holds directly.
+			name:         "the role under the id is one of the server's own: it is not taken from the user",
+			script:       func(t *testing.T, server *scripted) { server.on(roleGetRoute, serversOwn(t)) },
+			wantRequests: []string{roleRead},
+			wantWarnings: []string{
+				"The role assignment was gone already",
+				`The server has a role with the id 3 in the workspace "probe-ws", named "__user_2__"`, serversOwnSaid,
+				"which took it from its holders", "Nothing was removed.",
 			},
 		},
 		{

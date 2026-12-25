@@ -29,6 +29,13 @@ const (
 	anotherRoleSaid = `The server has a role with the id 3 in the workspace "probe-other", named "newcomer", and the ` +
 		`Terraform state has a permission for every experiment of the role with that id in the workspace "probe-ws".`
 
+	// What is said of a role of the server's own that has that id, in the
+	// workspace of the state.
+	serversOwnRoleSaid = `The server has a role with the id 3 in the workspace "probe-ws", named "__user_2__", and the ` +
+		`Terraform state has a permission for every experiment of the role with that id in the workspace "probe-ws". ` +
+		serversOwnSaid + ", which deleted this permission with it, and its id was given to a role that the server made " +
+		"afterwards"
+
 	permissionImportCommand = "terraform import mlflow_role_permission.<name> '3/experiment/*'"
 )
 
@@ -71,6 +78,8 @@ func TestRolePermissionValidate(t *testing.T) {
 		name      string
 		config    attributes
 		wantError string // empty: valid
+		// wantAbsent is what the error must not say.
+		wantAbsent string
 	}{
 		{name: "every experiment", config: permissionConfig(nil)},
 		{name: "one experiment", config: permissionConfig(attributes{"resource_pattern": "12"})},
@@ -149,6 +158,14 @@ func TestRolePermissionValidate(t *testing.T) {
 			wantError: `got "07/relevance"`,
 		},
 		{
+			// The way that the error shows for a name is a pattern with the
+			// id of the experiment as it was written, which is refused here:
+			// nothing is said of the name.
+			name: "a scorer whose experiment has a zero in front and whose name is not written as a URL has it", config: permissionConfig(attributes{"resource_type": "scorer", "resource_pattern": "012/my scorer"}),
+			wantError:  `got "012/my scorer". For every scorer it is "*".`,
+			wantAbsent: "The server compares the name as a URL has it",
+		},
+		{
 			// Seen on the oldest and the newest tested release: the server
 			// stores this pattern, and it gives nothing for the scorer of
 			// that name, which the pattern with the name as a URL has it does.
@@ -166,9 +183,58 @@ func TestRolePermissionValidate(t *testing.T) {
 			config: permissionConfig(attributes{"resource_type": "scorer", "resource_pattern": "12/Az09_.~-"}),
 		},
 		{
+			name:   "a scorer with a letter of two bytes, and one with a percent sign in its name",
+			config: permissionConfig(attributes{"resource_type": "scorer", "resource_pattern": "12/qualit%C3%A9%2050%25"}),
+		},
+		{
 			// The server writes the digits in upper case and compares exactly.
+			// What was meant is open, and the error has the pattern of both.
 			name: "a scorer with hexadecimal digits in lower case", config: permissionConfig(attributes{"resource_type": "scorer", "resource_pattern": "12/a%2fb"}),
-			wantError: `For the scorer "a%2fb" of the experiment 12 that is "12/a%252fb".`,
+			wantError: `got "12/a%2fb". For every scorer it is "*". The server compares the name as a URL has it: every ` +
+				`character but letters, digits, "-", ".", "_" and "~" as a % and two hexadecimal digits in upper case. What ` +
+				`was written has sequences of that form, and is not what the server writes for any name. For the scorer ` +
+				`"a/b" of the experiment 12, which is how those sequences read, the pattern is "12/a%2Fb"; for a scorer ` +
+				`whose name is "a%2fb", with each % as a part of it, it is "12/a%252fb".`,
+		},
+		{
+			// A name has one spelling. The server writes a letter as it is, so
+			// it stores this pattern for nothing: the scorer "Abc" is
+			// compared with "12/Abc".
+			name: "a scorer with a sequence for a character that stays as it is", config: permissionConfig(attributes{"resource_type": "scorer", "resource_pattern": "12/%41bc"}),
+			wantError: `For the scorer "Abc" of the experiment 12, which is how those sequences read, the pattern is ` +
+				`"12/Abc"; for a scorer whose name is "%41bc", with each % as a part of it, it is "12/%2541bc".`,
+		},
+		{
+			name: "a scorer with sequences beside a character that the server writes as one", config: permissionConfig(attributes{"resource_type": "scorer", "resource_pattern": "12/my%20scorer v2"}),
+			wantError: `For the scorer "my scorer v2" of the experiment 12, which is how those sequences read, the pattern ` +
+				`is "12/my%20scorer%20v2"; for a scorer whose name is "my%20scorer v2", with each % as a part of it, it is ` +
+				`"12/my%2520scorer%20v2".`,
+		},
+		{
+			// The server writes a name from its bytes in UTF-8, and no name
+			// has this one.
+			name: "a scorer with a sequence that is no text", config: permissionConfig(attributes{"resource_type": "scorer", "resource_pattern": "12/%FF"}),
+			wantError: `The sequences of that form in what was written are not the bytes of a text in UTF-8, which is what ` +
+				`the server writes a name from. For a scorer whose name is "%FF", with each % as a part of it, the pattern ` +
+				`is "12/%25FF".`,
+		},
+		{
+			name: "a scorer with half of a letter of two bytes", config: permissionConfig(attributes{"resource_type": "scorer", "resource_pattern": "12/qualit%C3"}),
+			wantError: `For a scorer whose name is "qualit%C3", with each % as a part of it, the pattern is "12/qualit%25C3".`,
+		},
+		{
+			name: "a scorer with a percent sign that starts no sequence", config: permissionConfig(attributes{"resource_type": "scorer", "resource_pattern": "12/50%"}),
+			wantError: `in upper case. For the scorer "50%" of the experiment 12 that is "12/50%25".`,
+		},
+		{
+			// The server writes a space as %20, and a plus sign is a character
+			// of a name like any other.
+			name: "a scorer with a plus sign in its name", config: permissionConfig(attributes{"resource_type": "scorer", "resource_pattern": "12/a+b"}),
+			wantError: `in upper case. For the scorer "a+b" of the experiment 12 that is "12/a%2Bb".`,
+		},
+		{
+			name:   "a scorer with a plus sign as the server writes it",
+			config: permissionConfig(attributes{"resource_type": "scorer", "resource_pattern": "12/a%2Bb"}),
 		},
 		{
 			name: "a scorer without a name", config: permissionConfig(attributes{"resource_type": "scorer", "resource_pattern": "12/"}),
@@ -217,6 +283,9 @@ func TestRolePermissionValidate(t *testing.T) {
 				return
 			}
 			wantDiagnostics(t, diagnostics, tc.wantError)
+			if tc.wantAbsent != "" {
+				wantAbsent(t, diagnostics, tc.wantAbsent)
+			}
 		})
 	}
 }
@@ -721,7 +790,23 @@ func TestRolePermissionRead(t *testing.T) {
 			wantWarnings: []string{
 				anotherRole, anotherRoleSaid, "Nothing moves a role to another workspace",
 				"which deleted this permission with it", "The resource leaves the state, and the plan shows a create",
+				"and for the role that has the id now where the configuration has the number written out.",
 			},
+			wantAbsent: []string{"the apply refuses it"},
+		},
+		{
+			// The role that took the id is one in which the server keeps what
+			// one user holds directly, in the workspace of the state, and it
+			// has a permission for the type and the pattern, which the user
+			// holds and no role of the configuration gives.
+			name:  "the role_id belongs to a role of the server's own: the resource leaves the state",
+			state: permissionProbe(nil), answer: serversOwn,
+			wantWarnings: []string{
+				anotherRole, serversOwnRoleSaid, "The resource leaves the state, and the plan shows a create",
+				"Where the configuration has the number written out, the create is for the role that has the id now, and " +
+					"the apply refuses it, because that role is one of the server's own.",
+			},
+			wantAbsent: []string{"Nothing moves a role", "The role is one of the server's own"},
 		},
 		{
 			// A state from before the read that completes an import has no
@@ -861,6 +946,17 @@ func TestRolePermissionUpdate(t *testing.T) {
 			script:    func(t *testing.T, server *scripted) { server.on(roleGetRoute, newcomerRole(t)) },
 			wantState: permissionProbe(nil), wantRequests: []string{roleRead},
 			wantErrors: []string{anotherRole, anotherRoleSaid, "Nothing was changed. Plan again: the resource leaves the state."},
+		},
+		{
+			// In the workspace of the state, with a permission for the type
+			// and the pattern under the id of the state: what a user holds
+			// directly is not changed.
+			name: "the role_id belongs to a role of the server's own: nothing is sent", config: manage,
+			script:    func(t *testing.T, server *scripted) { server.on(roleGetRoute, serversOwn(t)) },
+			wantState: permissionProbe(nil), wantRequests: []string{roleRead},
+			wantErrors: []string{
+				anotherRole, serversOwnRoleSaid, "Nothing was changed. Plan again: the resource leaves the state.",
+			},
 		},
 		{
 			// The id of the state is that of another permission of the role by
@@ -1042,6 +1138,14 @@ func TestRolePermissionDelete(t *testing.T) {
 			script:       func(t *testing.T, server *scripted) { server.on(roleGetRoute, newcomerRole(t)) },
 			wantRequests: []string{roleRead},
 			wantWarnings: []string{"The role permission was gone already", anotherRoleSaid, "Nothing was removed."},
+		},
+		{
+			// What a user holds directly is not revoked by the destroy of a
+			// permission of a role that is gone.
+			name:         "the role_id belongs to a role of the server's own: nothing is removed",
+			script:       func(t *testing.T, server *scripted) { server.on(roleGetRoute, serversOwn(t)) },
+			wantRequests: []string{roleRead},
+			wantWarnings: []string{"The role permission was gone already", serversOwnRoleSaid, "Nothing was removed."},
 		},
 		{
 			// The id of the state is that of another permission of the role by
@@ -1325,7 +1429,8 @@ func TestScorerNameAsStored(t *testing.T) {
 		"my scorer/v2":   "my%20scorer%2Fv2",
 		"a+b=c&d":        "a%2Bb%3Dc%26d",
 		"qualit\u00e9":   "qualit%C3%A9",
-		"my%20scorer/v2": "my%20scorer%2Fv2",
+		"my%20scorer/v2": "my%2520scorer%2Fv2",
+		"%41bc":          "%2541bc",
 		"50%":            "50%25",
 		"a%2fb":          "a%252fb",
 		"":               "",

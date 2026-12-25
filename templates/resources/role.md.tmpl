@@ -108,11 +108,19 @@ role is deleted, so the `id` in a state can come to belong to another role.
   nothing moves a role: the resource leaves the state with a warning, and the
   plan shows a create. An update and a destroy that find such a role change and
   delete nothing.
-- Where it is in the same workspace, it cannot be told from the role of the
-  state under another name. The read warns that the name differs and says both
-  readings, and the plan shows the name of the configuration, which an apply
-  would give to that role. If the role was replaced and not renamed, take the
-  resource out of the state with `terraform state rm <address>` first.
+- Where it is a role `__user_<id>__` of the server's own, the provider sees it
+  too, in whatever workspace it is: nobody can rename a role into one, so it is
+  not the role of the state under another name. The server makes such a role
+  the first time a user creates something in a workspace or is granted a
+  permission of its own there, which makes it the role that most often gets an
+  `id` again. The resource leaves the state in the same way, and that role is
+  neither renamed nor deleted.
+- Where it is any other role in the same workspace, it cannot be told from the
+  role of the state under another name. The read warns that the name differs
+  and says both readings, and the plan shows the name of the configuration,
+  which an apply would give to that role. If the role was replaced and not
+  renamed, take the resource out of the state with
+  `terraform state rm <address>` first.
 
 ## Who can manage roles
 

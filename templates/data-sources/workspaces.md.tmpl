@@ -15,8 +15,13 @@ description: |-
 
 The list is sorted by name, and a `for` expression makes a map of it whose keys
 are the names. With `for_each` over that map, each instance is known by the
-name of its workspace, so a workspace that comes or goes adds or removes one
-instance and leaves the others as they are.
+name of its workspace, so a new workspace adds one experiment and leaves the
+others alone.
+
+A workspace that was deleted, or that the provider's user is no longer shown,
+does not take its instance out of the state: the read of that instance fails,
+and [Workspaces](../guides/workspaces.md#a-workspace-that-is-replaced-or-deleted)
+has the way on.
 
 ## The list is what the server shows the provider's user
 

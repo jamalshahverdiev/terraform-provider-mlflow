@@ -3,10 +3,11 @@ package provider
 import (
 	"context"
 	"fmt"
-	"regexp"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -260,27 +261,40 @@ func (r *rolePermissionResource) Configure(
 	r.data = providerDataFrom(req.ProviderData, &resp.Diagnostics)
 }
 
-// scorerKey is the pattern of a permission for one scorer: the id of its
-// experiment as the server gives it out, a slash, and the name of the
-// scorer as a URL has it. The server builds the pattern it compares with
-// from the name with every character percent-encoded but letters, digits
-// and "-", ".", "_" and "~", the hexadecimal digits in upper case: a
-// permission for "12/my scorer" is stored, and gives nothing for the scorer
-// of that name, where "12/my%20scorer" does.
-var scorerKey = regexp.MustCompile(`^(0|[1-9][0-9]*)/((?:[A-Za-z0-9_.~-]|%[0-9A-F]{2})+)$`)
+// scorerKey reports whether a text is the pattern of a permission for one
+// scorer: the id of its experiment as the server gives it out, a slash, and
+// the name of the scorer as a URL has it. The server builds the pattern it
+// compares with from the name, and compares exactly: a permission for
+// "12/my scorer" is stored, and gives nothing for the scorer of that name,
+// where "12/my%20scorer" does.
+//
+// So a name has one spelling, the one the server writes, and nothing else
+// is a key. A sequence for a character that the server leaves as it is, as
+// in "12/%41bc" for the scorer "Abc", one with a hexadecimal digit in lower
+// case, and one for bytes that are no text are each stored and give nothing
+// to anybody. What is written is therefore read back to the name, and the
+// name written again as the server writes it: the two are the same text, or
+// the pattern is none.
+func scorerKey(pattern string) bool {
+	experiment, written, found := strings.Cut(pattern, "/")
+	if !found || written == "" || !experimentIDPattern.MatchString(experiment) {
+		return false
+	}
+	name, err := url.PathUnescape(written)
+	return err == nil && utf8.ValidString(name) && scorerNameAsStored(name) == written
+}
 
-// scorerNameAsStored writes the name of a scorer as the pattern of a
-// permission has it. What is written that way already, a "%" with two
-// hexadecimal digits in upper case, stays as it is.
+// scorerNameAsStored writes the name of a scorer as the server writes it
+// into the pattern it compares with: the bytes of the name in UTF-8, each
+// as a "%" and two hexadecimal digits in upper case but letters, digits and
+// "-", ".", "_" and "~", which stay as they are. A "%" of the name is
+// written that way too.
 func scorerNameAsStored(name string) string {
 	var stored strings.Builder
 	for i := 0; i < len(name); i++ {
 		switch b := name[i]; {
 		case b >= 'A' && b <= 'Z', b >= 'a' && b <= 'z', b >= '0' && b <= '9', strings.IndexByte("_.~-", b) >= 0:
 			stored.WriteByte(b)
-		case b == '%' && i+2 < len(name) && isUpperHex(name[i+1]) && isUpperHex(name[i+2]):
-			stored.WriteString(name[i : i+3])
-			i += 2
 		default:
 			fmt.Fprintf(&stored, "%%%02X", b)
 		}
@@ -288,8 +302,29 @@ func scorerNameAsStored(name string) string {
 	return stored.String()
 }
 
-func isUpperHex(b byte) bool {
-	return (b >= '0' && b <= '9') || (b >= 'A' && b <= 'F')
+// scorerNameHint says, for a text that is no name of a scorer as the server
+// writes it, how the server writes the name that was meant. A text without
+// a sequence is a name written as it is. One with sequences may be meant
+// either way, as the name they stand for or as a name with a "%" in it, and
+// the hint has the pattern of both.
+func scorerNameHint(experiment, written string) string {
+	const asURL = " The server compares the name as a URL has it: every character but letters, digits, \"-\", \".\", " +
+		"\"_\" and \"~\" as a % and two hexadecimal digits in upper case."
+	asWritten := experiment + "/" + scorerNameAsStored(written)
+	name, err := url.PathUnescape(written)
+	switch {
+	case err != nil || name == written:
+		return fmt.Sprintf("%s For the scorer %q of the experiment %s that is %q.", asURL, written, experiment, asWritten)
+	case !utf8.ValidString(name):
+		return fmt.Sprintf("%s The sequences of that form in what was written are not the bytes of a text in UTF-8, "+
+			"which is what the server writes a name from. For a scorer whose name is %q, with each %% as a part of it, "+
+			"the pattern is %q.", asURL, written, asWritten)
+	default:
+		return fmt.Sprintf("%s What was written has sequences of that form, and is not what the server writes for any "+
+			"name. For the scorer %q of the experiment %s, which is how those sequences read, the pattern is %q; for a "+
+			"scorer whose name is %q, with each %% as a part of it, it is %q.",
+			asURL, name, experiment, experiment+"/"+scorerNameAsStored(name), written, asWritten)
+	}
 }
 
 // skillKey reports whether a text is what the newest tested release takes
@@ -360,7 +395,7 @@ func brokenTarget(resourceType, pattern, permission types.String) []rule {
 				"and without leading zeros; got %q. For every experiment it is %q.", pattern.ValueString(), everyObject)})
 		}
 	case resourceTypeScorer:
-		if one && !scorerKey.MatchString(pattern.ValueString()) {
+		if one && !scorerKey(pattern.ValueString()) {
 			detail := fmt.Sprintf("The pattern of a permission for one scorer is the id of its experiment, as the server "+
 				"gives it out, a slash and the name of the scorer, such as 12/relevance; got %q. For every scorer it is "+
 				"%q.", pattern.ValueString(), everyObject)
@@ -368,9 +403,7 @@ func brokenTarget(resourceType, pattern, permission types.String) []rule {
 			// is written, and the error can show the way.
 			if experiment, name, found := strings.Cut(pattern.ValueString(), "/"); found && name != "" &&
 				experimentIDPattern.MatchString(experiment) {
-				detail += fmt.Sprintf(" The server compares the name as a URL has it: every character but letters, "+
-					"digits, \"-\", \".\", \"_\" and \"~\" as a %% and two hexadecimal digits in upper case. For the "+
-					"scorer %q of the experiment %s that is %q.", name, experiment, experiment+"/"+scorerNameAsStored(name))
+				detail += scorerNameHint(experiment, name)
 			}
 			rules = append(rules, rule{attrResourcePattern, invalidPattern, detail})
 		}
@@ -504,24 +537,27 @@ func (m rolePermissionModel) permissionOf(role client.Role) (client.RolePermissi
 
 // anotherRole reports whether a role that the server has under the role_id
 // of the state is not the role the permission was created for: see
-// roleOfAnotherWorkspace. What such a role holds for the type and the
-// pattern is a permission of somebody else: every workspace that the server
-// creates gets roles with a permission for the workspace itself.
+// notTheRoleKept. What such a role holds for the type and the pattern is a
+// permission of somebody else: every workspace that the server creates gets
+// roles with a permission for the workspace itself.
 func (m rolePermissionModel) anotherRole(role client.Role) bool {
-	return roleOfAnotherWorkspace(m.RoleWorkspace, role)
+	return notTheRoleKept(m.RoleWorkspace, role)
 }
 
-// roleOfAnotherWorkspace reports whether a role that the server has under
-// an id is not the role that a state kept the workspace of. A database may
-// give the id of a role that was deleted to the next one, and SQLite does.
-// Nothing moves a role to another workspace, so a role in another one than
-// the state has is such a role, and what it has, its permissions and its
-// holders, belongs to somebody else. A role that took the id in the same
-// workspace cannot be told from the role of the state, as for mlflow_role.
-// A state without the workspace is one that an import has not completed
-// yet.
-func roleOfAnotherWorkspace(kept types.String, role client.Role) bool {
-	return isSet(kept) && kept.ValueString() != role.Workspace
+// notTheRoleKept reports whether a role that the server has under an id is
+// not the role that a state kept the workspace of. A database may give the
+// id of a role that was deleted to the next one, and SQLite does. Nothing
+// moves a role to another workspace, so a role in another one than the
+// state has is such a role, and what it has, its permissions and its
+// holders, belongs to somebody else. So is a role of the server's own, in
+// whatever workspace: no state is about one, and no role becomes one (see
+// givenAgain), and what it has is what one user holds directly. Any other
+// role that took the id in the same workspace cannot be told from the role
+// of the state, as for mlflow_role. A state without the workspace is one
+// that an import has not completed yet, whose read refuses a role of the
+// server's own before it asks this.
+func notTheRoleKept(kept types.String, role client.Role) bool {
+	return role.Direct() || isSet(kept) && kept.ValueString() != role.Workspace
 }
 
 // anotherRolePermissionSummary titles what is said of such a role.
@@ -532,10 +568,9 @@ const anotherRolePermissionSummary = "The role of the permission is another one 
 // text.
 func (m rolePermissionModel) anotherRoleText(role client.Role) string {
 	return fmt.Sprintf("The server has a role with the id %d in the workspace %q, named %q, and the Terraform state "+
-		"has a permission for %s of the role with that id in the workspace %q. Nothing moves a role to another "+
-		"workspace: the role of the state was deleted, which deleted this permission with it, and its id was given to "+
-		"another one, as a server does whose database is SQLite.",
-		role.ID, role.Workspace, role.Name, m.target(), m.RoleWorkspace.ValueString())
+		"has a permission for %s of the role with that id in the workspace %q. %s",
+		role.ID, role.Workspace, role.Name, m.target(), m.RoleWorkspace.ValueString(),
+		givenAgain(role, ", which deleted this permission with it"))
 }
 
 // importID is what `terraform import` takes for the permission.
@@ -748,9 +783,7 @@ func (r *rolePermissionResource) Read(ctx context.Context, req resource.ReadRequ
 	case state.anotherRole(role):
 		// What this role holds for the type and the pattern is not the
 		// permission of the state, and is not read as it.
-		resp.Diagnostics.AddWarning(anotherRolePermissionSummary, state.anotherRoleText(role)+" The resource leaves "+
-			"the state, and the plan shows a create: for the role of the configuration where role_id takes the id of "+
-			"an mlflow_role, and for the role that has the id now where the configuration has the number written out.")
+		resp.Diagnostics.AddWarning(anotherRolePermissionSummary, state.anotherRoleText(role)+createAfterAnotherRole(role))
 		resp.State.RemoveResource(ctx)
 		return
 	}

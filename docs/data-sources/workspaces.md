@@ -18,8 +18,8 @@ data "mlflow_workspaces" "shown" {}
 
 # One experiment in each of them. The list becomes a map whose keys are the
 # names of the workspaces, so each experiment is known to Terraform by the
-# name of its workspace, and a workspace that comes or goes adds or removes
-# one experiment and leaves the others alone.
+# name of its workspace, and a new workspace adds one experiment and leaves
+# the others alone.
 resource "mlflow_experiment" "sandbox" {
   for_each = { for workspace in data.mlflow_workspaces.shown.workspaces : workspace.name => workspace }
 
@@ -34,8 +34,13 @@ output "workspace_names" {
 
 The list is sorted by name, and a `for` expression makes a map of it whose keys
 are the names. With `for_each` over that map, each instance is known by the
-name of its workspace, so a workspace that comes or goes adds or removes one
-instance and leaves the others as they are.
+name of its workspace, so a new workspace adds one experiment and leaves the
+others alone.
+
+A workspace that was deleted, or that the provider's user is no longer shown,
+does not take its instance out of the state: the read of that instance fails,
+and [Workspaces](../guides/workspaces.md#a-workspace-that-is-replaced-or-deleted)
+has the way on.
 
 ## The list is what the server shows the provider's user
 

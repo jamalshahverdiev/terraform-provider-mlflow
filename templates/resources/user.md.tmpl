@@ -149,6 +149,14 @@ has none of the roles of the one before.
 Where the new account has another `id`, the provider sees it: the resource
 leaves the state with a warning, the plan shows a create, and the apply fails
 because the name is taken. Import the account, or delete it on the server.
+
+An update and a destroy read the user first as well, because their requests
+name it by its name: with a plan that was saved, or made without a refresh, or
+when the account changed after the plan, an update of another account is an
+error that says to plan again, and sends neither the administrator rights nor
+the password; a destroy deletes nothing, says so in a warning, and the resource
+leaves the state.
+
 PostgreSQL gives no `id` twice. SQLite gives the `id` of its newest user to the
 next one when that user is deleted, and such an account cannot be told from the
 one before: the plan stays empty, and the state goes on naming a

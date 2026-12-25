@@ -5,41 +5,88 @@ its line to "Unreleased"; a release turns that section into its notes.
 
 ## Unreleased
 
-- Data source `mlflow_role`: a role of MLflow's basic-auth app, looked up by its
-  workspace and its name, with its `id`, its description and what it lets:
-  `permissions`, sorted by type and pattern. It is how a configuration gets the
-  `id` of a role it does not manage, such as the roles `admin` and `user` that
-  the server makes for every workspace, to give the role to a user with an
-  `mlflow_role_assignment`. The server shows the roles of a workspace to an
-  administrator and to every user who holds a role there; for everybody else
-  the error says whether the server has no such workspace or the provider's
-  user holds no role in it. A role `__user_<id>__`, in which the server keeps
-  the permissions of a single user, is not looked up.
-- Data source `mlflow_user`: a user of MLflow's basic-auth app, looked up by its
-  name, with its `id` and whether it is an administrator. It asks for no
-  administrator, unlike the resource: every user reads itself with it, and an
-  administrator every user.
-- Data source `mlflow_workspace`: a workspace, looked up by its name among the
-  workspaces the server shows the provider's user, with its description and its
-  default artifact root. It works for a member of a workspace on every
-  supported release, also on the releases of MLflow from 3.16.0 on and before
-  3.18.0, which refuse a holder of a role the read of a single workspace. For
-  a workspace that is not shown, the
-  error says whether it does not exist or the provider's user has no role in
-  it.
-- Data source `mlflow_workspaces`: the workspaces the server shows the
-  provider's user, sorted by name, each with its description and its default
-  artifact root: every workspace for an administrator, and for another user
-  those in which it was given a role.
-- A guide, [Access management](docs/guides/access-management.md): a team with
-  its workspace, its role, its users and what each may do in one configuration,
-  when the role that the server made for a workspace is looked up, who can
-  apply what, and how the people who are on a server already come under
-  Terraform. The guide to importing has an import block for each resource of
-  access management, and one that imports a role by its name through the data
-  source.
-- The error for a role that is imported by its name names the data source that
-  finds its id.
+- A destroy of `mlflow_webhook` disables the webhook and gives it the name
+  `deleted-<id>` before it deletes it. MLflow keeps a deleted webhook for good,
+  shows it nowhere, and refuses to move a workspace to the workspace `default`
+  while a webhook of the one has the name of a webhook of the other, the deleted
+  ones included. Under the name it had, a webhook that was destroyed once stood
+  in the way of every later workspace with a webhook of that name. A webhook
+  that an older version of the provider destroyed keeps its name on the server.
+- The error for a registered model that the server refuses to rename or destroy
+  because of a permission also covers a rename to a name that a user holds a
+  permission for (MLflow 3.18.0 on), and says when Terraform takes a permission
+  of the same configuration out of the way by itself: when its
+  `resource_pattern` is a reference to the name of the model.
+- The error for a resource that needs an administrator, on a server that does
+  not say who the provider's user is, says that instead of naming a user
+  without a name.
+- The error for an object whose workspace the server no longer has says that
+  the next apply can create the object again, besides importing it from where
+  it is now.
+- Resource `mlflow_workspace`: a workspace of a server that runs with
+  workspaces, with its name, description and default artifact root. One
+  configuration can now create a workspace and what lives in it, and one
+  destroy removes both: see [Workspaces](docs/guides/workspaces.md).
+  `delete_mode` says what a destroy does with what the workspace holds:
+  `RESTRICT`, the default, refuses and says what is there, `SET_DEFAULT` moves it
+  to the workspace `default`, and `CASCADE` deletes it for good. What a destroy
+  of `mlflow_experiment` or `mlflow_webhook` leaves on the server does not
+  count, although the server counts it: a deleted experiment that holds
+  nothing, and a deleted webhook. Such a workspace is destroyed, and they are
+  moved to the workspace `default`. What the provider does not manage counts as
+  well: prompts, evaluation datasets, guardrails, MCP servers and skills. The
+  workspace `default` can be imported and changed and is never deleted. Where
+  the basic-auth app runs, only an administrator can create, change or delete a
+  workspace. Its roles are `mlflow_role` resources, and its trace archival
+  configuration is not managed.
+- Resource `mlflow_user`: a user of MLflow's basic-auth app, with its name,
+  its password and whether it is an administrator. The password is write-only
+  and in no plan and no state, has at least 12 characters on every release of
+  MLflow, and is sent when the user is created and when `password_wo_version`
+  changes. A user that was imported can be managed without a password and keeps
+  the one it has; with a password in the configuration, the first apply after
+  the import sets it. The provider neither changes the password of the user it
+  logs in as, nor takes its administrator rights away, nor deletes it: each is
+  an error of the plan. The server deletes the roles of a user and the
+  permissions of its own with it: the plan of a destroy, and of another
+  `username`, which replaces the user, says in a warning which those are, and
+  the destroy says it once more. Another `username` that a user of the server
+  already has is an error of the plan, before the user is deleted. A user is in
+  no workspace, and its import ID is its name. Only an administrator can manage
+  users.
+- Resource `mlflow_role`: a role of MLflow's basic-auth app, with its name, its
+  workspace and its description. A new name is an update in place, and the role
+  keeps its id, its permissions and the users who hold it; another workspace
+  replaces it. The provider asks the server for the workspace before it creates
+  a role in it: a release before MLflow 3.18.0 stores a role for a workspace it
+  does not have. The server deletes the permissions of a role with it and takes
+  it from the users who hold it: the plan of a destroy, and of another
+  `workspace`, says in a warning what the role has and how many users hold it,
+  and the destroy says it once more. A name that a role of the workspace has is
+  an error with the import command of that role. The roles `admin` and `user`
+  that the server makes for a workspace can be imported and managed like any
+  other; a role `__user_<id>__`, in which the server keeps the permissions of a
+  single user, cannot. The import ID is the id of the role, with the workspace
+  in front on a server that has workspaces. An administrator can manage every
+  role, and a user who holds `MANAGE` on a workspace the roles of that
+  workspace. A role whose id the server gave to
+  a role of another workspace after it was deleted, as a server on SQLite does,
+  leaves the state with a warning, and neither an update nor a destroy touches
+  the other role.
+- Resource `mlflow_role_permission`: one permission of a role, with the type of
+  the objects it is for, the pattern that says which of them, and what it lets.
+  The permission changes in place, and everything else replaces it. A pattern
+  is `*` or the id or the name of one object, which the server compares
+  exactly; the id of an experiment is held to the form the server gives it out
+  in, on every release. The plan refuses a type and a permission that the
+  release of the server does not have, such as `DENY` before MLflow 3.17.0. A
+  second permission for a type and a pattern that the role has already is an
+  error with the import command of the first. The import ID is the id of the
+  role, the type and the pattern, such as `5/registered_model/fraud-detection`.
+  `role_workspace` is the workspace of the role, by which the provider knows the
+  role: a permission whose `role_id` the server gave to a role of another
+  workspace leaves the state with a warning, and what that role holds is neither
+  changed nor removed.
 - Resource `mlflow_role_assignment`: the assignment of a role of MLflow's
   basic-auth app to a user, by the name of the user and the id of the role. Both
   replace it, and nothing of it changes in place. It is in the workspace of its
@@ -83,100 +130,39 @@ its line to "Unreleased"; a release turns that section into its notes.
   user holds there: the permission is read off the roles of the workspace
   where the server shows those, and the plan fails with an error where it does
   not; it is never taken for a permission that is gone.
-- The plan and the destroy of an `mlflow_user` warn only of what a delete takes
-  away: a role of the server's own that holds nothing, which is what a revoked
-  permission leaves, is no reason for a warning any more. The warning of the
-  plan says that Terraform destroys what the same configuration manages of the
-  roles and permissions of the user first.
-- The error for the rename of a registered model also covers the second thing
-  the server refuses from MLflow 3.18.0 on: a rename to a name that a user
-  holds a permission for directly.
-- The error for a workspace that the server refuses to show says who reads one
-  on which release: MLflow 3.16.0 up to 3.18.0 refuses the read to everybody
-  but an administrator, a holder of a role in the workspace included, and from
-  3.18.0 on a role in the workspace is enough. The pages said that a role was
-  enough from 3.16.0 on.
-- Resource `mlflow_role`: a role of MLflow's basic-auth app, with its name, its
-  workspace and its description. A new name is an update in place, and the role
-  keeps its id, its permissions and the users who hold it; another workspace
-  replaces it. The provider asks the server for the workspace before it creates
-  a role in it: a release before MLflow 3.18.0 stores a role for a workspace it
-  does not have. The server deletes the permissions of a role with it and takes
-  it from the users who hold it: the plan of a destroy, and of another
-  `workspace`, says in a warning what the role has and how many users hold it,
-  and the destroy says it once more. A name that a role of the workspace has is
-  an error with the import command of that role. The roles `admin` and `user`
-  that the server makes for a workspace can be imported and managed like any
-  other; a role `__user_<id>__`, in which the server keeps the permissions of a
-  single user, cannot. The import ID is the id of the role, with the workspace
-  in front on a server that has workspaces. An administrator can manage every
-  role, and a user who holds `MANAGE` on a workspace the roles of that
-  workspace. A role whose id the server gave to
-  a role of another workspace after it was deleted, as a server on SQLite does,
-  leaves the state with a warning, and neither an update nor a destroy touches
-  the other role.
-- Resource `mlflow_role_permission`: one permission of a role, with the type of
-  the objects it is for, the pattern that says which of them, and what it lets.
-  The permission changes in place, and everything else replaces it. A pattern
-  is `*` or the id or the name of one object, which the server compares
-  exactly; the id of an experiment is held to the form the server gives it out
-  in, on every release. The plan refuses a type and a permission that the
-  release of the server does not have, such as `DENY` before MLflow 3.17.0. A
-  second permission for a type and a pattern that the role has already is an
-  error with the import command of the first. The import ID is the id of the
-  role, the type and the pattern, such as `5/registered_model/fraud-detection`.
-  `role_workspace` is the workspace of the role, by which the provider knows the
-  role: a permission whose `role_id` the server gave to a role of another
-  workspace leaves the state with a warning, and what that role holds is neither
-  changed nor removed.
-- The error for the rename or the destroy of a registered model that a
-  permission of a role names says when Terraform takes such a permission out of
-  the way by itself: when its `resource_pattern` is a reference to the name of
-  the model.
-- Resource `mlflow_user`: a user of MLflow's basic-auth app, with its name,
-  its password and whether it is an administrator. The password is write-only
-  and in no plan and no state, has at least 12 characters on every release of
-  MLflow, and is sent when the user is created and when `password_wo_version`
-  changes. A user that was imported can be managed without a password and keeps
-  the one it has; with a password in the configuration, the first apply after
-  the import sets it. The provider neither changes the password of the user it
-  logs in as, nor takes its administrator rights away, nor deletes it: each is
-  an error of the plan. The server deletes the roles of a user and the
-  permissions of its own with it: the plan of a destroy, and of another
-  `username`, which replaces the user, says in a warning which those are, and
-  the destroy says it once more. Another `username` that a user of the server
-  already has is an error of the plan, before the user is deleted. A user is in
-  no workspace, and its import ID is its name. Only an administrator can manage
-  users.
-- The error for a resource that needs an administrator, on a server that does
-  not say who the provider's user is, says that instead of naming a user
-  without a name.
-- Resource `mlflow_workspace`: a workspace of a server that runs with
-  workspaces, with its name, description and default artifact root. One
-  configuration can now create a workspace and what lives in it, and one
-  destroy removes both: see [Workspaces](docs/guides/workspaces.md).
-  `delete_mode` says what a destroy does with what the workspace holds:
-  `RESTRICT`, the default, refuses and says what is there, `SET_DEFAULT` moves it
-  to the workspace `default`, and `CASCADE` deletes it for good. What a destroy
-  of `mlflow_experiment` or `mlflow_webhook` leaves on the server does not
-  count, although the server counts it: a deleted experiment that holds
-  nothing, and a deleted webhook. Such a workspace is destroyed, and they are
-  moved to the workspace `default`. What the provider does not manage counts as
-  well: prompts, evaluation datasets, guardrails, MCP servers and skills. The
-  workspace `default` can be imported and changed and is never deleted. Where
-  the basic-auth app runs, only an administrator can create, change or delete a
-  workspace. The roles of a workspace and its trace archival configuration are
-  not managed.
-- A destroy of `mlflow_webhook` disables the webhook and gives it the name
-  `deleted-<id>` before it deletes it. MLflow keeps a deleted webhook for good,
-  shows it nowhere, and refuses to move a workspace to the workspace `default`
-  while a webhook of the one has the name of a webhook of the other, the deleted
-  ones included. Under the name it had, a webhook that was destroyed once stood
-  in the way of every later workspace with a webhook of that name. A webhook
-  that an older version of the provider destroyed keeps its name on the server.
-- The error for an object whose workspace the server no longer has says that
-  the next apply can create the object again, besides importing it from where
-  it is now.
+- Data source `mlflow_role`: a role of MLflow's basic-auth app, looked up by its
+  workspace and its name, with its `id`, its description and what it lets:
+  `permissions`, sorted by type and pattern. It is how a configuration gets the
+  `id` of a role it does not manage, such as the roles `admin` and `user` that
+  the server makes for every workspace, to give the role to a user with an
+  `mlflow_role_assignment`. The server shows the roles of a workspace to an
+  administrator and to every user who holds a role there; for everybody else
+  the error says whether the server has no such workspace or the provider's
+  user holds no role in it. A role `__user_<id>__`, in which the server keeps
+  the permissions of a single user, is not looked up.
+- Data source `mlflow_user`: a user of MLflow's basic-auth app, looked up by its
+  name, with its `id` and whether it is an administrator. It asks for no
+  administrator, unlike the resource: every user reads itself with it, and an
+  administrator every user.
+- Data source `mlflow_workspace`: a workspace, looked up by its name among the
+  workspaces the server shows the provider's user, with its description and its
+  default artifact root. It works for a member of a workspace on every
+  supported release, also on the releases of MLflow from 3.16.0 on and before
+  3.18.0, which refuse a holder of a role the read of a single workspace. For
+  a workspace that is not shown, the
+  error says whether it does not exist or the provider's user has no role in
+  it.
+- Data source `mlflow_workspaces`: the workspaces the server shows the
+  provider's user, sorted by name, each with its description and its default
+  artifact root: every workspace for an administrator, and for another user
+  those in which it was given a role.
+- A guide, [Access management](docs/guides/access-management.md): a team with
+  its workspace, its role, its users and what each may do in one configuration,
+  when the role that the server made for a workspace is looked up, who can
+  apply what, and how the people who are on a server already come under
+  Terraform. The guide to importing has an import block for each resource of
+  access management, and one that imports a role by its name through the data
+  source.
 
 ## v0.2.0
 

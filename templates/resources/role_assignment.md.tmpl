@@ -99,8 +99,11 @@ somebody created after deleting the ones of this assignment.
   gives the `id` of its newest role to the next one too, and nothing moves a
   role to another workspace: where the role under `role_id` is in another one,
   the assignment leaves the state with a warning, and a destroy takes that
-  role from nobody. Where it is in the same workspace, nothing tells the two
-  roles apart:
+  role from nobody. The same holds where it is a role `__user_<id>__` of the
+  server's own, in whatever workspace: nobody can rename a role into one, and
+  a destroy would take from a user the role in which the server keeps what it
+  holds directly. Where it is any other role in the same workspace, nothing
+  tells the two roles apart:
   [`mlflow_role`](role.md#a-role-that-was-deleted-and-created-again-on-the-server)
   has what to do then.
 

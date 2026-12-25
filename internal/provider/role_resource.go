@@ -147,6 +147,10 @@ func (r *roleResource) ModifyPlan(
 // answer the destroy will refuse to act on, is left to the destroy: its
 // plan is also made for a resource whose server is gone. A question that
 // fails is said in the warning, as the destroy says it.
+//
+// A plan that was made without a refresh may find the id with another role
+// than the one of the state. The destroy deletes nothing of that role, and
+// says so: what it holds is not what this plan deletes.
 func (r *roleResource) warnOfWhatGoes(
 	ctx context.Context, state roleModel, replacedIn types.String, diags *diag.Diagnostics,
 ) {
@@ -176,6 +180,7 @@ func (r *roleResource) warnOfWhatGoes(
 		diags.AddWarning(roleGoesSummary, fmt.Sprintf("%s, and with it its permissions and the assignments of the "+
 			"users who hold it.%s What those are is not known, because the provider could not ask: %s\n\n%s",
 			start, end, sentence(roleKind.explain(err, workspaceOfProvider)), managedFirst))
+	case state.anotherRole(held.role):
 	case held.anything():
 		diags.AddWarning(roleGoesSummary, fmt.Sprintf("%s, and with it %s.%s\n\n%s", start, held.text("holds", "hold"),
 			end, managedFirst))
@@ -498,19 +503,60 @@ const anotherRoleSummary = "The role is another one than the one in the state"
 // anotherRole reports whether a role that the server has under the id of
 // the state is not the role of the state. Nothing moves a role to another
 // workspace, so a role that is in another one got the id after the role of
-// the state was deleted. A role has no time of creation: one that took the
+// the state was deleted, and so did a role of the server's own: see
+// givenAgain. A role has no time of creation: any other role that took the
 // id in the same workspace cannot be told from the role of the state.
 func (m roleModel) anotherRole(role client.Role) bool {
-	return m.Workspace.ValueString() != role.Workspace
+	return role.Direct() || m.Workspace.ValueString() != role.Workspace
 }
 
 // anotherRoleText says what the server holds under the id of the state,
 // and how it came to. What the operation does about it follows the text.
 func (m roleModel) anotherRoleText(role client.Role) string {
 	return fmt.Sprintf("The server has a role with the id %d in the workspace %q, named %q, and the Terraform state "+
-		"has that id for the role %q in the workspace %q. Nothing moves a role to another workspace: the role of the "+
-		"state was deleted, and its id was given to another one, as a server does whose database is SQLite.",
-		role.ID, role.Workspace, role.Name, m.Name.ValueString(), m.Workspace.ValueString())
+		"has that id for the role %q in the workspace %q. %s",
+		role.ID, role.Workspace, role.Name, m.Name.ValueString(), m.Workspace.ValueString(), givenAgain(role, ""))
+}
+
+// givenAgain says how a role that is not the role of a state came to have
+// the id that the state has, which is the sentence that follows what the
+// server holds under that id. tookAlong is what the delete of the role of
+// the state did to the resource that is a part of it, and is empty for the
+// role itself.
+//
+// Two things tell such a role for certain. One is its workspace, because
+// nothing moves a role. The other is a name of the server's own: no state
+// has a role in which the server keeps what one user holds directly, because
+// the validator, the create and the import refuse one, and no role of a
+// state becomes one, because the server refuses the prefix to every rename.
+// The server makes such a role whenever a user creates something or is
+// granted something, so it is the role that most often gets an id that
+// SQLite gives out again.
+func givenAgain(role client.Role, tookAlong string) string {
+	if role.Direct() {
+		return fmt.Sprintf("A name that starts with %s is that of a role of the server's own, in which MLflow keeps the "+
+			"permissions that a single user holds directly, and nobody can rename a role into one: the role of the state "+
+			"was deleted%s, and its id was given to a role that the server made afterwards, as a server does whose "+
+			"database is SQLite.", client.DirectPermissionsPrefix, tookAlong)
+	}
+	return fmt.Sprintf("Nothing moves a role to another workspace: the role of the state was deleted%s, and its id was "+
+		"given to another one, as a server does whose database is SQLite.", tookAlong)
+}
+
+// createAfterAnotherRole says what follows for a permission or an assignment
+// that leaves the state because the role under its role_id is another one
+// than the role it was for: the create that the plan shows, and for which
+// role. With the id of a role of the server's own written out in the
+// configuration, that create is one the apply refuses, as it refuses every
+// permission and every assignment for such a role.
+func createAfterAnotherRole(role client.Role) string {
+	const leaves = " The resource leaves the state, and the plan shows a create: for the role of the configuration " +
+		"where role_id takes the id of an mlflow_role"
+	if role.Direct() {
+		return leaves + ". Where the configuration has the number written out, the create is for the role that has the " +
+			"id now, and the apply refuses it, because that role is one of the server's own."
+	}
+	return leaves + ", and for the role that has the id now where the configuration has the number written out."
 }
 
 // roleInList looks for a role by its id in the list of a workspace. The
@@ -692,6 +738,15 @@ func roleUpdateFailure(
 //
 // There is no switch that a destroy of a role with holders waits for:
 // permissions and assignments hold no data, and can be given again.
+//
+// The delete names the role by its id and nothing else, so the look is also
+// what holds the role to the one of the state, and a look that fails sends
+// nothing: the id may belong to another role by now. The one failure that
+// the delete follows is a refusal of the basic-auth app. To a user who is no
+// administrator that is the answer for a role that is gone and for one of a
+// workspace the user does not manage, and the delete of either is refused in
+// the same way: the server deletes nothing for that user that the look
+// would have held back, and what its refusal leaves open is asked for.
 func (r *roleResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state roleModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -710,6 +765,10 @@ func (r *roleResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 	case client.IsNotFound(lookErr):
 		// Somebody deleted the role first, which is what the destroy wanted,
 		// and nothing can be said of what went with it.
+		return
+	case lookErr != nil && !client.IsPermissionDenied(lookErr):
+		resp.Diagnostics.AddError(summary, fmt.Sprintf("The provider reads a role before it deletes it, and that failed: "+
+			"%s\n\nNothing was deleted.", sentence(roleFailure(roleKind, lookErr, workspaceOfState))))
 		return
 	case lookErr == nil && state.anotherRole(held.role):
 		// The id belongs to another role now, as the read says of such a
