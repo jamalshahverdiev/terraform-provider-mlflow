@@ -38,10 +38,21 @@ const promptsShareNames = "MLflow keeps its prompts in the model registry, where
 // release does not rename or delete a model while a role holds a
 // permission on exactly its name, because the permission would then apply
 // to whatever takes the name next. The server's message names the role.
+//
+// The model cannot tell whether that permission is a resource of the same
+// configuration, so the text says when such a one is out of the way in
+// time: both CLIs destroy a permission that is replaced before they update
+// the model its pattern refers to, and create it again afterwards. With
+// create_before_destroy on the permission, or without the reference, the
+// permission is still there when the rename arrives.
 const grantsBlock = "MLflow's basic-auth app refuses to rename or delete a registered model while a role holds a " +
 	"permission on exactly its name: the permission would otherwise come to apply to another model. The message " +
-	"above names the role. An administrator has to remove that permission of the role, or change it to one that " +
-	"does not name this model, before the model can be renamed or destroyed. The registered model was not changed."
+	"above names the role. That permission has to be removed, or changed to one that does not name this model, " +
+	"before the model can be renamed or destroyed. The registered model was not changed.\n\nWhere the permission " +
+	"is an mlflow_role_permission of this configuration, Terraform takes it away before it renames or destroys the " +
+	"model, and gives it to the new name afterwards, when its resource_pattern is a reference to the name of this " +
+	"resource and not the name written out, and when the permission has no create_before_destroy in its " +
+	"lifecycle block."
 
 // aliasOfPrompt is the error for an alias that a resource is to take under
 // its care and that belongs to a prompt. Prompts have aliases as models

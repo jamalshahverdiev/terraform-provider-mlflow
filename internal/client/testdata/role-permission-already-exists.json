@@ -1,0 +1,1 @@
+{"error_code": "RESOURCE_ALREADY_EXISTS", "message": "Role permission (role_id=3, resource_type=experiment, resource_pattern=*) already exists.", "sqlstate": "KAM00", "error_class": "RESOURCE_ALREADY_EXISTS"}

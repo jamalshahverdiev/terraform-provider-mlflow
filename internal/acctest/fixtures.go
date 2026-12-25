@@ -46,6 +46,22 @@ func (target Target) User(t *testing.T) (username, password string) {
 // created, as Workspace does: the default workspace comes without the role.
 func (target Target) Member(t *testing.T, workspace string) (username, password string) {
 	t.Helper()
+	return target.holder(t, workspace, client.MemberRole)
+}
+
+// Manager is Member for the other role the server makes with a workspace:
+// its holder may manage the workspace, which is what the basic-auth app
+// asks of a user who is not an administrator and manages the roles of a
+// workspace and their permissions.
+func (target Target) Manager(t *testing.T, workspace string) (username, password string) {
+	t.Helper()
+	return target.holder(t, workspace, client.ManagerRole)
+}
+
+// holder creates an account that is not an administrator and gives it a
+// role that the server made with a workspace.
+func (target Target) holder(t *testing.T, workspace, roleName string) (username, password string) {
+	t.Helper()
 	admin := target.Client(t)
 	roles, err := admin.ListRoles(t.Context(), workspace)
 	if err != nil {
@@ -53,7 +69,7 @@ func (target Target) Member(t *testing.T, workspace string) (username, password 
 	}
 	username, password = target.User(t)
 	for _, role := range roles {
-		if role.Name != client.MemberRole {
+		if role.Name != roleName {
 			continue
 		}
 		// Gone with the user, or with the workspace, whichever the test
@@ -63,8 +79,7 @@ func (target Target) Member(t *testing.T, workspace string) (username, password 
 		}
 		return username, password
 	}
-	t.Fatalf("the workspace %q on %q has no role %q; its roles are %+v",
-		workspace, target.Server, client.MemberRole, roles)
+	t.Fatalf("the workspace %q on %q has no role %q; its roles are %+v", workspace, target.Server, roleName, roles)
 	return "", ""
 }
 

@@ -2,15 +2,15 @@
 page_title: "Importing existing objects"
 subcategory: ""
 description: |-
-  How to bring experiments, registered models, aliases, webhooks, the objects of the AI Gateway, workspaces and users that already exist under Terraform: the ids, import blocks, generated configuration, and what to look at afterwards.
+  How to bring experiments, registered models, aliases, webhooks, the objects of the AI Gateway, workspaces, users, roles and their permissions that already exist under Terraform: the ids, import blocks, generated configuration, and what to look at afterwards.
 ---
 
 # Importing existing objects
 
 Everything this provider manages can be imported. The provider never takes over
 an object on its own. Where the name of an experiment, a registered model, an
-alias, a gateway secret, a model definition, an endpoint, a workspace or a user is taken, the create fails, and the
-error gives the import command for the object that holds it. The command is missing where the provider's user may not read
+alias, a gateway secret, a model definition, an endpoint, a workspace, a user or a role is taken, the create fails, and the
+error gives the import command for the object that holds it. So does the create of a permission that its role has already. The command is missing where the provider's user may not read
 that object, which on a server with workspaces is so for what other users created.
 
 **Import a webhook and a budget policy before the first apply.** Neither has a name
@@ -31,6 +31,8 @@ one, and the server calls the receiver of the webhook twice.
 | [`mlflow_gateway_budget_policy`](../resources/gateway_budget_policy.md) | the id of the budget policy | `bp-3f2b8c1e5d474a9b8e069c1d2f7a4b35` |
 | [`mlflow_workspace`](../resources/workspace.md) | the name of the workspace | `team-a` |
 | [`mlflow_user`](../resources/user.md) | the name of the user | `alice` |
+| [`mlflow_role`](../resources/role.md) | the id of the role, a number | `5` |
+| [`mlflow_role_permission`](../resources/role_permission.md) | the id of the role, the type and the pattern | `5/registered_model/fraud-detection` |
 
 The MLflow UI shows the id of an experiment in the address of its page. MLflow's
 own command lists all of them:
@@ -79,7 +81,9 @@ in front: `team-a/12`, `team-a/fraud-detection`,
 `team-a/fraud-detection/champion`, `team-a/s-3f2b8c1e5d474a9b8e069c1d2f7a4b35`. Without it, the object is looked for in the
 workspace of the provider configuration. A workspace and a user are in no
 workspace, and their ids take nothing in front: the name of a user may have a
-slash in it, and all of the id is read as the name. After an import with a workspace in
+slash in it, and all of the id is read as the name. The id of a permission of a
+role takes nothing in front either: the permission is in the workspace of its
+role. After an import with a workspace in
 front, set `workspace` in the resource to the same name: otherwise the next plan
 wants to replace the object with one in the provider's workspace.
 
@@ -222,6 +226,24 @@ sets that password, and the one the account had is gone. For an administrator,
 `is_admin = true` belongs in the resource before the first apply: without it
 the plan takes the rights away. [`mlflow_user`](../resources/user.md#import) has
 the rest, and what holds for the user the provider itself logs in as.
+
+
+## Roles and their permissions
+
+A role of MLflow's basic-auth app is imported by its id, a number, and a
+permission by the id of its role, its type and its pattern. The server lists the
+roles of a workspace, each with its id and its permissions, and on a server
+without workspaces the workspace is `default`:
+
+```shell
+curl --user admin "$MLFLOW_TRACKING_URI/api/3.0/mlflow/roles/list?workspace=team-a"
+```
+
+The list also has the roles `__user_<id>__`, in which the server keeps what a
+single user holds directly. Those are not imported. A role keeps the users who
+hold it through an import, and nothing of them shows in the state.
+[`mlflow_role`](../resources/role.md#import) and
+[`mlflow_role_permission`](../resources/role_permission.md#import) have the rest.
 
 ## What to look at after an import
 

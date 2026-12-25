@@ -30,10 +30,13 @@ Databricks is covered by the Databricks provider, not by this one.
 | Budget policies of the AI Gateway | [`mlflow_gateway_budget_policy`](resources/gateway_budget_policy.md) | |
 | Workspaces | [`mlflow_workspace`](resources/workspace.md) | |
 | Users of the basic-auth app | [`mlflow_user`](resources/user.md) | |
+| Roles of the basic-auth app | [`mlflow_role`](resources/role.md) | |
+| Permissions of a role | [`mlflow_role_permission`](resources/role_permission.md) | |
 | The server itself | | [`mlflow_server`](data-sources/server.md) |
 
 Runs, traces and the versions of a model come from training code and are not
-managed here. Neither are the roles and the permissions of a user.
+managed here. Neither is who holds a role, nor the permissions that a single
+user holds.
 
 Guides:
 

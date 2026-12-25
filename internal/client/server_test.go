@@ -32,6 +32,12 @@ func TestServerDetection(t *testing.T) {
 	forbidden := reply{status: http.StatusForbidden, body: testdata(t, "forbidden.txt")}
 	nonAdmin := ok(`{"is_basic_auth":true,"user":{"id":2,"is_admin":false,"username":"probe-user"}}`)
 	newest := capability.Version{Major: 3, Minor: 18, Patch: 1}
+	// In an expected text these stand for the address of the server of the
+	// case, and for its host and port.
+	const (
+		itsAddress = "{address of the server}"
+		itsHost    = "{host of the server}"
+	)
 
 	tests := []struct {
 		name   string
@@ -201,7 +207,7 @@ func TestServerDetection(t *testing.T) {
 			name:   "a login page instead of the version",
 			routes: map[string]reply{versionRoute: ok(loginPage)},
 			wantErr: []string{
-				"GET /version at http://127.0.0.1", `an HTML page titled "Sign in to Example SSO"`,
+				"GET /version at " + itsAddress, `an HTML page titled "Sign in to Example SSO"`,
 				"authenticating proxy",
 			},
 			wantRequests: 1,
@@ -225,7 +231,7 @@ func TestServerDetection(t *testing.T) {
 			name:   "a host name the server does not accept",
 			routes: map[string]reply{serverInfoRoute: {status: 403, body: testdata(t, "host-refused.txt")}},
 			wantErr: []string{
-				"refuses requests addressed to the host \"127.0.0.1:",
+				"refuses requests addressed to the host \"" + itsHost + "\"",
 				"--allowed-hosts or the MLFLOW_SERVER_ALLOWED_HOSTS environment variable",
 				"GET /api/3.0/mlflow/server-info: HTTP 403",
 				"Invalid Host header",
@@ -282,14 +288,14 @@ func TestServerDetection(t *testing.T) {
 		{
 			name:         "a login page instead of server-info",
 			routes:       map[string]reply{serverInfoRoute: ok(loginPage)},
-			wantErr:      []string{"GET /api/3.0/mlflow/server-info at http://127.0.0.1", "authenticating proxy"},
+			wantErr:      []string{"GET /api/3.0/mlflow/server-info at " + itsAddress, "authenticating proxy"},
 			wantRequests: 2,
 		},
 		{
 			name:   "server-info is not JSON",
 			routes: map[string]reply{serverInfoRoute: ok(`{"store_type": `)},
 			wantErr: []string{
-				"GET /api/3.0/mlflow/server-info at http://127.0.0.1", "the answer is not the JSON MLflow sends",
+				"GET /api/3.0/mlflow/server-info at " + itsAddress, "the answer is not the JSON MLflow sends",
 			},
 			wantRequests: 2,
 		},
@@ -337,13 +343,13 @@ func TestServerDetection(t *testing.T) {
 		{
 			name:         "users/current without a user",
 			routes:       map[string]reply{userRoute: ok(`{"is_basic_auth":true}`)},
-			wantErr:      []string{"GET /api/2.0/mlflow/users/current at http://127.0.0.1", `the answer has no "user"`},
+			wantErr:      []string{"GET /api/2.0/mlflow/users/current at " + itsAddress, `the answer has no "user"`},
 			wantRequests: 3,
 		},
 		{
 			name:         "a login page instead of users/current",
 			routes:       map[string]reply{userRoute: ok(loginPage)},
-			wantErr:      []string{"GET /api/2.0/mlflow/users/current at http://127.0.0.1", "authenticating proxy"},
+			wantErr:      []string{"GET /api/2.0/mlflow/users/current at " + itsAddress, "authenticating proxy"},
 			wantRequests: 3,
 		},
 		{
@@ -383,8 +389,12 @@ func TestServerDetection(t *testing.T) {
 			if err == nil {
 				t.Fatalf("Server() = %+v, want an error with %q", got, tc.wantErr)
 			}
+			// Where the server of a case listens is known only now. It is the
+			// IPv4 loopback as a rule, and the IPv6 one on a machine that has
+			// no port left on the first.
+			address := strings.NewReplacer(itsAddress, server.URL, itsHost, strings.TrimPrefix(server.URL, "http://"))
 			for _, want := range tc.wantErr {
-				if !strings.Contains(err.Error(), want) {
+				if want = address.Replace(want); !strings.Contains(err.Error(), want) {
 					t.Errorf("error = %q\nwant it to contain %q", err, want)
 				}
 			}

@@ -59,9 +59,10 @@ refuses it nor warns. It is not tested until this list names it, so try a
 release of MLflow that is newer than the list on a server of your own first.
 What a newer release may have more of is left to such a server: the
 [events](../resources/webhook.md#events) of a webhook, the routing strategy and
-the fallback strategy of an [endpoint](../resources/gateway_endpoint.md), and the
+the fallback strategy of an [endpoint](../resources/gateway_endpoint.md), the
 budget unit, the duration unit, the target scope and the budget action of a
-[budget policy](../resources/gateway_budget_policy.md).
+[budget policy](../resources/gateway_budget_policy.md), and the resource type
+and the permission of a [role permission](../resources/role_permission.md).
 
 A server does not always tell its version: the basic-auth app of some releases
 refuses the question to a user who is not an administrator. The provider then
@@ -98,11 +99,17 @@ the secret of a webhook, the plan replaces the
 cannot remove the ` + "`auth_config`" + ` of a gateway secret, the
 [` + "`mlflow_gateway_secret`" + `](../resources/gateway_secret.md) resource.
 
+The row about ` + "`DENY`" + ` is for one value of the ` + "`permission`" + ` of a
+[` + "`mlflow_role_permission`" + `](../resources/role_permission.md): an older
+server does not know the word, and the plan says so.
+
 The rows about workspaces are for the
 [` + "`mlflow_workspace`" + `](../resources/workspace.md) resource. Every other resource
 takes a ` + "`workspace`" + ` on a server that runs with workspaces, and needs nothing
-more for it: the [guide to workspaces](workspaces.md) has the rules. The one
-exception is [` + "`mlflow_user`" + `](../resources/user.md): a user is in no workspace.
+more for it: the [guide to workspaces](workspaces.md) has the rules. Two
+resources take none. A [` + "`mlflow_user`" + `](../resources/user.md) is in no
+workspace, and a [` + "`mlflow_role_permission`" + `](../resources/role_permission.md)
+is in the workspace of its role.
 
 The AI Gateway is switched on unless the server was started with
 ` + "`%[1]s=false`" + `. A release that does not have that
@@ -134,8 +141,18 @@ checks neither, and lets every user read, change and delete every workspace.
 A user is managed by an administrator alone as well. The server lets every
 other user read itself and no other user, and lets whoever may manage a
 workspace create a user that it can then neither read nor delete, so the
-provider asks for an administrator before it sends anything. The roles and the
-permissions of a user are given through the API of the server, as shown below.
+provider asks for an administrator before it sends anything.
+
+The roles of a workspace and their permissions are another matter. Besides an
+administrator, the server lets a user manage them who holds ` + "`MANAGE`" + ` on the
+workspace through a role, such as the role ` + "`admin`" + ` that the server makes for
+each workspace it creates: that user creates, changes and deletes the roles of
+its workspace and their permissions, and those of no other workspace. Every
+other user with a role in a workspace reads the roles there. A server without
+workspaces keeps its roles in ` + "`default`" + `, with the same rule. So the provider
+asks for no administrator, and the server says what it refuses. Giving a role to
+a user, and a permission to a single user, is not managed by the provider: both
+go through the API of the server, as shown below for a role.
 
 What the server refuses is an error that says ` + "`Permission denied`" + ` and names
 the object. Four things follow from the table:

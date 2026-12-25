@@ -1,0 +1,1 @@
+{"error_code": "INVALID_PARAMETER_VALUE", "message": "Invalid resource_pattern 'probe-run' for resource_type='run'. This resource type supports only wildcard ('*') grants.", "sqlstate": "KAM00", "error_class": "INVALID_PARAMETER_VALUE"}

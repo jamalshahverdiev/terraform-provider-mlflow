@@ -171,7 +171,7 @@ func TestEverySchema(t *testing.T) {
 		"resource mlflow_webhook", "resource mlflow_gateway_secret", "resource mlflow_gateway_model_definition",
 		"resource mlflow_gateway_endpoint", "resource mlflow_gateway_budget_policy", "data source mlflow_gateway_endpoint",
 		"data source mlflow_gateway_model_definition", "data source mlflow_gateway_secret", "resource mlflow_workspace",
-		"resource mlflow_user",
+		"resource mlflow_user", "resource mlflow_role", "resource mlflow_role_permission",
 	} {
 		if !names[registered] {
 			t.Errorf("the %s is not registered", registered)
@@ -387,11 +387,13 @@ func plain(t *testing.T, value tftypes.Value) any {
 	return out
 }
 
-// notInAWorkspace are the resources whose objects live in no workspace: a
-// workspace itself, and a user of the basic-auth app. Their import ID has
-// no workspace in front, and what holds every other resource to the
+// notInAWorkspace are the resources that name no workspace: a workspace
+// itself and a user of the basic-auth app, which live in none, and a
+// permission of a role, which is in the workspace of its role and has the
+// id of that role where another resource has its workspace. Their import ID
+// has no workspace in front, and what holds every other resource to the
 // conventions of the workspaces holds these to having none.
-var notInAWorkspace = []string{"mlflow_workspace", "mlflow_user"}
+var notInAWorkspace = []string{"mlflow_workspace", "mlflow_user", "mlflow_role_permission"}
 
 // importedWhole are those of notInAWorkspace whose import ID is a name that
 // may hold any character, a slash included, and the attribute the name goes
@@ -467,7 +469,9 @@ func TestImportExamplesAreIDsTheResourcesTake(t *testing.T) {
 					t.Errorf("%s imports a %s", path, found[1])
 				}
 				withWorkspaces := i == 1
-				server := &scripted{t: t, workspaces: withWorkspaces}
+				// A role exists only where the basic-auth app runs, and its
+				// import with a workspace in front asks the server.
+				server := &scripted{t: t, workspaces: withWorkspaces, auth: typeName == roleType}
 				state, diagnostics := server.configured(nil).importing(typeName, found[2])
 				wantDiagnostics(t, diagnostics)
 				switch {

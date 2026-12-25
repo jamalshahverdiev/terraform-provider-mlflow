@@ -107,7 +107,21 @@ const (
 	// a workspace, and only a server that has their routes.
 	MCPServers Feature = "mcp_servers"
 	Skills     Feature = "skills"
-	Auth       Feature = "auth"
+	// Auth is what the basic-auth app keeps for an administrator: its
+	// users. Roles is what it also lets a user manage who may manage a
+	// workspace: the roles of that workspace and their permissions.
+	Auth  Feature = "auth"
+	Roles Feature = "roles"
+	// RolePermissionParts is a permission of a role for the parts of an
+	// object, each as a type of its own: the runs, traces, assessments,
+	// logged models and review queues of an experiment, and the versions of
+	// a registered model, a prompt, a scorer and an MCP server. An older
+	// server answers each of those types as one it does not know.
+	RolePermissionParts Feature = "role_permission_parts"
+	// RolePermissionDeny is the permission of a role that takes away what
+	// another permission gives. An older server answers the word as one it
+	// does not know.
+	RolePermissionDeny Feature = "role_permission_deny"
 )
 
 // Requirement is one row of the table: what a feature needs from the server.
@@ -174,9 +188,31 @@ var table = []Requirement{
 	},
 	{Feature: MCPServers, Label: "MCP servers", Since: Version{Major: 3, Minor: 15}, SQLStore: true, NotManaged: true},
 	{Feature: Skills, Label: "Skills", Since: Version{Major: 3, Minor: 18}, SQLStore: true, NotManaged: true},
-	// The users of the basic-auth app. Its roles and permissions are on the
-	// same routes and have no resource yet, so the label does not name them.
+	// The users of the basic-auth app, which only an administrator manages.
+	// The assignment of a role to a user and the permissions that a user
+	// holds directly have no resource yet, so no label names them.
 	{Feature: Auth, Label: "Users", Since: Version{Major: 3, Minor: 13}, AuthApp: true, Admin: true},
+	// No administrator is asked for: the app lets a user who may manage a
+	// workspace manage its roles, and the server says what it refuses.
+	{Feature: Roles, Label: "Roles and their permissions", Since: Version{Major: 3, Minor: 13}, AuthApp: true},
+	{
+		Feature: RolePermissionParts, Label: "Role permissions for runs, traces and the other parts of an object",
+		Since: Version{Major: 3, Minor: 17}, AuthApp: true,
+	},
+	{
+		Feature: RolePermissionDeny, Label: "The permission DENY of a role",
+		Since: Version{Major: 3, Minor: 17}, AuthApp: true,
+	},
+}
+
+// ModelGrantsChecked returns the first release whose basic-auth app refuses
+// to rename a registered model while a permission of a role names exactly
+// that model: seen on 3.18.0 and not on 3.17.0. The delete of such a model
+// is refused one patch release later, seen on 3.18.1 and not on 3.18.0.
+// Nothing the provider sends depends on either: it is what the pages and
+// the tests say a server does.
+func ModelGrantsChecked() (rename, remove Version) {
+	return Version{Major: 3, Minor: 18}, Version{Major: 3, Minor: 18, Patch: 1}
 }
 
 // WorkspaceAccessChecked returns the first release whose basic-auth app

@@ -5,6 +5,43 @@ its line to "Unreleased"; a release turns that section into its notes.
 
 ## Unreleased
 
+- Resource `mlflow_role`: a role of MLflow's basic-auth app, with its name, its
+  workspace and its description. A new name is an update in place, and the role
+  keeps its id, its permissions and the users who hold it; another workspace
+  replaces it. The provider asks the server for the workspace before it creates
+  a role in it: a release before MLflow 3.18.0 stores a role for a workspace it
+  does not have. The server deletes the permissions of a role with it and takes
+  it from the users who hold it: the plan of a destroy, and of another
+  `workspace`, says in a warning what the role has and how many users hold it,
+  and the destroy says it once more. A name that a role of the workspace has is
+  an error with the import command of that role. The roles `admin` and `user`
+  that the server makes for a workspace can be imported and managed like any
+  other; a role `__user_<id>__`, in which the server keeps the permissions of a
+  single user, cannot. The import ID is the id of the role, with the workspace
+  in front on a server that has workspaces. An administrator can manage every
+  role, and a user who holds `MANAGE` on a workspace the roles of that
+  workspace. Who holds a role is not managed. A role whose id the server gave to
+  a role of another workspace after it was deleted, as a server on SQLite does,
+  leaves the state with a warning, and neither an update nor a destroy touches
+  the other role.
+- Resource `mlflow_role_permission`: one permission of a role, with the type of
+  the objects it is for, the pattern that says which of them, and what it lets.
+  The permission changes in place, and everything else replaces it. A pattern
+  is `*` or the id or the name of one object, which the server compares
+  exactly; the id of an experiment is held to the form the server gives it out
+  in, on every release. The plan refuses a type and a permission that the
+  release of the server does not have, such as `DENY` before MLflow 3.17.0. A
+  second permission for a type and a pattern that the role has already is an
+  error with the import command of the first. The import ID is the id of the
+  role, the type and the pattern, such as `5/registered_model/fraud-detection`.
+  `role_workspace` is the workspace of the role, by which the provider knows the
+  role: a permission whose `role_id` the server gave to a role of another
+  workspace leaves the state with a warning, and what that role holds is neither
+  changed nor removed.
+- The error for the rename or the destroy of a registered model that a
+  permission of a role names says when Terraform takes such a permission out of
+  the way by itself: when its `resource_pattern` is a reference to the name of
+  the model.
 - Resource `mlflow_user`: a user of MLflow's basic-auth app, with its name,
   its password and whether it is an administrator. The password is write-only
   and in no plan and no state, has at least 12 characters on every release of

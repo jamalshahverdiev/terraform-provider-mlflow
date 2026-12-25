@@ -294,6 +294,20 @@ func TestCheck(t *testing.T) {
 			want: "Users: MLflow 3.13.0 or newer is needed; this server reports 3.12.0",
 		},
 
+		// Roles are for whoever the server lets, so no administrator is
+		// asked for.
+		{name: "roles as a non-admin", info: nonAdmin, feature: Roles},
+		{
+			name: "roles without the auth app", info: noAuth, feature: Roles,
+			want: "Roles and their permissions: the server must run the basic-auth app; this server reports no auth app",
+		},
+		{
+			name: "DENY before the release that has it", info: at(Version{3, 16, 1}), feature: RolePermissionDeny,
+			want: "The permission DENY of a role: MLflow 3.17.0 or newer is needed; this server reports 3.16.1",
+		},
+		{name: "DENY on the first release that has it", info: at(Version{3, 17, 0}), feature: RolePermissionDeny},
+		{name: "DENY for a server that does not tell its release", info: at(Version{}), feature: RolePermissionDeny},
+
 		{
 			name: "an unknown version passes the version requirement", info: at(Version{}), feature: Auth,
 		},
@@ -337,7 +351,7 @@ func TestTableRows(t *testing.T) {
 	want := []Feature{
 		Tracking, Registry, Webhooks, WebhookClearing, Gateway, GatewaySecretClearing, GatewayBudgets,
 		GatewayBudgetEndpointScope, GatewayBudgetUserScope, Workspaces, WorkspaceWrites, WorkspaceDoubleHyphen,
-		MCPServers, Skills, Auth,
+		MCPServers, Skills, Auth, Roles, RolePermissionParts, RolePermissionDeny,
 	}
 	rows := Table()
 	if len(rows) != len(want) {
