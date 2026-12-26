@@ -246,6 +246,18 @@ func WorkspaceReadWithARole() Version {
 	return Version{Major: 3, Minor: 18}
 }
 
+// WorkspaceRootChecked returns the first release that refuses a workspace
+// an artifact root which is neither a URI with a scheme of more than one
+// letter nor an absolute path: read in the source of 3.16.1 and 3.17.0, and
+// seen on 3.18.1 and not on 3.16.0. An older release stores a relative path
+// as it is. It is no row of the table, because nothing the provider sends
+// depends on it: the provider holds the root of every configuration to what
+// the newest tested release takes. It is what a page and the tests say of a
+// workspace that an older release was given such a root.
+func WorkspaceRootChecked() Version {
+	return Version{Major: 3, Minor: 17}
+}
+
 // WorkspaceQuestionRefused reports whether the basic-auth app of a release
 // refuses a user who is not an administrator the question whether the server
 // has a workspace, for a workspace that it has. MLflow 3.16.0 does, and no

@@ -25,6 +25,23 @@ a root whose scheme names a host for the server to connect to, such as `http`,
 `https` or `ftp`, unless the server is set to allow that scheme; the two older
 tested releases store such a root.
 
+**A relative path that an older server stored.** A server before MLflow 3.17.0
+stores a relative path as a root. A workspace with such a root can be imported,
+and the state shows the root as it is, but no configuration can say it: the
+attribute is held to what the newest tested release takes, on every release. To
+keep the root, leave the attribute out and have the plan ignore it:
+
+```hcl
+lifecycle {
+  ignore_changes = [default_artifact_root]
+}
+```
+
+A change of the description then sends the description alone, and the root
+stays what it is. To give the workspace another root, take the `lifecycle`
+block out and set the attribute: while the plan ignores the attribute, a value
+in the configuration changes nothing.
+
 A `default_artifact_root` is for the experiments that are created after it was
 set: an experiment keeps the location it was created with. Each worker process
 of an MLflow server remembers the root of a workspace for a minute. On a server

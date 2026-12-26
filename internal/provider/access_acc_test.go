@@ -2,6 +2,7 @@ package provider_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -153,11 +154,12 @@ type heldGrant struct {
 }
 
 // grantIs is assignmentIs for the permission of a single user that a test
-// has: the roles of the user, read through the second client, have it in a
-// role of the server's own in the workspace of the site, under the id of
-// the state and with what the test expects; and the state says what the
-// server says, the id of the user included, which the server has in the
-// name of that role alone.
+// has: the roles of the user, read through the second client, have it in
+// the role of the workspace of the site that the server named after the id
+// of the user, under the id of the state and with what the test expects;
+// and the state says what the server says, the id of the user included.
+// What the user holds in the role of another user's own permissions is
+// none of its own, and is not looked at.
 func (s site) grantIs(want heldGrant) statecheck.StateCheck {
 	return grantIs{site: s, address: userPermissionAddress, want: want}
 }
@@ -189,13 +191,25 @@ func (c grantIs) check(ctx context.Context, state *tfjson.State) error {
 	if err != nil {
 		return fmt.Errorf("%s: the server does not return the user %q: %w", c.address, c.want.username, err)
 	}
-	onServer, found, err := c.site.grantOf(ctx, c.want.username, c.want.resourceType, c.want.pattern)
-	switch {
-	case err != nil:
-		return fmt.Errorf("%s: %w", c.address, err)
-	case !found:
-		return fmt.Errorf("%s: the user %q holds no permission of its own for the %s %q in the workspace %q",
-			c.address, c.want.username, c.want.resourceType, c.want.pattern, c.site.workspace)
+	roles, err := c.site.admin.ListUserRoles(ctx, c.want.username)
+	if err != nil {
+		return fmt.Errorf("%s: the roles of the user %q: %w", c.address, c.want.username, err)
+	}
+	var onServer client.RolePermission
+	found := false
+	for _, role := range roles {
+		if owner, named := role.DirectUser(); !named || owner != int64(user.ID) || role.Workspace != c.site.workspace {
+			continue
+		}
+		for _, permission := range role.Permissions {
+			if permission.ResourceType == c.want.resourceType && permission.ResourcePattern == c.want.pattern {
+				onServer, found = permission, true
+			}
+		}
+	}
+	if !found {
+		return fmt.Errorf("%s: the user %q holds no permission of its own for the %s %q in the workspace %q: %+v",
+			c.address, c.want.username, c.want.resourceType, c.want.pattern, c.site.workspace, roles)
 	}
 	var problems []string
 	differ := func(what string, got, want any) {
@@ -267,6 +281,72 @@ func (s site) holdsNothing(usernames ...string) func(*terraform.State) error {
 						username, role.Name, role.Workspace, role.Permissions)
 				}
 			}
+		}
+		return nil
+	}
+}
+
+// holdsOnly is the check after a move of an assignment, which asks the
+// server both ways: the roles of the user have the role it was given and
+// not the role that was taken from it, and the holders of the first have
+// the user and those of the second do not.
+func (s site) holdsOnly(username string, given, taken client.Role) func(*terraform.State) error {
+	return func(*terraform.State) error {
+		ctx := context.Background()
+		user, err := s.admin.GetUser(ctx, username)
+		if err != nil {
+			return fmt.Errorf("the user %q: %w", username, err)
+		}
+		roles, err := s.admin.ListUserRoles(ctx, username)
+		if err != nil {
+			return fmt.Errorf("the roles of the user %q: %w", username, err)
+		}
+		for _, role := range []client.Role{given, taken} {
+			wanted := role.ID == given.ID
+			if listed := slices.ContainsFunc(roles, func(held client.Role) bool { return held.ID == role.ID }); listed != wanted {
+				return fmt.Errorf("the roles of the user %q have the role %q (%d): %t, want %t; it holds %+v",
+					username, role.Name, role.ID, listed, wanted, roles)
+			}
+			holders, err := s.admin.ListRoleAssignments(ctx, role.ID)
+			if err != nil {
+				return fmt.Errorf("the holders of the role %q: %w", role.Name, err)
+			}
+			holds := slices.ContainsFunc(holders, func(holder client.RoleAssignment) bool { return holder.UserID == user.ID })
+			if holds != wanted {
+				return fmt.Errorf("the holders of the role %q (%d) have the user %q (%d): %t, want %t; they are %+v",
+					role.Name, role.ID, username, int64(user.ID), holds, wanted, holders)
+			}
+		}
+		return nil
+	}
+}
+
+// givenBeforeTaken reads off the requests of the provider that a move gave
+// the user the new role before it took the old one away, with one request
+// each: a user who never holds less in between than before or after.
+func givenBeforeTaken(requests []acctest.Request, username string, given, taken int64) func(*terraform.State) error {
+	return func(*terraform.State) error {
+		var order []string
+		for _, request := range requests {
+			_, route, isRole := strings.Cut(request.Path, "/api/3.0/mlflow/roles/")
+			if !isRole || route != "assign" && route != "unassign" {
+				continue
+			}
+			var body struct {
+				Username string `json:"username"`
+				RoleID   int64  `json:"role_id"`
+			}
+			if err := json.Unmarshal([]byte(request.Body), &body); err != nil {
+				return fmt.Errorf("the body %q of a request to %s: %w", request.Body, request.Path, err)
+			}
+			order = append(order, fmt.Sprintf("%s %s the role %d for %s", request.Method, route, body.RoleID, body.Username))
+		}
+		want := []string{
+			fmt.Sprintf("POST assign the role %d for %s", given, username),
+			fmt.Sprintf("DELETE unassign the role %d for %s", taken, username),
+		}
+		if !slices.Equal(order, want) {
+			return fmt.Errorf("the provider sent %q for the move of the assignment, want %q", order, want)
 		}
 		return nil
 	}

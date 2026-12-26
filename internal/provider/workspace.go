@@ -230,9 +230,14 @@ func withoutWorkspaces(configured types.String, mlflow *client.Client) (detail s
 }
 
 // importWorkspace takes the workspace an import ID names in front of its
-// first slash and writes it to the state the import makes. A server
-// without workspaces takes none; rest is the import ID that works there.
-// It reports whether the import can go on.
+// first slash and writes it to the state the import makes. It reports
+// whether the import can go on.
+//
+// A server without workspaces reports the default one for everything it
+// holds. That name in front is taken there, as the workspace attribute
+// takes it (see withoutWorkspaces), and selects nothing: the state is the
+// one of an import without it, whose read writes the name. Any other name
+// is a mistake; rest is the import ID that works there.
 func importWorkspace(
 	ctx context.Context, data *providerData, what kind, feature capability.Feature,
 	req resource.ImportStateRequest, resp *resource.ImportStateResponse, workspace, rest string,
@@ -243,10 +248,14 @@ func importWorkspace(
 		return false
 	}
 	if !info.WorkspacesEnabled {
+		if workspace == client.DefaultWorkspace {
+			return true
+		}
 		resp.Diagnostics.AddError(withoutWorkspacesSummary,
 			fmt.Sprintf("The import ID %q names the workspace %q, and the MLflow server at %s runs without "+
-				"workspaces. Import the %s by %s alone: %s.",
-				req.ID, workspace, mlflow.TrackingURI(), what.noun, importedBy(what), rest))
+				"workspaces. Import the %s by %s alone: %s. The one name such a server takes in front is %q, which is "+
+				"what it reports for everything it holds.",
+				req.ID, workspace, mlflow.TrackingURI(), what.noun, importedBy(what), rest, client.DefaultWorkspace))
 		return false
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(attrWorkspace), workspace)...)

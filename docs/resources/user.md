@@ -190,6 +190,10 @@ error that says to plan again, and sends neither the administrator rights nor
 the password; a destroy deletes nothing, says so in a warning, and the resource
 leaves the state.
 
+The plan of a destroy, and of another `username`, reads the user first too,
+before it asks what the user holds: what another account holds is not what the
+plan deletes, and the plan says nothing of it.
+
 PostgreSQL gives no `id` twice. SQLite gives the `id` of its newest user to the
 next one when that user is deleted, and such an account cannot be told from the
 one before: the plan stays empty, and the state goes on naming a

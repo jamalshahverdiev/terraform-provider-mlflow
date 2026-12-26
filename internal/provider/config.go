@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -241,6 +242,54 @@ type providerData struct {
 	// pending names the provider attributes whose values were not known
 	// when the provider was configured. There is no client then.
 	pending []string
+	// deletedRoles and deletedWorkspaces are the ids of the roles and the
+	// names of the workspaces that this provider deleted since it was
+	// configured: see deletedRole.
+	deletedRoles, deletedWorkspaces sync.Map
+}
+
+// roleDeleted writes down that the role which a state named by an id is
+// gone, by a destroy of this provider.
+func (d *providerData) roleDeleted(id int64) {
+	if d != nil {
+		d.deletedRoles.Store(id, struct{}{})
+	}
+}
+
+// workspaceDeleted writes down that a workspace is gone, by a destroy of
+// this provider. The server deletes a workspace with every role in it.
+func (d *providerData) workspaceDeleted(name string) {
+	if d != nil {
+		d.deletedWorkspaces.Store(name, struct{}{})
+	}
+}
+
+// deletedRole reports whether the role that a state names by an id, in a
+// workspace, is one that this provider deleted since it was configured: by
+// the destroy of the role, or by that of its workspace. A CLI configures a
+// provider once for an apply, so such a role went during this apply, and
+// whatever the server has under the id now is another role.
+//
+// The id does not say so on a server whose database is SQLite, which gives
+// the id of the role that was deleted last to the next one. A role that an
+// apply replaces comes back under the id it had, two that it replaces can
+// come back under each other's, and the roles that the server makes for a
+// workspace come back under the ids of those of the workspace that the
+// apply replaced. The server deleted the permissions and the assignments of
+// the old role with it. A resource that takes its role_id from the new one
+// has the id of its state again, to both CLIs there is nothing to change
+// then, and neither asks the provider to apply anything: the state would go
+// on saying that the role has the permission, and that the user holds the
+// role. And under an id that went to another role of the apply, a move
+// would take away from that role what another resource of the same apply
+// has just given it.
+func (d *providerData) deletedRole(id types.Int64, workspace types.String) bool {
+	if d == nil {
+		return false
+	}
+	_, role := d.deletedRoles.Load(id.ValueInt64())
+	_, all := d.deletedWorkspaces.Load(workspace.ValueString())
+	return role || all && isSet(workspace)
 }
 
 // mlflow returns the client, or says why there is none.

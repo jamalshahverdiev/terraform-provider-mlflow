@@ -228,7 +228,8 @@ Optional:
 
 An endpoint is imported by its id. On a server that runs with workspaces the
 workspace can go in front; without it, the endpoint is looked for in the
-workspace of the provider configuration.
+workspace of the provider configuration. A server without workspaces takes
+`default` in front, the one workspace it reports, and no other name.
 
 ```shell
 # By the id of the endpoint.

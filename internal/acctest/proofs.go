@@ -210,10 +210,14 @@ var proofs = map[string]map[Proof]string{
 		ProofRecreate:     rolesBasic,
 	},
 	"mlflow_role_permission": {
-		ProofCreate:       rolesBasic,
-		ProofIdempotent:   rolesBasic,
-		ProofImport:       rolesBasic,
-		ProofUpdate:       rolesBasic,
+		ProofCreate:     rolesBasic,
+		ProofIdempotent: rolesBasic,
+		ProofImport:     rolesBasic,
+		// Of what a permission lets, which keeps its id, and of its role,
+		// which gives it another: the permission is added to the new role
+		// before it is removed from the old one.
+		ProofUpdate: rolesBasic,
+		// By another pattern.
 		ProofReplace:      rolesBasic,
 		ProofDriftChanged: rolesDrift,
 		ProofDriftDeleted: rolesDrift,
@@ -227,12 +231,12 @@ var proofs = map[string]map[Proof]string{
 		ProofCreate:     accessBasic,
 		ProofIdempotent: accessBasic,
 		ProofImport:     accessBasic,
-		// Nothing of an assignment changes in place: both of its arguments
-		// replace it. What is left of this proof is that the step which
-		// updates the permission beside it plans nothing for the assignment.
+		// By another role: the user is given the new one before the old one
+		// is taken from it. An assignment has no id to keep, so what shows
+		// the update is the plan, the order of the two requests, and what
+		// the server says of both roles.
 		ProofUpdate: accessBasic,
-		// By another user. That another role replaces an assignment too is
-		// a step of TestAccUserAccess_workspaceLost, in one place.
+		// By another user.
 		ProofReplace: accessBasic,
 		// All that somebody can change of an assignment behind Terraform's
 		// back is whether it is there: the drift that is undone is that of a

@@ -232,11 +232,18 @@ func TestRolePlan(t *testing.T) {
 			// names the attribute that asks for the replacement.
 			want: roleProbe(attributes{"workspace": elsewhere}), wantReplaces: []string{byPlace},
 			wantWarnings: []string{
-				goes, `Another workspace replaces the role "probe-role" in the workspace "probe-ws", which deletes it first, ` +
+				goes, `Another workspace replaces the role "probe-role" in the workspace "probe-ws", which deletes it, ` +
 					`and with it 2 permissions (READ on every experiment, EDIT on the registered model "probe-model"), and ` +
 					`the assignments of the 2 users who hold it.`,
-				`The role that is created in the workspace "probe-other" has none of it, and another id.`, managed,
+				`The role that is created in the workspace "probe-other" has none of it.`,
+				"A permission and an assignment of the same configuration that take their role_id from this resource are " +
+					"updated in place to the new role: the permission is added to it, and the user is given it. Whatever " +
+					"else the old role has goes with it, and the server does not say so.",
 			},
+			// Nothing is destroyed before a role that is replaced, and the
+			// sentences name no order: with create_before_destroy on the role,
+			// which no provider is told of, the old role is destroyed last.
+			wantAbsent:   []string{managed, "another id", "deletes it first", "after the replacement"},
 			wantRequests: []string{roleRead, roleHolders},
 		},
 		{
@@ -426,6 +433,245 @@ func TestRolePlanWhileTheServerIsDown(t *testing.T) {
 	}
 }
 
+// A role that an apply replaces comes back under the id it had, on a server
+// whose database is SQLite, and so do the roles that the server makes for a
+// workspace that an apply replaces. The server deleted the permissions and
+// the assignments of the old role with it, and a resource that takes its
+// role_id from the new one has the id of its state again. Both CLIs plan
+// such a resource once more during the apply, and leave out the apply of
+// one whose plan is its state. So the plan of a permission and of an
+// assignment leaves open what follows from a role that the same provider
+// deleted since it was configured, and the update makes on the role under
+// the id what went with the old one. Nothing is asked of the role of the
+// state, and nothing is removed: what the role under its id holds is what
+// this apply gave it.
+func TestRoleDeletedByTheSameApply(t *testing.T) {
+	// byRole is a provider that destroyed the role with the id 3, and
+	// byWorkspace one that destroyed the workspace of that role. With each
+	// comes the number of requests it had sent by then.
+	byRole := func(t *testing.T, server *scripted) (*protocol, int) {
+		t.Helper()
+		server.on(roleGetRoute, roleFound(t)).on(roleHoldersRoute, holders(t)).on(roleDeleteRoute, emptyObject(t))
+		mlflow := server.configured(nil)
+		state, diagnostics := mlflow.destroy(roleType, roleProbe(nil))
+		if hasError(diagnostics) || state != nil {
+			t.Fatalf("the destroy of the role left %s: %s", state, texts(diagnostics))
+		}
+		return mlflow, len(server.requests())
+	}
+	byWorkspace := func(t *testing.T, server *scripted) (*protocol, int) {
+		t.Helper()
+		server.on(workspaceDeleteRoute, noContent)
+		mlflow := server.configured(nil)
+		state, diagnostics := mlflow.destroy(workspaceType, workspaceFull(nil))
+		wantDiagnostics(t, diagnostics)
+		wantState(t, state, nil)
+		return mlflow, len(server.requests())
+	}
+	since := func(t *testing.T, server *scripted, before int, want ...string) {
+		t.Helper()
+		if got := server.requests()[before:]; !slices.Equal(got, want) {
+			t.Errorf("the provider sent\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+		}
+	}
+	target := func(t *testing.T) answer { return ok(recorded(t, "role-get-minimal.json")) }
+	const newRead = "3.0:roles/get?role_id=4"
+
+	for name, deleted := range map[string]func(*testing.T, *scripted) (*protocol, int){
+		"by the destroy of the role": byRole, "by the destroy of its workspace": byWorkspace,
+	} {
+		t.Run("an assignment of the role under its id is given again, "+name, func(t *testing.T) {
+			server := &scripted{t: t, auth: true, workspaces: true}
+			mlflow, before := deleted(t, server)
+			plan, diagnostics := mlflow.plan(roleAssignmentType, assignmentProbe(nil), assignmentConfig(nil))
+			wantDiagnostics(t, diagnostics)
+			want := assignmentProbe(attributes{"role_workspace": unknown{}, "user_id": unknown{}})
+			if plan.state.String() != want.String() {
+				t.Errorf("the plan =\n  %s\nwant\n  %s", plan.state, want)
+			}
+			// The role that has the id now is in another workspace, and the
+			// new account of a user that the same apply replaced has another
+			// id.
+			server.on(roleGetRoute, roleWith(t, probeWorkspace, "probe-new")).
+				on(roleAssignRoute, ok(`{"assignment":{"id":9,"role_id":3,"user_id":7}}`)).
+				on(userRolesRoute, rolesHeld(t, probeWorkspace, "probe-new"))
+			state, diagnostics := mlflow.apply(roleAssignmentType, assignmentProbe(nil), assignmentConfig(nil))
+			wantDiagnostics(t, diagnostics)
+			wantState(t, state, assignmentProbe(attributes{"role_workspace": "probe-new", "user_id": int64(7)}))
+			since(t, server, before, roleRead, roleAssign, userRoles)
+		})
+		t.Run("a permission of the role under its id is added again, "+name, func(t *testing.T) {
+			server := &scripted{t: t, auth: true, workspaces: true}
+			mlflow, before := deleted(t, server)
+			plan, diagnostics := mlflow.plan(rolePermissionType, permissionProbe(nil), permissionConfig(nil))
+			wantDiagnostics(t, diagnostics)
+			want := permissionProbe(attributes{"id": unknown{}, "role_workspace": unknown{}})
+			if plan.state.String() != want.String() {
+				t.Errorf("the plan =\n  %s\nwant\n  %s", plan.state, want)
+			}
+			server.on(roleGetRoute, plainRole(t), roleFound(t)).on(permissionAddRoute, permissionAdded(t))
+			state, diagnostics := mlflow.apply(rolePermissionType, permissionProbe(attributes{"id": int64(1)}), permissionConfig(nil))
+			wantDiagnostics(t, diagnostics)
+			wantState(t, state, permissionProbe(nil))
+			since(t, server, before, roleRead, permissionAdd, roleRead)
+		})
+	}
+	// Two roles that an apply replaces can come back under each other's ids.
+	// What the role under the id of the state holds by then is what another
+	// resource of the same apply gave it.
+	t.Run("an assignment that moves away from its id takes nothing from the role under it", func(t *testing.T) {
+		server := &scripted{t: t, auth: true, workspaces: true}
+		mlflow, before := byRole(t, server)
+		server.on(roleGetRoute, target(t)).
+			on(roleAssignRoute, ok(`{"assignment":{"id":9,"role_id":4,"user_id":2}}`)).
+			on(userRolesRoute, rolesHeld(t, `"id":3,"name"`, `"id":4,"name"`))
+		state, diagnostics := mlflow.apply(roleAssignmentType, assignmentProbe(nil), assignmentConfig(attributes{"role_id": int64(4)}))
+		wantDiagnostics(t, diagnostics)
+		wantState(t, state, assignmentProbe(attributes{"role_id": int64(4)}))
+		since(t, server, before, newRead, `POST 3.0:roles/assign {"username":"probe-user","role_id":4}`, userRoles)
+	})
+	t.Run("a permission that moves away from its id removes nothing from the role under it", func(t *testing.T) {
+		server := &scripted{t: t, auth: true, workspaces: true}
+		mlflow, before := byRole(t, server)
+		const added = `{"id":9,"permission":"READ","resource_pattern":"*","resource_type":"experiment","role_id":4}`
+		server.on(roleGetRoute, target(t),
+			ok(strings.Replace(recorded(t, "role-get-minimal.json"), `"permissions":[]`, `"permissions":[`+added+`]`, 1))).
+			on(permissionAddRoute, ok(`{"role_permission":`+added+`}`))
+		state, diagnostics := mlflow.apply(rolePermissionType, permissionProbe(nil), permissionConfig(attributes{"role_id": int64(4)}))
+		wantDiagnostics(t, diagnostics)
+		wantState(t, state, permissionProbe(attributes{"id": int64(9), "role_id": int64(4)}))
+		since(t, server, before, newRead, `POST 3.0:roles/permissions/add {"role_id":4,"resource_type":"experiment",`+
+			`"resource_pattern":"*","permission":"READ"}`, newRead)
+	})
+	// A plan from before the delete promised the values of the state, and an
+	// apply can return no others: it reads, and says to plan again. Neither
+	// CLI asks for this update. Both plan again after the delete, and end the
+	// apply themselves where that plan leaves open what the first one kept.
+	t.Run("an update whose plan kept the values of the state gives nothing on a guess", func(t *testing.T) {
+		server := &scripted{t: t, auth: true, workspaces: true}
+		mlflow, before := byRole(t, server)
+		server.on(userRolesRoute, noRoles(t))
+		state, diagnostics := mlflow.applyPlanned(roleAssignmentType, assignmentProbe(nil), assignmentProbe(nil), assignmentConfig(nil))
+		wantDiagnostics(t, diagnostics, "Cannot change the role assignment", "is not there any more: the user does not hold the role.",
+			"Plan again")
+		wantState(t, state, assignmentProbe(nil))
+		since(t, server, before, userRoles)
+	})
+	// A role that somebody else deleted first is gone to the destroy as well,
+	// and the id is free for the next role all the same.
+	t.Run("a role that the destroy found gone is one that went", func(t *testing.T) {
+		server := (&scripted{t: t, auth: true, workspaces: true}).on(roleGetRoute, roleGone(t))
+		mlflow := server.configured(nil)
+		_, diagnostics := mlflow.destroy(roleType, roleProbe(nil))
+		wantDiagnostics(t, diagnostics)
+		plan, diagnostics := mlflow.plan(rolePermissionType, permissionProbe(nil), permissionConfig(nil))
+		wantDiagnostics(t, diagnostics)
+		if want := permissionProbe(attributes{"id": unknown{}, "role_workspace": unknown{}}); plan.state.String() != want.String() {
+			t.Errorf("the plan =\n  %s\nwant\n  %s", plan.state, want)
+		}
+	})
+	// The role under the id is alive there, and belongs to somebody else:
+	// what refers to it by that id is left as it is.
+	t.Run("a destroy that found another role under the id deleted nothing", func(t *testing.T) {
+		server := (&scripted{t: t, auth: true, workspaces: true}).on(roleGetRoute, newcomerRole(t)).
+			on(roleHoldersRoute, noHolders(t))
+		mlflow := server.configured(nil)
+		_, diagnostics := mlflow.destroy(roleType, roleProbe(nil))
+		wantDiagnostics(t, diagnostics, "The role was gone already", "Nothing was deleted.")
+		kept := permissionProbe(attributes{"role_workspace": "probe-other"})
+		plan, diagnostics := mlflow.plan(rolePermissionType, kept, permissionConfig(nil))
+		wantDiagnostics(t, diagnostics)
+		if plan.state.String() != kept.String() {
+			t.Errorf("the plan =\n  %s\nwant\n  %s", plan.state, kept)
+		}
+	})
+	// A destroy that failed deleted nothing.
+	t.Run("a destroy of the role that failed leaves the plan as it was", func(t *testing.T) {
+		server := (&scripted{t: t, auth: true, workspaces: true}).on(roleGetRoute, roleFound(t)).
+			on(roleHoldersRoute, holders(t)).on(roleDeleteRoute, refusedWith(t, http.StatusBadRequest, "role-permission-invalid-type.json"))
+		mlflow := server.configured(nil)
+		if _, diagnostics := mlflow.destroy(roleType, roleProbe(nil)); !hasError(diagnostics) {
+			t.Fatal("the destroy of the role succeeded, and the case needs one that fails")
+		}
+		plan, diagnostics := mlflow.plan(roleAssignmentType, assignmentProbe(nil), assignmentConfig(nil))
+		wantDiagnostics(t, diagnostics)
+		if plan.state.String() != assignmentProbe(nil).String() {
+			t.Errorf("the plan =\n  %s\nwant\n  %s", plan.state, assignmentProbe(nil))
+		}
+	})
+	// Neither did the destroy of a workspace that failed: its roles are there,
+	// with their permissions and their holders.
+	t.Run("a destroy of the workspace that failed leaves the plans as they were", func(t *testing.T) {
+		server := (&scripted{t: t, auth: true, workspaces: true}).on(workspaceDeleteRoute, badGateway).
+			on(workspaceGetRoute, workspaceFound(t))
+		mlflow := server.configured(nil)
+		if left, diagnostics := mlflow.destroy(workspaceType, workspaceFull(nil)); !hasError(diagnostics) || left == nil {
+			t.Fatalf("the destroy of the workspace left %s and said %q, and the case needs one that fails", left, texts(diagnostics))
+		}
+		for typeName, probe := range map[string][2]attributes{
+			roleAssignmentType: {assignmentProbe(nil), assignmentConfig(nil)},
+			rolePermissionType: {permissionProbe(nil), permissionConfig(nil)},
+		} {
+			plan, diagnostics := mlflow.plan(typeName, probe[0], probe[1])
+			wantDiagnostics(t, diagnostics)
+			if plan.state.String() != probe[0].String() {
+				t.Errorf("the plan of %s =\n  %s\nwant\n  %s", typeName, plan.state, probe[0])
+			}
+		}
+	})
+	// Only what this provider deleted itself is taken for gone.
+	t.Run("the plan of a provider that deleted nothing keeps what follows from the role", func(t *testing.T) {
+		server := &scripted{t: t, auth: true, workspaces: true}
+		mlflow := server.configured(nil)
+		for typeName, probe := range map[string][2]attributes{
+			roleAssignmentType: {assignmentProbe(nil), assignmentConfig(nil)},
+			rolePermissionType: {permissionProbe(nil), permissionConfig(nil)},
+		} {
+			plan, diagnostics := mlflow.plan(typeName, probe[0], probe[1])
+			wantDiagnostics(t, diagnostics)
+			if plan.state.String() != probe[0].String() {
+				t.Errorf("the plan of %s =\n  %s\nwant\n  %s", typeName, plan.state, probe[0])
+			}
+		}
+		wantRequests(t, server)
+	})
+}
+
+// The error of a move that could not take the old role away, or remove the
+// old permission, leaves one request to its reader. It is the request that
+// the provider sends for it itself: the method, the path and the body, as a
+// destroy of the same state sends them.
+func TestRequestsThatAMoveNamesAreTheOnesItSends(t *testing.T) {
+	sent := func(t *testing.T, typeName string, state attributes, script func(server *scripted)) string {
+		t.Helper()
+		server := &scripted{t: t, auth: true, workspaces: true}
+		script(server)
+		_, diagnostics := server.configured(nil).destroy(typeName, state)
+		wantDiagnostics(t, diagnostics)
+		requests := server.requests()
+		last := requests[len(requests)-1]
+		method, rest, _ := strings.Cut(last, " 3.0:")
+		path, body, _ := strings.Cut(rest, " ")
+		return method + " /api/3.0/mlflow/" + path + " with the body " + body
+	}
+	t.Run("the role of an assignment", func(t *testing.T) {
+		want := sent(t, roleAssignmentType, assignmentProbe(nil), func(server *scripted) {
+			server.on(roleGetRoute, roleFound(t)).on(roleHoldersRoute, holders(t)).on(roleUnassignRoute, emptyObject(t))
+		})
+		if got := unassignRequest(probeUser, 3); got != want {
+			t.Errorf("the error names %q, and the provider sends %q", got, want)
+		}
+	})
+	t.Run("the permission of a role", func(t *testing.T) {
+		want := sent(t, rolePermissionType, permissionProbe(nil), func(server *scripted) {
+			server.on(roleGetRoute, roleFound(t)).on(permissionRemoveRoute, emptyObject(t))
+		})
+		if got := removeRequest(3); got != want {
+			t.Errorf("the error names %q, and the provider sends %q", got, want)
+		}
+	})
+}
+
 // A provider block that waits for values of the same apply has no client
 // yet. The plan of a role then asks nobody, and leaves its workspace open.
 func TestRolePlanWhileTheProviderWaits(t *testing.T) {
@@ -446,6 +692,20 @@ func TestRolePlanWhileTheProviderWaits(t *testing.T) {
 	// release of its server has.
 	_, diagnostics = mlflow.plan(rolePermissionType, nil, permissionConfig(attributes{"resource_type": "webhook"}))
 	wantDiagnostics(t, diagnostics)
+	// What follows from the role is left open by such a plan too, for a
+	// role that it does not know: no server has to say so.
+	plan, diagnostics = mlflow.plan(rolePermissionType, permissionProbe(nil), permissionConfig(attributes{"role_id": unknown{}}))
+	wantDiagnostics(t, diagnostics)
+	want = permissionProbe(attributes{"role_id": unknown{}, "id": unknown{}, "role_workspace": unknown{}})
+	if plan.state.String() != want.String() {
+		t.Errorf("the plan of a permission =\n  %s\nwant\n  %s", plan.state, want)
+	}
+	plan, diagnostics = mlflow.plan(roleAssignmentType, assignmentProbe(nil), assignmentConfig(attributes{"role_id": unknown{}}))
+	wantDiagnostics(t, diagnostics)
+	want = assignmentProbe(attributes{"role_id": unknown{}, "role_workspace": unknown{}, "user_id": unknown{}})
+	if plan.state.String() != want.String() {
+		t.Errorf("the plan of an assignment =\n  %s\nwant\n  %s", plan.state, want)
+	}
 }
 
 func TestRoleCreate(t *testing.T) {

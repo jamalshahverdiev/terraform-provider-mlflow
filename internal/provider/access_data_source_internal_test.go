@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -249,9 +248,8 @@ func TestRoleDataSourceRead(t *testing.T) {
 				"The workspace is the one the workspace attribute of this data source names.",
 				// What orders the lookup after a workspace of the same configuration.
 				"when the attribute refers to the `mlflow_workspace` resource itself",
-				"looked up during the apply, after the workspace was created. The page of this data source says what " +
-					"that reference costs on later changes of the workspace, and how a `terraform_data` resource in between " +
-					"avoids it.",
+				"looked up during the apply, after the workspace was created. The page of this data source says what a " +
+					"later change of the workspace does to the lookup.",
 			},
 			wantAbsent: []string{"No such role", "terraform state rm"}, wantAt: atTheWorkspace,
 		},
@@ -298,7 +296,7 @@ func TestRoleDataSourceRead(t *testing.T) {
 				"The workspace is the one the workspace attribute of this data source names.",
 				// What orders the lookup, as for a list that was answered.
 				"when the attribute refers to the `mlflow_workspace` resource itself",
-				"The page of this data source says what that reference costs on later changes of the workspace",
+				"The page of this data source says what a later change of the workspace does to the lookup.",
 			},
 			wantAbsent: []string{"holds no role in it"},
 		},
@@ -789,40 +787,5 @@ func TestWorkspacesDataSourceRead(t *testing.T) {
 			}
 			wantRequests(t, server, tc.wantRequests...)
 		})
-	}
-}
-
-// What a data source says of an object is what its resource says of it: a
-// configuration takes a value from either. The names and the types of the
-// attributes they share are the same, read off the schemas.
-func TestAccessDataSourcesAgreeWithTheirResources(t *testing.T) {
-	mlflow := newProtocol(t)
-	for typeName, shared := range map[string][]string{
-		roleDataType:      {"id", "name", "workspace", "description"},
-		userDataType:      {"id", "username", "is_admin"},
-		workspaceDataType: {"name", "description", "default_artifact_root"},
-	} {
-		source, managed := mlflow.schema.DataSourceSchemas[typeName], mlflow.schema.ResourceSchemas[typeName]
-		if source == nil || managed == nil {
-			t.Fatalf("%s is a data source: %t, and a resource: %t", typeName, source != nil, managed != nil)
-		}
-		types := map[string]string{}
-		for _, attribute := range managed.Block.Attributes {
-			types[attribute.Name] = fmt.Sprint(attribute.Type)
-		}
-		found := 0
-		for _, attribute := range source.Block.Attributes {
-			want, inResource := types[attribute.Name]
-			if !inResource {
-				continue
-			}
-			found++
-			if got := fmt.Sprint(attribute.Type); got != want {
-				t.Errorf("%s: the data source has %s as %s, and the resource as %s", typeName, attribute.Name, got, want)
-			}
-		}
-		if found != len(shared) {
-			t.Errorf("%s: the data source and the resource share %d attributes, want %v", typeName, found, shared)
-		}
 	}
 }

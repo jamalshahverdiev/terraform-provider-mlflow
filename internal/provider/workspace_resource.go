@@ -249,14 +249,22 @@ func refusedWorkspaceName(info capability.ServerInfo, name types.String) (detail
 // refuse. The server would take it for another one, an empty description
 // for none and a root with white space around it for the root without, and
 // the state would not be what the plan said.
-func (m workspaceModel) refusals(ctx context.Context) diag.Diagnostics {
+//
+// kept is the state before an update, and has nothing for a create. A root
+// that the plan leaves as the state has it is not sent, so it is not looked
+// at: a release before capability.WorkspaceRootChecked stored a relative
+// path, and a workspace that was imported with such a root keeps it for as
+// long as the configuration ignores the attribute, while its description
+// changes.
+func (m workspaceModel) refusals(ctx context.Context, kept workspaceModel) diag.Diagnostics {
 	var diags diag.Diagnostics
 	if !m.Description.IsNull() && m.Description.ValueString() == "" {
 		diags.AddAttributeError(path.Root(attrDescription), "The description is empty",
 			"description turned out to be an empty string. Nothing was sent to the server. Leave the attribute out, "+
 				"or make it null, for a workspace without a description.")
 	}
-	if !m.DefaultArtifactRoot.IsNull() && !validArtifactRoot(m.DefaultArtifactRoot.ValueString()) {
+	if !m.DefaultArtifactRoot.IsNull() && !m.DefaultArtifactRoot.Equal(kept.DefaultArtifactRoot) &&
+		!validArtifactRoot(m.DefaultArtifactRoot.ValueString()) {
 		diags.AddAttributeError(path.Root(attrDefaultArtifactRoot), "Invalid artifact root",
 			fmt.Sprintf("default_artifact_root turned out to be %q, and it %s. Nothing was sent to the server.",
 				m.DefaultArtifactRoot.ValueString(), artifactRoot{}.Description(ctx)))
@@ -314,7 +322,7 @@ func (r *workspaceResource) Create(ctx context.Context, req resource.CreateReque
 	}
 	mlflow, info, diags := r.data.server(ctx, capability.WorkspaceWrites)
 	resp.Diagnostics.Append(diags...)
-	resp.Diagnostics.Append(plan.refusals(ctx)...)
+	resp.Diagnostics.Append(plan.refusals(ctx, workspaceModel{})...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -444,7 +452,7 @@ func (r *workspaceResource) Update(ctx context.Context, req resource.UpdateReque
 	}
 	mlflow, _, diags := r.data.server(ctx, capability.WorkspaceWrites)
 	resp.Diagnostics.Append(diags...)
-	resp.Diagnostics.Append(plan.refusals(ctx)...)
+	resp.Diagnostics.Append(plan.refusals(ctx, state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -513,6 +521,11 @@ func (r *workspaceResource) Delete(ctx context.Context, req resource.DeleteReque
 		resp.Diagnostics.Append(doomed.withContent(ctx, client.WorkspaceSetDefault)...)
 	default:
 		resp.Diagnostics.Append(doomed.restricted(ctx)...)
+	}
+	if !resp.Diagnostics.HasError() {
+		// A destroy ends with the workspace gone or with an error. The roles
+		// of the workspace went with it, in every mode: see deletedRole.
+		r.data.workspaceDeleted(name)
 	}
 }
 

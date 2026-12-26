@@ -342,22 +342,36 @@ func permissionFor(role client.Role, resourceType, pattern string) (client.RoleP
 func directPermission(
 	roles []client.Role, workspace, resourceType, pattern string, account types.Int64,
 ) (found client.RolePermission, in client.Role, holds bool) {
+	keeping := directRolesWith(roles, workspace, resourceType, pattern)
+	if len(keeping) == 0 {
+		return client.RolePermission{}, client.Role{}, false
+	}
+	in = keeping[0]
+	for _, role := range keeping {
+		if owner, named := role.DirectUser(); named && isKnown(account) && owner == account.ValueInt64() {
+			in = role
+			break
+		}
+	}
+	found, _ = permissionFor(in, resourceType, pattern)
+	return found, in, true
+}
+
+// directRolesWith returns the roles of the server's own, among the roles of
+// a user, that have a permission for a type and a pattern in a workspace,
+// in the order of the server. More than one is a user who was given the
+// role of another user's own permissions.
+func directRolesWith(roles []client.Role, workspace, resourceType, pattern string) []client.Role {
+	var keeping []client.Role
 	for _, role := range roles {
 		if !role.Direct() || role.Workspace != workspace {
 			continue
 		}
-		permission, has := permissionFor(role, resourceType, pattern)
-		if !has {
-			continue
-		}
-		if owner, named := role.DirectUser(); named && isKnown(account) && owner == account.ValueInt64() {
-			return permission, role, true
-		}
-		if !holds {
-			found, in, holds = permission, role, true
+		if _, has := permissionFor(role, resourceType, pattern); has {
+			keeping = append(keeping, role)
 		}
 	}
-	return found, in, holds
+	return keeping
 }
 
 // isKnown reports whether a number of a state or a plan has a value.
@@ -395,9 +409,19 @@ func (m userPermissionModel) held(roles []client.Role, workspace string) (client
 func (m userPermissionModel) lookFor(
 	ctx context.Context, mlflow *client.Client, info capability.ServerInfo, workspace string,
 ) (client.RolePermission, client.Role, bool, error) {
+	roles, refusal := mlflow.ListUserRoles(ctx, m.Username.ValueString())
+	return m.lookAmong(ctx, mlflow, info, workspace, roles, refusal)
+}
+
+// lookAmong is lookFor with the answer to its first question handed in: the
+// roles of the user, or the error that the server answered with. A caller
+// that reads the roles itself has them for a question of its own.
+func (m userPermissionModel) lookAmong(
+	ctx context.Context, mlflow *client.Client, info capability.ServerInfo, workspace string,
+	roles []client.Role, refusal error,
+) (client.RolePermission, client.Role, bool, error) {
 	username := m.Username.ValueString()
 	hidden := notShownError{username: username, workspace: workspace}
-	roles, refusal := mlflow.ListUserRoles(ctx, username)
 	switch {
 	case client.IsPermissionDenied(refusal) && isKnown(m.UserID):
 	case refusal != nil:
@@ -457,6 +481,53 @@ func (m userPermissionModel) anotherAccountText(role client.Role, target string)
 		"deleted the user and created it again under the same name, which took the permission of the state away, and "+
 		"the new account was granted one for the same type and pattern.",
 		m.Username.ValueString(), target, role.Name, m.UserID.ValueInt64())
+}
+
+// anothersOwnSummary titles the error for an import of a permission that
+// is kept for another user.
+const anothersOwnSummary = "The permission is the one of another user"
+
+// anothersOwn is the error for an import of a permission that the user of
+// the import ID holds in the role of another user's own permissions, and in
+// none of its own. The server gives every role to whoever it is asked to,
+// such a role included. Imported for this user, the state would have the id
+// of the other one, an update would change what that one holds, and the
+// resource of that user would manage the same permission.
+func (m userPermissionModel) anothersOwn(role client.Role, target string) string {
+	username := m.Username.ValueString()
+	owner, _ := role.DirectUser()
+	return fmt.Sprintf("The user %q has the id %d, and holds a permission for %s in the role %q alone. The server names "+
+		"such a role after the id of the user whose permissions it keeps there, so this permission is the one of the "+
+		"user with the id %d: the user %q holds it because somebody gave it that role, which the server does when it "+
+		"is asked to. Nothing was imported.\n\nTo manage the permission, import it for the user it is kept for. To "+
+		"take it from the user %q, take the role with the id %d away from that user on the server, with DELETE "+
+		"/api/3.0/mlflow/roles/unassign: no resource of this provider gives a role of the server's own to a user, and "+
+		"none takes one away. A permission of its own for the user %q is one that this resource creates, and there is "+
+		"nothing to import for it.",
+		username, m.UserID.ValueInt64(), target, role.Name, owner, username, username, role.ID, username)
+}
+
+// heldTwiceSummary titles the error for a create by a user who cannot tell
+// the permission it granted from the one of another user.
+const heldTwiceSummary = "The provider's user cannot tell which permission is the user's own"
+
+// heldTwice says what a user who manages a workspace is shown after a grant
+// for a user who also holds the role of another user's own permissions,
+// with a permission for the same type and pattern in it: two roles of the
+// server's own, and nothing that says which of them is named after this
+// user. What the operation did about it follows the text.
+func (m userPermissionModel) heldTwice(keeping []client.Role, target string) string {
+	names := make([]string, len(keeping))
+	for i, role := range keeping {
+		names[i] = fmt.Sprintf("%q", role.Name)
+	}
+	return fmt.Sprintf("The user %q was granted %s on %s, and holds a permission for it in %d roles of the server's "+
+		"own now: %s. The server names such a role after the id of the user whose permissions it keeps there, and "+
+		"gives it to whoever it is asked to. So one of these roles is the one of the user %q, with the permission "+
+		"that was just granted, and every other one is the role of another user, which somebody gave to this one. "+
+		"Only the id of the user tells them apart, and the server tells the id of a user to an administrator alone.",
+		m.Username.ValueString(), m.Permission.ValueString(), target, len(keeping), strings.Join(names, ", "),
+		m.Username.ValueString())
 }
 
 // userPermissionState is the state for a permission as the server returned
@@ -563,13 +634,24 @@ func noSuchUser(username string) string {
 // provider takes the permission back and says so, and the server is as it
 // was.
 //
-// There is no look before the grant. The server does not show a user who is
-// not an administrator the roles of a user who holds nothing in a workspace
-// that user manages, which is every user before its first permission there.
+// There is no look for the permission before the grant. The server does
+// not show a user who is not an administrator the roles of a user who holds
+// nothing in a workspace that user manages, which is every user before its
+// first permission there.
 //
 // An answer that leaves out the workspace of the permission is no better
 // than a refusal: the roles of a user who was just granted something in a
 // workspace are shown to whoever manages it.
+//
+// The permission that was granted is the one of the role that the server
+// names after the id of the user. A user may hold a second such role, the
+// one of another user's own permissions, which the server gives to whoever
+// it is asked to, and that one may have a permission for the same type and
+// pattern. So an administrator reads the user first, for its id, and the
+// state is the permission of the role of that id. The server tells the id
+// of a user to nobody else: a user who manages the workspace reads back by
+// the roles, and where two of them have the permission it cannot tell which
+// one it granted, takes the permission back and says so (heldTwice).
 func (r *userPermissionResource) Create(
 	ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse,
 ) {
@@ -591,28 +673,61 @@ func (r *userPermissionResource) Create(
 	origin := namedOrProvider(configured, workspaceOfResource)
 	username := plan.Username.ValueString()
 	resourceType, pattern := plan.ResourceType.ValueString(), plan.ResourcePattern.ValueString()
+	if info.IsAdmin {
+		user, err := mlflow.GetUser(ctx, username)
+		switch {
+		case client.IsNotFound(err):
+			resp.Diagnostics.AddAttributeError(path.Root(attrUsername), "The user does not exist", noSuchUser(username))
+			return
+		case err != nil:
+			resp.Diagnostics.AddError("Cannot create the user permission", fmt.Sprintf("The provider reads a user "+
+				"before it grants it a permission, for the id that says which permission is the user's own, and that "+
+				"failed: %s\n\nNothing was created.", sentence(userFailure(err))))
+			return
+		}
+		plan.UserID = types.Int64Value(int64(user.ID))
+	}
 	err := scoped.GrantUserPermission(ctx, username, resourceType, pattern, plan.Permission.ValueString())
 	if err != nil {
 		resp.Diagnostics.Append(grantFailure(ctx, mlflow, info, plan, workspace, origin, err))
 		return
 	}
-	stored, role, found, err := plan.lookFor(ctx, mlflow, info, workspace)
-	switch {
-	case cannotRead(err):
-		detail := fmt.Sprintf("The user %q was granted %s on %s, and the server does not show the provider's user what "+
-			"that user holds: %s", username, plan.Permission.ValueString(), plan.target(info, workspace),
-			sentence(userPermissionFailure(err, origin)))
+	// takeBack revokes what was granted and says why, in an error. The
+	// revoke names the user, and the server looks for the permission in the
+	// role of that user's own, so it removes what the grant stored and
+	// nothing else.
+	takeBack := func(summary, keptSummary, detail, reason, wayOn string) {
 		undo := scoped.RevokeUserPermission(ctx, username, resourceType, pattern)
 		if undo != nil && !client.IsNotFound(undo) {
 			// The permission exists, and the next apply would be told so.
 			resp.Diagnostics.Append(resp.State.Set(ctx, plan.asSent(workspace))...)
-			resp.Diagnostics.AddError("The user permission was created and cannot be read", fmt.Sprintf("%s\n\nThe "+
-				"provider cannot manage what it cannot read, and taking the permission back failed too: %s\n\nIt is in "+
-				"the Terraform state. %s", detail, sentence(userPermissionFailure(undo, origin)), taintedNote))
+			resp.Diagnostics.AddError(keptSummary, fmt.Sprintf("%s\n\n%s, and taking the permission back failed too: "+
+				"%s\n\nIt is in the Terraform state. %s%s", detail, reason, sentence(userPermissionFailure(undo, origin)),
+				taintedNote, wayOn))
 			return
 		}
-		resp.Diagnostics.AddError("The provider's user cannot manage this permission", detail+"\n\nThe provider cannot "+
-			"manage what it cannot read, so it took the permission back: the user holds what it held before.")
+		resp.Diagnostics.AddError(summary, fmt.Sprintf("%s\n\n%s, so it took the permission back: the user holds what "+
+			"it held before.%s", detail, reason, wayOn))
+	}
+	roles, refusal := mlflow.ListUserRoles(ctx, username)
+	stored, role, found, err := plan.lookAmong(ctx, mlflow, info, workspace, roles, refusal)
+	// A permission in a role that is named after another user is none that
+	// the grant stored.
+	found = found && !plan.anotherAccount(role)
+	keeping := directRolesWith(roles, workspace, resourceType, pattern)
+	switch {
+	case cannotRead(err):
+		takeBack("The provider's user cannot manage this permission", "The user permission was created and cannot be read",
+			fmt.Sprintf("The user %q was granted %s on %s, and the server does not show the provider's user what that "+
+				"user holds: %s", username, plan.Permission.ValueString(), plan.target(info, workspace),
+				sentence(userPermissionFailure(err, origin))),
+			"The provider cannot manage what it cannot read", "")
+	case found && !isKnown(plan.UserID) && len(keeping) > 1:
+		takeBack(heldTwiceSummary, "The user permission was created and cannot be told from that of another user",
+			plan.heldTwice(keeping, plan.target(info, workspace)), "The provider manages no permission on a guess",
+			fmt.Sprintf("\n\nTake the role of the other user away from the user %q on the server, with DELETE "+
+				"/api/3.0/mlflow/roles/unassign, and apply again. Or apply as an administrator, who reads the user for "+
+				"its id and creates the permission beside what that role gives.", username))
 	case err != nil:
 		// The permission exists. Without it in the state the next apply
 		// would be told that the user holds one already.
@@ -665,7 +780,10 @@ func grantFailure(
 		said = "The database of the MLflow server refused to store the permission."
 	}
 	command := userPermissionKind.importCommand(shellWord(plan.importID(info, workspace))) + "\n\n" + importCommandNote
-	existing, _, found, err := plan.lookFor(ctx, mlflow, info, workspace)
+	existing, in, found, err := plan.lookFor(ctx, mlflow, info, workspace)
+	// What the user holds in the role of another user is not what the
+	// server answered about, and is nothing to import for this one.
+	found = found && !plan.anotherAccount(in)
 	switch {
 	case client.IsNotFound(err):
 		return diag.NewAttributeErrorDiagnostic(path.Root(attrUsername), "The user does not exist", noSuchUser(username))
@@ -716,6 +834,10 @@ func grantFailure(
 // one than the state has, the user of the name is not the user that was
 // granted the permission of the state: the resource leaves the state with a
 // warning, as an assignment of such a user does.
+//
+// The read that completes an import has no account in its state. As an
+// administrator it reads the user for its id, and takes the permission of
+// the role that is named after that id and of no other: see anothersOwn.
 func (r *userPermissionResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var state userPermissionModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -730,20 +852,39 @@ func (r *userPermissionResource) Read(ctx context.Context, req resource.ReadRequ
 	username := state.Username.ValueString()
 	scoped := inWorkspace(mlflow, info, state.Workspace)
 	workspace := workspaceOf(scoped, info)
+	const summary = "Cannot read the user permission"
 	// Only an import leaves open what the permission lets: this is the read
 	// that completes it.
+	imported := state.Permission.IsNull()
 	origin := workspaceOfState
-	if state.Permission.IsNull() {
+	if imported {
 		origin = workspaceOfImportID
 		// The roles of a user are asked for without a workspace, so a
 		// workspace that the server does not have would read as a user who
 		// holds nothing there.
 		if info.WorkspacesEnabled {
 			if err := scoped.PingWorkspace(ctx); client.IsWorkspaceMissing(err) {
-				resp.Diagnostics.AddError("Cannot read the user permission",
-					userPermissionKind.explain(err, namedOrProvider(state.Workspace, origin)))
+				resp.Diagnostics.AddError(summary, userPermissionKind.explain(err, namedOrProvider(state.Workspace, origin)))
 				return
 			}
+		}
+		// An import has the name of the user and nothing of its account,
+		// and the roles of a user may have the role of another user's own
+		// permissions among them. The id says which role is this user's.
+		// The server tells it to an administrator alone: every other import
+		// goes by the roles, as it has to.
+		if info.IsAdmin {
+			user, err := mlflow.GetUser(ctx, username)
+			switch {
+			case client.IsNotFound(err):
+				tflog.Info(ctx, "the user of the permission does not exist", map[string]any{attrUsername: username})
+				resp.State.RemoveResource(ctx)
+				return
+			case err != nil:
+				resp.Diagnostics.AddError(summary, userFailure(err))
+				return
+			}
+			state.UserID = types.Int64Value(int64(user.ID))
 		}
 	}
 	permission, role, found, err := state.lookFor(ctx, mlflow, info, workspace)
@@ -754,13 +895,17 @@ func (r *userPermissionResource) Read(ctx context.Context, req resource.ReadRequ
 			map[string]any{attrUsername: username})
 		resp.State.RemoveResource(ctx)
 	case err != nil:
-		resp.Diagnostics.AddError("Cannot read the user permission", userPermissionFailure(err, origin))
+		resp.Diagnostics.AddError(summary, userPermissionFailure(err, origin))
 	case !found:
 		tflog.Info(ctx, "the user no longer holds the permission, which leaves the state", map[string]any{
 			attrUsername: username, attrWorkspace: workspace, attrResourceType: state.ResourceType.ValueString(),
 			attrResourcePattern: state.ResourcePattern.ValueString(),
 		})
 		resp.State.RemoveResource(ctx)
+	case imported && state.anotherAccount(role):
+		// The permission of another user, which this one holds through the
+		// role of that user: it is not imported as this user's.
+		resp.Diagnostics.AddError(anothersOwnSummary, state.anothersOwn(role, state.target(info, workspace)))
 	case state.anotherAccount(role):
 		// What this user holds is not the permission of the state, and is not
 		// read as it.
@@ -785,7 +930,8 @@ func (r *userPermissionResource) Read(ctx context.Context, req resource.ReadRequ
 // That call names the permission by its id, which is read anew first: the
 // permission that the user holds for the type and the pattern at this
 // moment is the one that is changed, or nothing is. One that another
-// account of the same name holds is not changed either.
+// account of the same name holds is not changed, and neither is one that
+// the user holds under another id than the state has: see underAnotherID.
 func (r *userPermissionResource) Update(
 	ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse,
 ) {
@@ -827,6 +973,11 @@ func (r *userPermissionResource) Update(
 		resp.Diagnostics.AddError(summary, state.anotherAccountText(in, state.target(info, workspace))+" Nothing was "+
 			"changed: that permission is not the one of the state. Plan again: the permission will be planned to be "+
 			"created.")
+		return
+	}
+	if detail, another := underAnotherID(state.ID, int64(current.ID),
+		fmt.Sprintf("the user %q for %s", username, state.target(info, workspace)), "revoked and granted"); another {
+		resp.Diagnostics.AddError(summary, detail)
 		return
 	}
 	err = mlflow.SetRolePermission(ctx, int64(current.ID), plan.Permission.ValueString())

@@ -169,7 +169,8 @@ refuses that name for all of them.
 A registered model is imported by its name. On a server that runs with
 workspaces the workspace can go in front; without it, the model is looked for
 in the workspace of the provider configuration. Neither the name of a model nor
-the name of a workspace can hold a slash.
+the name of a workspace can hold a slash. A server without workspaces takes
+`default` in front, the one workspace it reports, and no other name.
 
 The guide [Importing existing objects](../guides/importing.md) has import blocks and
 generated configuration.

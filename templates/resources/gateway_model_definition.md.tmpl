@@ -62,7 +62,8 @@ such a user can do with those of others.
 A model definition is imported by its id: the server reads one by nothing else.
 On a server that runs with workspaces the workspace can go in front; without it,
 the model definition is looked for in the workspace of the provider
-configuration.
+configuration. A server without workspaces takes
+`default` in front, the one workspace it reports, and no other name.
 
 {{ codefile "shell" "examples/resources/mlflow_gateway_model_definition/import.sh" }}
 

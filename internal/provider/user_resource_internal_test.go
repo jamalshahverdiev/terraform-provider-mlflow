@@ -297,13 +297,14 @@ func TestUserPlan(t *testing.T) {
 			// plans the create of a replacement once more, from no state.
 			//
 			// A replacement deletes first. So the plan asks whether the new
-			// name is free, and what goes with the user: here, nothing.
+			// name is free, whether the user of the state is still the
+			// account it was, and what goes with it: here, nothing.
 			name: "another name: a replacement", state: userProbe(nil), config: userConfig(attributes{"username": "probe-other"}),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userGetRoute, userGone(t)).on(userRolesRoute, noRoles(t))
+				server.on(userGetRoute, userGone(t), userFound(t)).on(userRolesRoute, noRoles(t))
 			},
 			want: userProbe(attributes{"username": "probe-other"}), wantReplaces: []string{byName},
-			wantRequests: []string{otherRead, userRoles},
+			wantRequests: []string{otherRead, userRead, userRoles},
 		},
 		{
 			// What the destroy of every mlflow_user_permission of a
@@ -312,10 +313,10 @@ func TestUserPlan(t *testing.T) {
 			state:  userProbe(nil),
 			config: userConfig(attributes{"username": "probe-other"}),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userGetRoute, userGone(t)).on(userRolesRoute, emptied)
+				server.on(userGetRoute, userGone(t), userFound(t)).on(userRolesRoute, emptied)
 			},
 			want: userProbe(attributes{"username": "probe-other"}), wantReplaces: []string{byName},
-			wantRequests: []string{otherRead, userRoles},
+			wantRequests: []string{otherRead, userRead, userRoles},
 		},
 		{
 			// The roles and the permissions of the user go with it, and the
@@ -323,26 +324,26 @@ func TestUserPlan(t *testing.T) {
 			name: "another name for a user that holds something: the plan says what goes", state: userProbe(nil),
 			config: userConfig(attributes{"username": "probe-other"}),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userGetRoute, userGone(t)).on(userRolesRoute, ok(recorded(t, "user-roles-list.json")))
+				server.on(userGetRoute, userGone(t), userFound(t)).on(userRolesRoute, ok(recorded(t, "user-roles-list.json")))
 			},
 			want: userProbe(attributes{"username": "probe-other"}), wantReplaces: []string{byName},
 			wantWarning: `The roles and permissions of the user will be deleted with it: Another username replaces the user ` +
 				`"probe-user", which deletes it first, and with it what it holds on the server: 1 role ("user"); 2 permissions of ` +
 				`its own (MANAGE on the experiment "42", MANAGE on the registered model "probe-model"). The user of the new ` +
 				`name gets none of it.` + managedBeforeTheUser,
-			wantRequests: []string{otherRead, userRoles},
+			wantRequests: []string{otherRead, userRead, userRoles},
 		},
 		{
 			name: "another name, and the provider cannot ask what goes: the plan says so", state: userProbe(nil),
 			config: userConfig(attributes{"username": "probe-other"}),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userGetRoute, userGone(t)).on(userRolesRoute, badGateway)
+				server.on(userGetRoute, userGone(t), userFound(t)).on(userRolesRoute, badGateway)
 			},
 			want: userProbe(attributes{"username": "probe-other"}), wantReplaces: []string{byName},
 			wantWarning: `Another username replaces the user "probe-user", which deletes it first, and with it the roles it was ` +
 				`given and the permissions it holds directly. The user of the new name gets none of it. What those are is not ` +
 				`known, because the provider could not ask`,
-			wantRequests: []string{otherRead, userRoles},
+			wantRequests: []string{otherRead, userRead, userRoles},
 		},
 		{
 			// Terraform destroys before it creates: the user of the state
@@ -395,10 +396,10 @@ func TestUserPlan(t *testing.T) {
 			name: "another name that is not known yet: only what goes is asked", state: userProbe(nil),
 			config: userConfig(attributes{"username": unknown{}}),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userRolesRoute, noRoles(t))
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, noRoles(t))
 			},
 			want: userProbe(attributes{"username": unknown{}}), wantReplaces: []string{byName},
-			wantRequests: []string{userRoles},
+			wantRequests: []string{userRead, userRoles},
 		},
 		{
 			name: "another name for a user without a password: the new one needs one", state: userProbe(attributes{"password_wo_version": nil}),
@@ -440,46 +441,84 @@ func TestUserPlan(t *testing.T) {
 		{
 			name: "destroyed, a user that holds nothing: nothing to say", state: userProbe(nil),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userRolesRoute, noRoles(t))
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, noRoles(t))
 			},
-			wantRequests: []string{userRoles},
+			wantRequests: []string{userRead, userRoles},
 		},
 		{
 			name:  "destroyed, a user whose one role is an empty one of the server's own: nothing to say",
 			state: userProbe(nil),
-			script: func(_ *testing.T, server *scripted) {
-				server.on(userRolesRoute, emptied)
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, emptied)
 			},
-			wantRequests: []string{userRoles},
+			wantRequests: []string{userRead, userRoles},
 		},
 		{
 			// The server deletes them with the user, and the warning of the
 			// destroy comes when they are gone.
 			name: "destroyed, a user with a role and permissions of its own: the plan says what goes", state: userProbe(nil),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userRolesRoute, ok(recorded(t, "user-roles-list.json")))
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, ok(recorded(t, "user-roles-list.json")))
 			},
 			wantWarning: `The roles and permissions of the user will be deleted with it: This plan deletes the user "probe-user", ` +
 				`and with it what it holds on the server: 1 role ("user"); 2 permissions of its own (MANAGE on the experiment ` +
 				`"42", MANAGE on the registered model "probe-model").` + managedBeforeTheUser,
 			wantAbsent:   []string{"Another username", "gets none of it"},
-			wantRequests: []string{userRoles},
+			wantRequests: []string{userRead, userRoles},
 		},
 		{
 			name: "destroyed, and the provider cannot ask what goes: the plan says so", state: userProbe(nil),
-			script: func(_ *testing.T, server *scripted) {
-				server.on(userRolesRoute, badGateway)
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, badGateway)
 			},
 			wantWarning: `This plan deletes the user "probe-user", and with it the roles it was given and the permissions it ` +
 				`holds directly. What those are is not known, because the provider could not ask`,
-			wantRequests: []string{userRoles},
+			wantRequests: []string{userRead, userRoles},
 		},
 		{
 			name: "destroyed, a user that somebody deleted since the read: nothing to say", state: userProbe(nil),
 			script: func(t *testing.T, server *scripted) {
-				server.on(userRolesRoute, userGone(t))
+				server.on(userGetRoute, userGone(t))
 			},
-			wantRequests: []string{userRoles},
+			wantRequests: []string{userRead},
+		},
+		{
+			name: "destroyed, a user that somebody deleted between the two questions: nothing to say", state: userProbe(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, userGone(t))
+			},
+			wantRequests: []string{userRead, userRoles},
+		},
+		{
+			// A plan that no read precedes, of a state whose user somebody
+			// deleted and created again. The destroy deletes nothing of the
+			// account of today, which holds a role and two permissions: the
+			// plan says nothing of them, and does not ask for them.
+			name: "destroyed, a user whose name belongs to another account: nothing to say", state: userProbe(attributes{"id": int64(7)}),
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userFound(t)).on(userRolesRoute, ok(recorded(t, "user-roles-list.json")))
+			},
+			wantRequests: []string{userRead},
+		},
+		{
+			name: "another name for a user whose name belongs to another account: nothing to say", state: userProbe(attributes{"id": int64(7)}),
+			config: userConfig(attributes{"username": "probe-other"}),
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, userGone(t), userFound(t)).on(userRolesRoute, ok(recorded(t, "user-roles-list.json")))
+			},
+			want: userProbe(attributes{"id": int64(7), "username": "probe-other"}), wantReplaces: []string{byName},
+			wantRequests: []string{otherRead, userRead},
+		},
+		{
+			// The look is no condition: a read that fails decides nothing,
+			// and the plan says what the user of the name holds.
+			name: "destroyed, and the user cannot be read: the plan says what the user of the name holds", state: userProbe(nil),
+			script: func(t *testing.T, server *scripted) {
+				server.on(userGetRoute, badGateway).on(userRolesRoute, ok(recorded(t, "user-roles-list.json")))
+			},
+			wantWarning: `This plan deletes the user "probe-user", and with it what it holds on the server: 1 role ("user"); 2 ` +
+				`permissions of its own`,
+			wantRequests: []string{userRead, userRoles},
 		},
 		{
 			name: "created while the server does not answer: left to the apply", down: true, config: userConfig(nil),
@@ -611,8 +650,10 @@ func TestUserPlan(t *testing.T) {
 				t.Errorf("the plan replaces for %v, want %v", plan.replaces, tc.wantReplaces)
 			}
 			// A plan asks the server what it is, and about a user only what
-			// the read before it could not know: what goes with a user that
-			// the plan deletes, and who has the name of a replacement.
+			// the read before it could not know, or what no read may have
+			// preceded: whether a user that the plan deletes is still the
+			// account of the state, what goes with it, and who has the name
+			// of a replacement.
 			wantRequests(t, server, tc.wantRequests...)
 		})
 	}

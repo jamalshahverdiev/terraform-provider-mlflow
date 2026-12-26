@@ -164,7 +164,8 @@ sends anything when its user is not an administrator.
 
 A budget policy is imported by its id: nothing else identifies one. On a server
 that runs with workspaces the workspace can go in front; without it, the policy
-is looked for in the workspace of the provider configuration.
+is looked for in the workspace of the provider configuration. A server without workspaces takes
+`default` in front, the one workspace it reports, and no other name.
 
 ```shell
 # By the id of the budget policy. Nothing else identifies one: it has no name,
