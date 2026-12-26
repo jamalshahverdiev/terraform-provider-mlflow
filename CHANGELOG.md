@@ -5,6 +5,8 @@ its line to "Unreleased"; a release turns that section into its notes.
 
 ## Unreleased
 
+## v0.4.0
+
 - Another `role_id` no longer replaces an `mlflow_role_assignment` or an
   `mlflow_role_permission`: it changes in place. A configuration whose plan
   listed a replacement for it with the last release lists an update in place
