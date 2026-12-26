@@ -24,7 +24,7 @@ import (
 // test of the repository holds it to the changelog, and fails when the next
 // release or pre-release is prepared while it still names the one before
 // the last.
-const LastRelease = "0.3.0"
+const LastRelease = "0.4.0"
 
 // The environment of the CLI and of the test framework that Released sets
 // for one test.
