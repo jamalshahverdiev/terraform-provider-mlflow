@@ -79,7 +79,7 @@ of the role:
 ```hcl
 data "mlflow_role" "member" {
   name      = "user"
-  workspace = "forecasting"
+  workspace = mlflow_workspace.forecasting.name
 }
 
 resource "mlflow_role_assignment" "ines_member" {
@@ -88,9 +88,10 @@ resource "mlflow_role_assignment" "ines_member" {
 }
 ```
 
-For a workspace that the same configuration creates,
+The reference to the workspace orders the lookup after it: the role is looked
+up once the workspace of the example above is there.
 [Access management](../guides/access-management.md#the-roles-the-server-made-and-when-they-are-looked-up)
-has what orders the lookup after the workspace.
+has what a later change of that workspace shows in a plan.
 
 A role named `__user_<id>__` is one of the server's own, in which it keeps the
 permissions that a single user holds directly. The server would give such a role

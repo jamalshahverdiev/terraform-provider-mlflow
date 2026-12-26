@@ -23,7 +23,9 @@
 #       commit is part of main, as the remote "origin" was last fetched.
 #
 #   hack/release.sh notes <tag>
-#       Print the section of the release, for the release page.
+#       Print the section of the release, for the release page: each
+#       paragraph on one line, and each link into the tree as a link to the
+#       file at the tag.
 #
 # A tag is vX.Y.Z, or vX.Y.Z-rc.N for a pre-release (also -alpha.N, -beta.N).
 set -euo pipefail
@@ -245,16 +247,174 @@ tagged() {
   echo "release: ${tag} is on the commit ${commit} of main."
 }
 
-# The notes are read on the release page, where a link into the tree leads
+# joined makes one line of each paragraph of a text in Markdown. GitHub shows
+# every line break in the body of a release as a break, and the changelog is
+# wrapped as a file is: sent as it is, each entry is a column of short lines
+# on the release page. A line that goes on with the text of the line before
+# it is put behind that line, whatever its indentation. Everything else comes
+# through as it is: a line that starts something of its own (an item of a
+# list, a heading, a quote, a row of a table, a line of HTML, the definition
+# of a link), a fenced block and an indented one, and a line break that the
+# text asks for with two spaces or a backslash at the end of a line. Whatever
+# follows a quote, a row of a table or a line of HTML is left alone up to the
+# next empty line, item of a list or heading, and a line that looks like the
+# start of something is taken for one: the page then has the break that it
+# would have had. Two forms are not seen for what they are, and no section
+# has had either. A block of HTML that goes on behind an empty line, as one
+# of <pre> does, has its lines behind that one joined. And the head of a
+# table that is written without a bar in front, right behind a line of a
+# paragraph, is put behind that line.
+joined() {
+  awk '
+    # width is the number of columns of an indentation, a tab going to the
+    # next multiple of four.
+    function width(space,   columns, i) {
+      columns = 0
+      for (i = 1; i <= length(space); i++) {
+        columns += substr(space, i, 1) == "\t" ? 4 - columns % 4 : 1
+      }
+      return columns
+    }
+    # run is how often the first character of a text is repeated at its start.
+    function run(text,   n) {
+      n = 1
+      while (substr(text, n + 1, 1) == substr(text, 1, 1)) n++
+      return n
+    }
+    # listed says whether a line without its indentation begins an item of a
+    # list, and headed whether it is a heading.
+    function listed(text) {
+      return text ~ /^([-*+]|[0-9]+[.)])([ \t]|$)/
+    }
+    function headed(text) {
+      return text ~ /^#+([ \t]|$)/
+    }
+    # starts says whether a line without its indentation begins something
+    # other than the text of a paragraph. The last but one is a line of
+    # nothing but the characters of a rule, of the line under a heading and
+    # of the line under the head of a table.
+    function starts(text) {
+      return listed(text) || headed(text) || text ~ /^[>|<]/ || text ~ /^[-=_*|: \t]+$/ || text ~ /^\[[^]]*\]:/
+    }
+    function flush() {
+      if (holding) print held
+      holding = 0
+    }
+    # hold keeps a line back that the next one may go on with.
+    function hold(line) {
+      flush()
+      held = line
+      holding = 1
+    }
+    # alone prints a line that nothing is put behind.
+    function alone(line) {
+      flush()
+      print line
+    }
+    {
+      text = $0
+      sub(/^[ \t]+/, "", text)
+      indent = width(substr($0, 1, length($0) - length(text)))
+    }
+    # A fenced block ends with a fence of its own character that is as long
+    # as the one it began with, and indented as a fence is.
+    fence != "" {
+      print
+      if (substr(text, 1, 1) == fence && run(text) >= fenced && indent < fencedAt + 4 &&
+        substr(text, run(text) + 1) ~ /^[ \t]*$/) fence = ""
+      next
+    }
+    text == "" {
+      alone("")
+      quiet = 0
+      next
+    }
+    text ~ /^(```|~~~)/ {
+      alone($0)
+      fence = substr(text, 1, 1); fenced = run(text); fencedAt = indent
+      next
+    }
+    # An item of a list and a heading end a quote and a table, in Markdown
+    # and here: the entries of a changelog have no empty line between them,
+    # and every entry behind one with a table would stay as it is wrapped.
+    quiet && !listed(text) && !headed(text) {
+      print
+      next
+    }
+    {
+      quiet = 0
+    }
+    # The text of a paragraph goes on, unless the line before asked for a
+    # line break.
+    holding && !starts(text) {
+      if (held ~ /(  |\\)$/) {
+        hold($0)
+      } else {
+        sub(/[ \t]+$/, "", held)
+        held = held " " text
+      }
+      next
+    }
+    {
+      # inner holds where the text of each item of a list begins, for the
+      # items that this line is inside of. A line that is four columns
+      # further in than that, and goes on with no paragraph, is one of an
+      # indented block.
+      while (depth > 0 && indent < inner[depth]) depth--
+      if (indent >= (depth > 0 ? inner[depth] : 0) + 4) {
+        alone($0)
+        next
+      }
+      rest = text
+      at = indent
+      item = 0
+      while (listed(rest)) {
+        item = 1
+        marker = rest
+        sub(/[ \t].*$/, "", marker)
+        rest = substr(rest, length(marker) + 1)
+        gap = rest
+        sub(/[^ \t].*$/, "", gap)
+        # More than four columns behind a marker are an indented block, in
+        # an item whose text begins one column behind the marker.
+        block = width(gap) > 4
+        at += length(marker) + (gap == "" || block ? 1 : width(gap))
+        inner[++depth] = at
+        rest = block ? "" : substr(rest, length(gap) + 1)
+      }
+      if (item && rest ~ /^(```|~~~)/) {
+        alone($0)
+        fence = substr(rest, 1, 1); fenced = run(rest); fencedAt = at
+      } else if (item && (rest == "" || starts(rest))) {
+        alone($0)
+        quiet = rest ~ /^[>|<]/
+      } else if (item) {
+        hold($0)
+      } else if (starts(text)) {
+        alone($0)
+        quiet = !headed(text)
+      } else {
+        hold($0)
+      }
+    }
+    END { flush() }
+  '
+}
+
+# The notes are read on the release page. There a link into the tree leads
 # nowhere: "](docs/index.md)" becomes a link to that file as the tag has it.
-# A link with a scheme and one to a heading stay as they are.
+# A link with a scheme and one to a heading stay as they are. And there a
+# line break of the changelog is a break in the middle of a sentence: see
+# joined. The lines are joined first, so that a link whose text was wrapped
+# is one line when it is rewritten.
 notes() {
   local tag="$1" base
   require_tag "${tag}"
   base="$(sed -nE 's#^module (github\.com/[^/ ]+/[^/ ]+)$#https://\1#p' go.mod)"
   [ -n "${base}" ] || die "go.mod names no module on github.com: the links of the notes cannot be written"
   [ -n "$(section "${tag}")" ] || die "${CHANGELOG} has no section '## ${tag}', or an empty one"
-  section "${tag}" | sed -E "s|\]\(([A-Za-z0-9.][A-Za-z0-9_./-]*(#[A-Za-z0-9_.-]*)?)\)|](${base}/blob/${tag}/\1)|g"
+  section "${tag}" | joined |
+    sed -E "s|\]\(([A-Za-z0-9.][A-Za-z0-9_./-]*(#[A-Za-z0-9_.-]*)?)\)|](${base}/blob/${tag}/\1)|g"
 }
 
 case "$#:${1:-}" in

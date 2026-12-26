@@ -123,7 +123,10 @@ the registry wants at least one. That, and the OpenTofu registry, are part of
 
 2. Read the section as a user would, and edit it: a fix for something that
    only a pre-release had is no news in the full release.
-   `make release-notes TAG=v1.2.3` prints what the release page will say.
+   `make release-notes TAG=v1.2.3` prints what the release page will say: the
+   section with each paragraph on one line, because GitHub shows a line break
+   of the notes as one, and with its links into the tree as links to the files
+   at the tag. The changelog keeps its line breaks.
 
 3. Open a pull request with these two files and nothing else, and merge it when
    its checks are green. Merge nothing after it until the tag is pushed.

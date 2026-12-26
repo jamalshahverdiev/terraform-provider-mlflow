@@ -106,6 +106,44 @@ there when the rename arrives. Take that line away in the same change as the
 new name: for a resource that is in the configuration, both CLIs read it from
 there.
 
+And the reference does not help a permission that gets another role in the
+apply that destroys or replaces the model under the same name. `role_id`
+[changes in place](#another-role), and an update is not sent before the destroy
+of what the permission refers to: the model is deleted while the role from
+before may still have the permission, which MLflow 3.18.1 refuses.
+
+An apply with `-replace=mlflow_role_permission.edit_forecast` gets through,
+whatever the role from before is. It replaces the permission as well: the
+permission is removed first, and added to its new role when the model is there
+again.
+
+Where the role from before is an `mlflow_role` that the same apply replaces, as
+the role and the model both are for another `name` of their workspace, nothing
+orders the destroy of the role and that of the model. The server deletes a role
+with its permissions, so the model is deleted where the delete of the role got
+to the server first, and refused otherwise. The role is gone after such a
+refusal, and applying again completes the change. A `depends_on` in the role
+has both CLIs destroy the role before the model, also when it is written in the
+change that replaces the two:
+
+```hcl
+resource "mlflow_role" "reviewers" {
+  name        = "model-reviewers"
+  description = "Reviews the models before they go to production."
+
+  depends_on = [mlflow_registered_model.forecast]
+}
+```
+
+Applying again does not help with two other roles. With
+`create_before_destroy` in its `lifecycle` block, the role from before is
+destroyed after the update of the permission, which waits for the new model:
+without the `depends_on`, the delete of the model is refused in every apply.
+And a role that the server made with the workspace, and that a data source
+looks up, goes only with the workspace, after the model, and has no resource to
+write the line into. There, and where the role from before stays, the delete of
+the model is refused until the permission is replaced.
+
 ## One permission for a type and a pattern
 
 A role has one permission at most for a type and a pattern, whatever it lets.
@@ -114,9 +152,9 @@ command that imports it: the provider does not take over a permission it did
 not create. To let the holders do something else with the same objects, change
 `permission`, which is an update in place.
 
-An update to a role that has such a permission already fails too, with nothing
-changed. Its error names the request that removes that permission, after which
-the next apply adds it.
+Another `role_id`, which [changes in place](#another-role), fails too where the
+new role has such a permission already, with nothing changed. Its error names
+the request that removes that permission, after which the next apply adds it.
 
 ## Another role
 
@@ -163,14 +201,23 @@ the old one.
 None of this holds for a permission that has the number of such a role written
 out as its `role_id`. With nothing else to change, it gets no update in the
 apply that replaces its role: it stays in the state as it was, and leaves it at
-the next plan. With another `permission` in the same apply, both CLIs end the
-apply of the permission with `Provider produced inconsistent final plan`, and
-call it a bug in the provider. Nothing was sent for the permission by then. The
-plan had kept the `id` and the `role_workspace` of a role that the apply went
-on to delete, and the provider cannot plan those for a role that it deleted
-itself. The next plan takes the permission out of the state and shows a create.
+the next plan. With another `permission` in the same apply, nothing orders the
+update of the permission and the replacement of the role, and what the apply
+ends with depends on which of the two the CLI gets to first. Where the update
+comes first, the change is sent to the permission of the old role, which the
+server then deletes with that role: the apply of the permission ends without an
+error, or with one that says that the permission was changed and could not be
+read. Where the role is deleted while the update is on its way, the update
+fails with an error of the provider that says to plan again. And where the role
+is deleted before the CLI plans the permission once more, as it always is where
+the permission has `depends_on = [mlflow_role.<name>]`, both CLIs end the apply
+of the permission with `Provider produced inconsistent final plan`, before
+anything is sent for it, and call it a bug in the provider: the plan had kept
+the `id` and the `role_workspace` of a role that the apply went on to delete,
+and the provider cannot plan those for a role that it deleted itself. In each
+case the next plan takes the permission out of the state and shows a create.
 Take `role_id` from the resource of the role, or from a data source whose
-`workspace` refers to the resource of the workspace, and neither happens.
+`workspace` refers to the resource of the workspace, and none of this happens.
 
 ## When the role is deleted
 

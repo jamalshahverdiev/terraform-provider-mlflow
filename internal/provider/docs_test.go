@@ -24,7 +24,8 @@ var fencedBlock = regexp.MustCompile("(?ms)^```(\\w+)\n(.*?)^```$")
 
 // blocksOf returns the code blocks of a page that are in a language. A
 // block in "terraform" is a whole configuration but for its variables; a
-// fragment is written as "hcl", and nothing runs it.
+// fragment is written as "hcl", and the tests that run one take it with
+// blockWith.
 func blocksOf(t *testing.T, page, language string) []string {
 	t.Helper()
 	content, err := os.ReadFile(filepath.Join("../..", page))

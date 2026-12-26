@@ -258,9 +258,13 @@ data "mlflow_role" "manager" {
 }
 ```
 
+The second block takes the place of the lookup in the configuration above.
 `terraform_data` is built into both CLIs and needs no provider. Another
 description of the workspace is no change of that resource, so the role is read
-while the plan is made, and the plan has the one update of the workspace.
+while the plan is made, and the plan has the one update of the workspace. The
+apply that adds the resource to a configuration that is applied already looks
+the role up during the apply once more, and a configuration that has the
+resource already needs no change.
 
 A role of the configuration's own needs no lookup at all. The roles `admin` and
 `user` are roles like any other, and what counts is the permission, not the
