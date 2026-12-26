@@ -1279,6 +1279,16 @@ func TestAccRolePermission_works(t *testing.T) {
 // destroyed after it. One that leaves it alone, while a permission with the
 // name written out stays, is not deleted by a release that refuses that; an
 // older one deletes it and leaves the permission behind.
+//
+// A permission that gets another role is updated in place, and no update is
+// sent before the destroy of what the permission refers to. Where its role
+// and the model are replaced in one apply, a depends_on on the model in the
+// role has the role destroyed first, with its permissions, and no release
+// refuses the delete of the model: without that line the two destroys are
+// side by side, which is a race and no test. Where the role it had stays,
+// the model is deleted while that role has the permission, which a release
+// that guards a model refuses until the permission is replaced with it: the
+// way on that the error names for every role.
 func TestAccRolePermission_modelOrder(t *testing.T) {
 	target := acctest.Use(t, acctest.Auth)
 	t.Parallel()
@@ -1421,6 +1431,44 @@ func TestAccRolePermission_modelOrder(t *testing.T) {
 	cli.Write(t, configuration(last, byReference))
 	cli.Run(t, apply...)
 
+	// The role and the model are replaced in one apply, and the permission
+	// is updated in place. The line that orders the two destroys is written
+	// in the same change, and the role goes first, with its permission.
+	const (
+		ordered       = "depends_on = [mlflow_registered_model.this]"
+		roleDestroyed = "mlflow_role.this: Destruction complete"
+		moved         = "mlflow_role_permission.this: Modifications complete"
+		replaceModel  = "-replace=mlflow_registered_model.this"
+	)
+	model := block("mlflow_registered_model", "this", fmt.Sprintf("name = %q", last))
+	cli.Write(t, s.provider+s.roleBlock(name, ordered)+model+permissionBlock("this", "registered_model", byReference, "READ"))
+	inOrder(cli.Run(t, slices.Concat(apply, []string{"-replace=mlflow_role.this", replaceModel})...),
+		roleDestroyed, deleted, moved)
+	s.modelIsNamedBy(t, "after the role and the model were replaced", last, map[string][]string{name: {last}})
+
+	// The permission goes to a role that stays, and so does the role it had.
+	// Its update waits for the new model, so the model is deleted while the
+	// role from before has the permission.
+	other := s.roleName(t)
+	cli.Write(t, role+block(roleType, "other", s.lines(other)...)+model+block(rolePermissionType, "this",
+		"role_id = mlflow_role.other.id", `resource_type = "registered_model"`, "resource_pattern = "+byReference,
+		`permission = "READ"`))
+	if !target.Declared.Version.Less(deleteRefused) {
+		prints(t, cli.Fails(t, slices.Concat(apply, []string{replaceModel})...), "Cannot delete the registered model",
+			"role grants reference it by exact name",
+			"An mlflow_role_permission whose role_id changes in the apply that destroys or replaces the model is the "+
+				"exception",
+			"Apply with -replace=mlflow_role_permission.<name>, with the name of the permission")
+		s.modelIsNamedBy(t, "after the refused delete", last, map[string][]string{name: {last}, other: {}})
+		// The way on that the error names: a replacement is a destroy, which
+		// the CLI sends before the destroy of the model.
+		inOrder(cli.Run(t, slices.Concat(apply, []string{replaceModel, "-replace=mlflow_role_permission.this"})...),
+			removed, deleted, added)
+	} else {
+		inOrder(cli.Run(t, slices.Concat(apply, []string{replaceModel})...), deleted, moved)
+	}
+	s.modelIsNamedBy(t, "after the permission went to another role", last, map[string][]string{name: {}, other: {last}})
+
 	// Both leave the configuration: the permission goes first.
 	cli.Write(t, role)
 	inOrder(cli.Run(t, apply...), removed, deleted)
@@ -1428,6 +1476,25 @@ func TestAccRolePermission_modelOrder(t *testing.T) {
 		t.Errorf("after both left the configuration the server has the model: %t, and the role names %v", exists(last), names())
 	}
 	cli.Run(t, "destroy", "-no-color", "-auto-approve")
+}
+
+// modelIsNamedBy fails the test unless the server has a registered model,
+// and each of the roles has permissions for exactly the patterns given, in
+// the order of the server.
+func (s site) modelIsNamedBy(t *testing.T, when, model string, patterns map[string][]string) {
+	t.Helper()
+	if _, err := s.admin.GetRegisteredModel(t.Context(), model); err != nil {
+		t.Fatalf("%s the server does not return the registered model %q: %v", when, model, err)
+	}
+	for role, want := range patterns {
+		var got []string
+		for _, permission := range s.theRole(t, role).Permissions {
+			got = append(got, permission.ResourcePattern)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s the role %q names %v, want %v", when, role, got, want)
+		}
+	}
 }
 
 // The example of the page of the role has to work as it is printed there,

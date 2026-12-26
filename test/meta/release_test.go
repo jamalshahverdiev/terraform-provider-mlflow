@@ -467,6 +467,268 @@ func TestReleaseNotesLinkToTheTag(t *testing.T) {
 	}
 }
 
+// TestReleaseNotesHaveEachParagraphOnOneLine: GitHub shows every line break
+// in the body of a release as a break, and the changelog is wrapped. The
+// notes have the lines of a paragraph joined, and everything else as the
+// changelog has it: what a section has had so far, and what one may come to
+// have.
+func TestReleaseNotesHaveEachParagraphOnOneLine(t *testing.T) {
+	t.Parallel()
+	const tree = "https://github.com/jamalshahverdiev/terraform-provider-mlflow/blob/v0.1.0/"
+	tests := []struct {
+		name, section, want string
+	}{
+		{
+			name:    "an entry that is wrapped",
+			section: "- One that is\n  wrapped over\n  three lines.\n- Two.\n",
+			want:    "- One that is wrapped over three lines.\n- Two.\n",
+		},
+		{
+			name:    "an item inside an entry",
+			section: "- One.\n  - Part of one,\n    which goes on.\n  - Another part.\n- Two\n  goes on.\n",
+			want:    "- One.\n  - Part of one, which goes on.\n  - Another part.\n- Two goes on.\n",
+		},
+		{
+			name:    "a paragraph in front of the entries, and a line that is not indented",
+			section: "The first release: this\nand that,\n  and more.\n\n- One\ngoes on.\n- Two.\n",
+			want:    "The first release: this and that, and more.\n\n- One goes on.\n- Two.\n",
+		},
+		{
+			name:    "a second paragraph of an entry",
+			section: "- One\n  goes on.\n\n  More of one,\n  which goes on.\n- Two.\n",
+			want:    "- One goes on.\n\n  More of one, which goes on.\n- Two.\n",
+		},
+		{
+			name: "a fenced block in an entry, and what follows it",
+			section: "- One:\n\n  ```hcl\n  resource \"a\" \"b\" {\n    name = \"x\"\n  }\n  ```\n  after the block\n" +
+				"  it goes on.\n- Two.\n",
+			want: "- One:\n\n  ```hcl\n  resource \"a\" \"b\" {\n    name = \"x\"\n  }\n  ```\n  after the block " +
+				"it goes on.\n- Two.\n",
+		},
+		{
+			name:    "a fenced block right after a line of an entry",
+			section: "- One\n  goes on:\n  ```\n  a\n  b\n  ```\n",
+			want:    "- One goes on:\n  ```\n  a\n  b\n  ```\n",
+		},
+		{
+			name: "a fence of tildes, with what looks like an item, a shorter fence and a fence too far in",
+			section: "~~~~\ntext\n  that is wrapped\n- no item\n  of a list\n~~~\n```\n     ~~~~\nstill\n  inside\n~~~~\n" +
+				"Text\nafter it.\n",
+			want: "~~~~\ntext\n  that is wrapped\n- no item\n  of a list\n~~~\n```\n     ~~~~\nstill\n  inside\n~~~~\n" +
+				"Text after it.\n",
+		},
+		{
+			name:    "a fence of the other character inside a fenced block",
+			section: "~~~\n```\nfirst line\nsecond line\n```\n~~~\nText\ngoes on.\n",
+			want:    "~~~\n```\nfirst line\nsecond line\n```\n~~~\nText goes on.\n",
+		},
+		{
+			name:    "a fence on the line of an item",
+			section: "- ```\n  a\n  b\n  ```\n- Two\n  goes on.\n",
+			want:    "- ```\n  a\n  b\n  ```\n- Two goes on.\n",
+		},
+		{
+			name:    "a fenced block that is not closed",
+			section: "- One\n  goes on.\n\n```\na\nb\n",
+			want:    "- One goes on.\n\n```\na\nb\n",
+		},
+		{
+			name: "an indented block, in an entry and outside",
+			section: "- One:\n\n      first line\n      - second line\n      third line\n\n  More of one,\n  which goes on.\n\n" +
+				"Text.\n\n    first line\n    second line\n",
+			want: "- One:\n\n      first line\n      - second line\n      third line\n\n  More of one, which goes on.\n\n" +
+				"Text.\n\n    first line\n    second line\n",
+		},
+		{
+			name:    "a line that is far in goes on with a paragraph, and begins none",
+			section: "- One\n        goes on.\n-      block\n       of an item\n",
+			want:    "- One goes on.\n-      block\n       of an item\n",
+		},
+		{
+			name:    "a heading, and the text under it",
+			section: "### Upgrade notes\nRead this,\nall of it.\n\n#### More\n\n- One\n  goes on.\n",
+			want:    "### Upgrade notes\nRead this, all of it.\n\n#### More\n\n- One goes on.\n",
+		},
+		{
+			name: "a table, with the bars in front and without",
+			section: "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nhead | of a table\n--- | ---\nx | y\nz | w\n\n" +
+				"Text\ngoes on.\n",
+			want: "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nhead | of a table\n--- | ---\nx | y\nz | w\n\n" +
+				"Text goes on.\n",
+		},
+		{
+			name: "a quote and a line of HTML, up to the next empty line",
+			section: "> A quote\nthat goes on.\n\n- One.\n  > A quote in an entry\n  that goes on.\n\n<details>\n" +
+				"<summary>More</summary>\ntext\nmore text\n</details>\n\nText\ngoes on.\n",
+			want: "> A quote\nthat goes on.\n\n- One.\n  > A quote in an entry\n  that goes on.\n\n<details>\n" +
+				"<summary>More</summary>\ntext\nmore text\n</details>\n\nText goes on.\n",
+		},
+		{
+			name:    "a quote on the line of an item, and what follows it",
+			section: "- > A quote\n  that goes on\n  and on.\n- Two\n  goes on.\n",
+			want:    "- > A quote\n  that goes on\n  and on.\n- Two goes on.\n",
+		},
+		{
+			name: "entries behind an entry with a table, with a quote or with a line that looks like HTML",
+			section: "- One with a table:\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n- Two is\n  wrapped.\n- Three:\n" +
+				"  > A quote\n  > of two lines.\n  - Part of three\n    is wrapped.\n- An import ID is\n" +
+				"  <username>/<resource_type> and\n  goes on.\n1. Five is\n   wrapped.\n",
+			want: "- One with a table:\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n- Two is wrapped.\n- Three:\n" +
+				"  > A quote\n  > of two lines.\n  - Part of three is wrapped.\n- An import ID is\n" +
+				"  <username>/<resource_type> and\n  goes on.\n1. Five is wrapped.\n",
+		},
+		{
+			name:    "a heading right behind a quote, and the text under it",
+			section: "> A quote\nthat goes on.\n### More\nText\ngoes on.\n",
+			want:    "> A quote\nthat goes on.\n### More\nText goes on.\n",
+		},
+		{
+			name:    "a line break that the text asks for",
+			section: "- One  \n  breaks here\\\n  and here,\n  and goes on.\n",
+			want:    "- One  \n  breaks here\\\n  and here, and goes on.\n",
+		},
+		{
+			name:    "a numbered list, and a number at the start of a line",
+			section: "1. One\n   goes on.\n2) Two\n   goes on.\n\nA year, as\n1986. That line\nstays.\n",
+			want:    "1. One goes on.\n2) Two goes on.\n\nA year, as\n1986. That line stays.\n",
+		},
+		{
+			name:    "a list right after a paragraph",
+			section: "Text that ends\n- with an item\n  that goes on\n* and another\n+ and a third\n  one.\n",
+			want:    "Text that ends\n- with an item that goes on\n* and another\n+ and a third one.\n",
+		},
+		{
+			name:    "a rule, the line under a heading and the definition of a link",
+			section: "Text\ngoes on.\n\n---\n\nA heading\n=========\n\n[docs]: https://mlflow.org/x\n[more]: https://mlflow.org/y\n",
+			want:    "Text goes on.\n\n---\n\nA heading\n=========\n\n[docs]: https://mlflow.org/x\n[more]: https://mlflow.org/y\n",
+		},
+		{
+			name:    "what only looks like the start of something goes on with the paragraph",
+			section: "- One\n  #23 and\n  *more* and\n  [a link](#other) and\n  -1 and\n  `code`.\n",
+			want:    "- One #23 and *more* and [a link](#other) and -1 and `code`.\n",
+		},
+		{
+			name:    "a line that is indented with a tab",
+			section: "Text\n\tgoes on.\n\n\tA block\n\tof two lines.\n\n- One\n\tgoes on.\n\n\tMore of one,\n\twhich goes on.\n",
+			want:    "Text goes on.\n\n\tA block\n\tof two lines.\n\n- One goes on.\n\n\tMore of one, which goes on.\n",
+		},
+		{
+			name:    "a link whose text is wrapped, and code that is",
+			section: "- See [the docs\n  of it](docs/index.md#schema) and `terraform\n  plan`.\n",
+			want:    "- See [the docs of it](" + tree + "docs/index.md#schema) and `terraform plan`.\n",
+		},
+		{
+			name:    "space at the end of a line",
+			section: "- One \n  goes on.\t\n  And on.\n",
+			want:    "- One goes on. And on.\n",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tree := releaseTree(t, preamble+"## Unreleased\n\n## v0.1.0\n\n"+tc.section)
+			if got, status := script(t, tree, t.TempDir(), "hack/release.sh", nil, "notes", "v0.1.0"); status != 0 || got != tc.want {
+				t.Errorf("the notes are (status %d)\n%s\nwant\n%s", status, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestReleaseNotesOfThisTreeLoseNoWord: the notes of every section of the
+// changelog are that section, word for word. What differs is where a line
+// ends, and where a link into the tree leads. And the wrapping is gone where
+// a line can only have been wrapped: an entry and the lines of plain text
+// right behind it are one line of the notes. Whatever else a section comes
+// to have, such as a table or a line break that the text asks for, is held
+// to nothing here: TestReleaseNotesHaveEachParagraphOnOneLine has each form.
+func TestReleaseNotesOfThisTreeLoseNoWord(t *testing.T) {
+	t.Parallel()
+	changelog := read(t, "CHANGELOG.md")
+	tree := releaseTree(t, changelog)
+	headings := releaseHeading.FindAllStringIndex(changelog, -1)
+	if len(headings) == 0 {
+		t.Skip("the changelog has no release yet")
+	}
+	for i, heading := range headings {
+		tag := changelog[heading[0]+len("## ") : heading[1]]
+		section := changelog[heading[1]:]
+		if i+1 < len(headings) {
+			section = changelog[heading[1]:headings[i+1][0]]
+		}
+		notes, status := script(t, tree, t.TempDir(), "hack/release.sh", nil, "notes", tag)
+		if status != 0 {
+			t.Errorf("notes %s: status %d\n%s", tag, status, notes)
+			continue
+		}
+		atTheTag := "](https://github.com/jamalshahverdiev/terraform-provider-mlflow/blob/" + tag + "/"
+		linked := strings.ReplaceAll(notes, atTheTag, "](")
+		if got, want := strings.Fields(linked), strings.Fields(section); !slices.Equal(got, want) {
+			t.Errorf("the notes of %s do not have the words of its section:\n%s", tag, notes)
+		}
+		for _, entry := range wrappedEntries(section) {
+			if !slices.ContainsFunc(strings.Split(linked, "\n"), func(line string) bool { return strings.HasPrefix(line, entry) }) {
+				t.Errorf("the notes of %s have no line that starts with an entry and the lines behind it:\n%s", tag, entry)
+			}
+		}
+	}
+}
+
+// wrappedEntries returns, for each entry of a section that is wrapped, the
+// entry with the lines of plain text right behind it, as one line. It reads
+// no more of Markdown than it is sure of: an entry begins a line with a
+// hyphen and a letter or code, a line of plain text is indented and begins
+// with one of the two, and neither is in a fenced block or behind a line
+// break that the text asks for.
+func wrappedEntries(section string) []string {
+	var entries []string
+	entry, lines, fence := "", 0, ""
+	end := func() {
+		if lines > 1 {
+			entries = append(entries, entry)
+		}
+		entry, lines = "", 0
+	}
+	for line := range strings.SplitSeq(section, "\n") {
+		text := strings.TrimLeft(line, " \t")
+		if opened := fenceStart.FindString(text); opened != "" {
+			end()
+			switch {
+			case fence == "":
+				fence = opened
+			case opened[0] == fence[0] && len(opened) >= len(fence) && strings.TrimSpace(text[len(opened):]) == "":
+				fence = ""
+			}
+			continue
+		}
+		switch {
+		case fence != "":
+		case entryStart.MatchString(line):
+			end()
+			entry, lines = line, 1
+		case entry != "" && text != line && plainStart.MatchString(text):
+			entry, lines = strings.TrimRight(entry, " \t")+" "+text, lines+1
+		default:
+			end()
+		}
+		if strings.HasSuffix(line, "  ") || strings.HasSuffix(line, `\`) {
+			end()
+		}
+	}
+	end()
+	return entries
+}
+
+var (
+	// fenceStart matches the fence that a line without its indentation
+	// begins with.
+	fenceStart = regexp.MustCompile("^(`{3,}|~{3,})")
+	// entryStart matches a line that begins an entry of the changelog with
+	// plain text, and plainStart a line without its indentation that begins
+	// with plain text.
+	entryStart = regexp.MustCompile("^- [A-Za-z`]")
+	plainStart = regexp.MustCompile("^[A-Za-z`]")
+)
+
 func TestReleaseScriptUsage(t *testing.T) {
 	t.Parallel()
 	tree := releaseTree(t, preamble)

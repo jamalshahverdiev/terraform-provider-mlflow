@@ -179,11 +179,20 @@ func (r *roleAssignmentResource) ModifyPlan(
 // something else to do, which for a permission is another permission: the
 // id of a role written out, and the role deleted by the same apply. The
 // first plan kept the values of the state then, and a CLI holds the second
-// one to them: it ends the apply of that resource with "Provider produced
-// inconsistent final plan", before anything is sent for it. A provider is
-// not handed the first plan when it plans again, and the two requests are
-// the same, so nothing here can tell the two cases apart. The one that
-// works is the one of a configuration that takes its role_id from the role.
+// one to them. Where the role is deleted before that second plan, as it
+// always is where the permission has depends_on = [mlflow_role.<name>], the
+// CLI ends the apply of that resource with "Provider produced inconsistent
+// final plan", before anything is sent for it. A provider is not handed the
+// first plan when it plans again, and the two requests are the same, so
+// nothing here can tell the two cases apart. The one that works is the one
+// of a configuration that takes its role_id from the role.
+//
+// A number written out orders nothing, so without that depends_on a CLI
+// starts the update of the permission and the destroy of the role side by
+// side, and the second plan usually comes before the delete: nothing is
+// open in it, and the update goes to the permission of the old role, which
+// the server then deletes with the role. The read before the next plan
+// takes the permission out of the state in either case.
 func openWhatFollowsTheRole(
 	ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse, data *providerData,
 	numbers ...string,

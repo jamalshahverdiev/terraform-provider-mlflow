@@ -53,6 +53,33 @@ const promptsShareNames = "MLflow keeps its prompts in the model registry, where
 // and the create that follows is told that the user holds one. The second
 // refusal is for a name that a user was granted before the model had it,
 // which no order of a configuration leads to.
+//
+// One permission with a reference is not out of the way: that of a role
+// whose role_id changes in the same apply. role_id changes in place, an
+// update is no destroy, and no CLI sends it before the destroy of what the
+// permission refers to. So a model that is destroyed or replaced under the
+// name it has is deleted while the role from before may have the permission.
+//
+// Where that role is an mlflow_role that the same apply replaces, as both
+// are with another name of their workspace, nothing orders the two
+// destroys. The role goes with its permissions, so the model is deleted
+// when the delete of the role was answered first, and refused otherwise. A
+// depends_on on the model in the role has both CLIs destroy the role first.
+// The role is gone after such a refusal, and a second apply completes the
+// change. The text does not say so: the model cannot tell that case from
+// those in which every apply is refused. The role from before stays, and
+// the update of the permission waits for the new model. Or it has
+// create_before_destroy, and is destroyed after that update. Or it is a
+// role that the server made with the workspace and a data source looks up,
+// which goes with the workspace, after the model. What gets through in each
+// of them is the replacement of the permission, asked for with -replace,
+// which is a destroy and goes first: the text names that one without a
+// condition.
+//
+// The plan is left as it is. A replacement that the provider planned for
+// such a permission could not tell a role that is replaced from a role_id
+// that a data source reads late, and would take the permission away for
+// both.
 const grantsBlock = "MLflow's basic-auth app refuses to rename or delete a registered model while a role holds a " +
 	"permission on exactly its name, and to rename one to a name that a user holds a permission for directly: the " +
 	"permission would otherwise come to apply to another model. The message above names the role or the user. That " +
@@ -61,7 +88,12 @@ const grantsBlock = "MLflow's basic-auth app refuses to rename or delete a regis
 	"mlflow_user_permission of this configuration, Terraform takes it away before it renames or destroys the " +
 	"model, and gives it to the new name afterwards, when its resource_pattern is a reference to the name of this " +
 	"resource and not the name written out, and when the permission has no create_before_destroy in its " +
-	"lifecycle block."
+	"lifecycle block. An mlflow_role_permission whose role_id changes in the apply that destroys or replaces the " +
+	"model is the exception: it is updated in place, and not taken away first. Apply with " +
+	"-replace=mlflow_role_permission.<name>, with the name of the permission, which takes it away first. Where " +
+	"the role it had is an mlflow_role that the same apply replaces, depends_on = " +
+	"[mlflow_registered_model.<name>] in that role, with the name of this resource, has the role destroyed " +
+	"before the model."
 
 // aliasOfPrompt is the error for an alias that a resource is to take under
 // its care and that belongs to a prompt. Prompts have aliases as models

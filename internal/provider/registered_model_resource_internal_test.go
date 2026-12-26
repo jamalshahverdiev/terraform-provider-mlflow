@@ -942,6 +942,16 @@ func TestRegisteredModelUpdate(t *testing.T) {
 					"Terraform takes it away before it renames or destroys the model",
 				"when its resource_pattern is a reference to the name of this resource and not the name written out",
 				"no create_before_destroy",
+				// And when one of the same configuration is an obstacle all
+				// the same, with the way on that holds for every role, and
+				// the one for a role that is replaced.
+				"An mlflow_role_permission whose role_id changes in the apply that destroys or replaces the model is " +
+					"the exception: it is updated in place, and not taken away first.",
+				"Apply with -replace=mlflow_role_permission.<name>, with the name of the permission, which takes it " +
+					"away first.",
+				"Where the role it had is an mlflow_role that the same apply replaces, depends_on = " +
+					"[mlflow_registered_model.<name>] in that role, with the name of this resource, has the role " +
+					"destroyed before the model.",
 			},
 			// The message of the server ends with a period of its own.
 			wantAbsent: []string{"before the rename.."},
@@ -1220,6 +1230,12 @@ func TestRegisteredModelDelete(t *testing.T) {
 				"Cannot delete the registered model", "role 'probe-readers-4353' has READ on registered_model 'probe-held'",
 				"MLflow's basic-auth app refuses to rename or delete a registered model while a role holds a permission",
 				"The registered model was not changed.",
+				// A destroy is where the permission of a role that the same
+				// apply replaces is met: it is not taken away first.
+				"An mlflow_role_permission whose role_id changes in the apply that destroys or replaces the model is " +
+					"the exception",
+				"Apply with -replace=mlflow_role_permission.<name>",
+				"depends_on = [mlflow_registered_model.<name>] in that role",
 			},
 			wantAbsent: []string{"The registered model is still there.", "before the delete.."},
 		},

@@ -1148,7 +1148,10 @@ func TestAccRoleAssignment_anotherAccount(t *testing.T) {
 // The example of the page of the assignment has to work as it is printed
 // there, but for one line: the workspace of the test is deleted with what it
 // holds. Its names are fixed, so no other test has a workspace, a role or a
-// user of these names.
+// user of these names. The fragment of the page goes with it, which looks up
+// the role "user" that the server makes with the workspace of the example
+// and gives it to the user of the example: its reference to the workspace is
+// what has the lookup wait for a workspace that the same apply creates.
 func TestAccRoleAssignmentResource_example(t *testing.T) {
 	example, err := os.ReadFile("../../examples/resources/mlflow_role_assignment/resource.tf")
 	if err != nil {
@@ -1167,7 +1170,8 @@ func TestAccRoleAssignmentResource_example(t *testing.T) {
 		}
 	})
 	const named = "name = \"forecasting\"\n"
-	configuration := replaced(t, string(example), map[string]string{named: named + "  delete_mode = \"CASCADE\"\n"})
+	configuration := replaced(t, string(example), map[string]string{named: named + "  delete_mode = \"CASCADE\"\n"}) +
+		blockWith(t, "docs/resources/role_assignment.md", "hcl", `data "mlflow_role" "member"`)
 	password := acctest.RandomName("password")
 	member := s.as(t, username, password).InWorkspace(workspace)
 
@@ -1185,11 +1189,23 @@ func TestAccRoleAssignmentResource_example(t *testing.T) {
 			ConfigStateChecks: []statecheck.StateCheck{
 				s.roleIs("mlflow_role.analysts", heldRole{name: "analysts"}),
 				s.assignmentIs("mlflow_role_assignment.ines_analyst", username),
+				s.assignmentIs("mlflow_role_assignment.ines_member", username),
 			},
-			// What the comment of the example says the role lets.
+			// What the comment of the example says the role lets, and the
+			// role of the fragment by its name.
 			Check: func(*terraform.State) error {
 				if _, err := member.CreateExperiment(t.Context(), acctest.RandomName("experiment"), "", nil); err != nil {
 					return fmt.Errorf("the user of the example creates no experiment in the workspace: %w", err)
+				}
+				roles, err := s.admin.ListUserRoles(t.Context(), username)
+				if err != nil {
+					return fmt.Errorf("the roles of the user of the example: %w", err)
+				}
+				if !slices.ContainsFunc(roles, func(role client.Role) bool {
+					return role.Name == client.MemberRole && role.Workspace == workspace
+				}) {
+					return fmt.Errorf("the user of the example does not hold the role %q of the workspace %q; it holds %+v",
+						client.MemberRole, workspace, roles)
 				}
 				return nil
 			},
