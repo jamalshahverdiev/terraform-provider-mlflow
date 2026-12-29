@@ -2,6 +2,7 @@ package provider_test
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -29,24 +30,55 @@ func (s site) alias(name, alias string, version int64) string {
 	return s.provider + block(aliasType, "this", s.aliasLines(name, alias, version)...)
 }
 
+// aliasIsolation checks the entire alias map and each version of the fixture
+// through the second client. Zero means that Terraform's champion is absent.
+func (s site) aliasIsolation(t *testing.T, name string, champion, external int64) resource.TestCheckFunc {
+	want := map[string]int64{"external": external}
+	if champion != 0 {
+		want["champion"] = champion
+	}
+	return func(*terraform.State) error {
+		server := s.server()
+		model, err := server.GetRegisteredModel(t.Context(), name)
+		if err != nil {
+			return fmt.Errorf("the registered model %q on the server: %w", name, err)
+		}
+		if !maps.Equal(model.Aliases, want) {
+			return fmt.Errorf("the registered model %q has aliases %v, want %v", name, model.Aliases, want)
+		}
+		if model.LatestVersion != 3 {
+			return fmt.Errorf("the registered model %q has newest version %d, want 3", name, model.LatestVersion)
+		}
+		for version := int64(1); version <= 3; version++ {
+			got, err := server.GetModelVersion(t.Context(), name, version)
+			if err != nil {
+				return fmt.Errorf("version %d of the registered model %q: %w", version, name, err)
+			}
+			if got.Name != name || got.Version != version || got.Source != versionSource {
+				return fmt.Errorf("version %d of the registered model %q changed: %+v", version, name, got)
+			}
+		}
+		return nil
+	}
+}
+
 // Create, an empty plan after apply and after a refresh, import, the move
 // to another version in place, destroy, and create again under the same
-// name: the life of an alias that nothing interferes with.
+// name. An alias of the same model managed outside Terraform and every
+// version of the model must survive each operation.
 func TestAccRegisteredModelAliasResource_basic(t *testing.T) {
 	everywhere(t, func(t *testing.T, s site) {
 		name := acctest.RandomName("model")
-		s.modelWithVersions(t, name, 2)
+		s.modelWithVersions(t, name, 3)
+		do(t, "set an external alias", s.asOwner().SetRegisteredModelAlias(t.Context(), name, "external", 3))
 		importID := func(*terraform.State) (string, error) { return s.importID(name + "/champion"), nil }
 
 		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: acctest.ProviderFactories(),
-			CheckDestroy: func(state *terraform.State) error {
-				// The alias goes, and the model with its versions stays.
-				if got := s.modelNamed(t, name); got.LatestVersion != 2 {
-					return fmt.Errorf("the destroy of the alias changed its registered model: %+v", got)
-				}
-				return s.modelsDestroyed(state)
-			},
+			CheckDestroy: resource.ComposeTestCheckFunc(
+				s.modelsDestroyed,
+				s.aliasIsolation(t, name, 0, 3),
+			),
 			Steps: []resource.TestStep{
 				{
 					Config:           s.alias(name, "champion", 1),
@@ -54,12 +86,14 @@ func TestAccRegisteredModelAliasResource_basic(t *testing.T) {
 					ConfigStateChecks: []statecheck.StateCheck{
 						s.aliasIs(aliasAddress, heldAlias{name: name, alias: "champion", version: 1}),
 					},
+					Check: s.aliasIsolation(t, name, 1, 3),
 				},
 				{
 					RefreshState: true,
 					RefreshPlanChecks: resource.RefreshPlanChecks{
 						PostRefresh: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
 					},
+					Check: s.aliasIsolation(t, name, 1, 3),
 				},
 				{
 					// An alias has no id: its own name tells which resource
@@ -73,6 +107,9 @@ func TestAccRegisteredModelAliasResource_basic(t *testing.T) {
 				{
 					// The same import as a block of the configuration: the
 					// plan that imports has nothing else to do.
+					PreConfig: func() {
+						do(t, "check the registry after CLI import", s.aliasIsolation(t, name, 1, 3)(nil))
+					},
 					ResourceName:      aliasAddress,
 					ImportState:       true,
 					ImportStateKind:   resource.ImportBlockWithID,
@@ -80,24 +117,20 @@ func TestAccRegisteredModelAliasResource_basic(t *testing.T) {
 				},
 				{
 					// The promotion of a version.
+					PreConfig: func() {
+						do(t, "check the registry after import block", s.aliasIsolation(t, name, 1, 3)(nil))
+					},
 					Config:           s.alias(name, "champion", 2),
 					ConfigPlanChecks: preApply(plans(aliasAddress, plancheck.ResourceActionUpdate)),
 					ConfigStateChecks: []statecheck.StateCheck{
 						s.aliasIs(aliasAddress, heldAlias{name: name, alias: "champion", version: 2}),
 					},
-					Check: func(*terraform.State) error {
-						if got := s.aliasesOf(t, name); len(got) != 1 {
-							return fmt.Errorf("the registered model has the aliases %v after the move, want only champion", got)
-						}
-						return nil
-					},
+					Check: s.aliasIsolation(t, name, 2, 3),
 				},
 				{
 					Config:  s.alias(name, "champion", 2),
 					Destroy: true,
-					Check: func(*terraform.State) error {
-						return s.aliasGone(t.Context(), s.workspace, name, "champion")
-					},
+					Check:   s.aliasIsolation(t, name, 0, 3),
 				},
 				{
 					// And created again under the same name.
@@ -106,6 +139,7 @@ func TestAccRegisteredModelAliasResource_basic(t *testing.T) {
 					ConfigStateChecks: []statecheck.StateCheck{
 						s.aliasIs(aliasAddress, heldAlias{name: name, alias: "champion", version: 2}),
 					},
+					Check: s.aliasIsolation(t, name, 2, 3),
 				},
 			},
 		})
@@ -179,20 +213,36 @@ func TestAccRegisteredModelAliasResource_replace(t *testing.T) {
 
 // Changes behind Terraform's back. An alias that somebody moved to another
 // version is moved back; one that somebody deleted is created again.
+// Changes to an unrelated alias are left to its owner.
 func TestAccRegisteredModelAliasResource_drift(t *testing.T) {
 	everywhere(t, func(t *testing.T, s site) {
 		name := acctest.RandomName("model")
-		s.modelWithVersions(t, name, 2)
+		s.modelWithVersions(t, name, 3)
+		do(t, "set an external alias", s.asOwner().SetRegisteredModelAlias(t.Context(), name, "external", 3))
 		config := s.alias(name, "champion", 1)
 		want := heldAlias{name: name, alias: "champion", version: 1}
 
 		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: acctest.ProviderFactories(),
-			CheckDestroy:             s.modelsDestroyed,
+			CheckDestroy: resource.ComposeTestCheckFunc(
+				s.modelsDestroyed,
+				s.aliasIsolation(t, name, 0, 2),
+			),
 			Steps: []resource.TestStep{
 				{
 					Config:            config,
 					ConfigStateChecks: []statecheck.StateCheck{s.aliasIs(aliasAddress, want)},
+					Check:             s.aliasIsolation(t, name, 1, 3),
+				},
+				{
+					PreConfig: func() {
+						do(t, "move the external alias", s.asOwner().SetRegisteredModelAlias(t.Context(), name, "external", 2))
+					},
+					RefreshState: true,
+					RefreshPlanChecks: resource.RefreshPlanChecks{
+						PostRefresh: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+					},
+					Check: s.aliasIsolation(t, name, 1, 2),
 				},
 				{
 					PreConfig: func() {
@@ -204,12 +254,16 @@ func TestAccRegisteredModelAliasResource_drift(t *testing.T) {
 						plancheck.ExpectKnownValue(aliasAddress, tfjsonpath.New("version"), knownvalue.Int64Exact(1)),
 					}},
 					ExpectNonEmptyPlan: true,
-					Check:              resource.TestCheckResourceAttr(aliasAddress, "version", "2"),
+					Check: resource.ComposeTestCheckFunc(
+						resource.TestCheckResourceAttr(aliasAddress, "version", "2"),
+						s.aliasIsolation(t, name, 2, 2),
+					),
 				},
 				{
 					Config:            config,
 					ConfigPlanChecks:  preApply(plans(aliasAddress, plancheck.ResourceActionUpdate)),
 					ConfigStateChecks: []statecheck.StateCheck{s.aliasIs(aliasAddress, want)},
+					Check:             s.aliasIsolation(t, name, 1, 2),
 				},
 				{
 					PreConfig: func() {
@@ -220,11 +274,13 @@ func TestAccRegisteredModelAliasResource_drift(t *testing.T) {
 						PostRefresh: plans(aliasAddress, plancheck.ResourceActionCreate),
 					},
 					ExpectNonEmptyPlan: true,
+					Check:              s.aliasIsolation(t, name, 0, 2),
 				},
 				{
 					Config:            config,
 					ConfigPlanChecks:  preApply(plans(aliasAddress, plancheck.ResourceActionCreate)),
 					ConfigStateChecks: []statecheck.StateCheck{s.aliasIs(aliasAddress, want)},
+					Check:             s.aliasIsolation(t, name, 1, 2),
 				},
 			},
 		})
